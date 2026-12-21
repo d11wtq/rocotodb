@@ -188,12 +188,13 @@ impl ExecutionPlan for RelvarScanExec {
         let mut tuples = self.snapshot.scan(&self.def);
         let mut remaining = self.limit.unwrap_or(usize::MAX);
 
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<RecordBatch>>(READ_AHEAD);
-        tokio::task::spawn_blocking(move || {
+        Ok(blocking_stream(schema, move |tx| {
             // Each send blocks while the channel is full, and fails once the
-            // consumer has gone; either way storage stops reading.
+            // consumer has gone; either way storage stops reading. Checking
+            // before each read also stops a scan whose consumer left before
+            // the first batch was full.
             let send = |batch: Result<RecordBatch>| tx.blocking_send(batch).is_ok();
-            while remaining > 0 {
+            while remaining > 0 && !tx.is_closed() {
                 match tuples.next() {
                     None => break,
                     Some(Ok(tuple)) => {
@@ -212,13 +213,37 @@ impl ExecutionPlan for RelvarScanExec {
             if !builder.is_empty() {
                 send(finish(&mut builder));
             }
-        });
-
-        let stream = futures::stream::unfold(rx, |mut rx| async move {
-            rx.recv().await.map(|batch| (batch, rx))
-        });
-        Ok(Box::pin(RecordBatchStreamAdapter::new(schema, stream)))
+        }))
     }
+}
+
+type BatchSender = tokio::sync::mpsc::Sender<Result<RecordBatch>>;
+
+/// Runs `produce` on a blocking thread and streams the batches it sends.
+///
+/// The stream ends when `produce` returns. If it panics instead, its sender
+/// is dropped just the same, which on its own would look like a normal end
+/// of stream and silently truncate the result. So at the end the thread's
+/// outcome is checked, and a panic becomes the stream's last item, an error.
+fn blocking_stream(
+    schema: SchemaRef,
+    produce: impl FnOnce(&BatchSender) + Send + 'static,
+) -> SendableRecordBatchStream {
+    let (tx, rx) = tokio::sync::mpsc::channel(READ_AHEAD);
+    let worker = tokio::task::spawn_blocking(move || produce(&tx));
+    let stream = futures::stream::unfold((rx, Some(worker)), |(mut rx, worker)| async move {
+        if let Some(batch) = rx.recv().await {
+            return Some((batch, (rx, worker)));
+        }
+        match worker?.await {
+            Ok(()) => None,
+            Err(e) => {
+                let e = DataFusionError::Execution(format!("relvar scan failed: {e}"));
+                Some((Err(e), (rx, None)))
+            }
+        }
+    });
+    Box::pin(RecordBatchStreamAdapter::new(schema, stream))
 }
 
 fn finish(builder: &mut BatchBuilder) -> Result<RecordBatch> {
@@ -362,5 +387,44 @@ mod tests {
         let batches = df.collect().await.unwrap();
         let tuples = batches_to_tuples(&def.heading, &batches).unwrap();
         assert_eq!(tuples, vec![user(0), user(1)]);
+    }
+
+    fn one_row_batch() -> (SchemaRef, RecordBatch) {
+        use datafusion::arrow::array::Int64Array;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])
+            .unwrap();
+        (schema, batch)
+    }
+
+    #[tokio::test]
+    async fn blocking_stream_ends_when_the_producer_returns() {
+        use futures::TryStreamExt;
+        let (schema, batch) = one_row_batch();
+        let out: Vec<RecordBatch> = blocking_stream(schema, move |tx| {
+            tx.blocking_send(Ok(batch.clone())).unwrap();
+            tx.blocking_send(Ok(batch)).unwrap();
+        })
+        .try_collect()
+        .await
+        .unwrap();
+        assert_eq!(out.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_producer_panic_is_an_error_not_a_short_result() {
+        use futures::StreamExt;
+        let (schema, batch) = one_row_batch();
+        let items: Vec<Result<RecordBatch>> = blocking_stream(schema, move |tx| {
+            tx.blocking_send(Ok(batch)).unwrap();
+            panic!("storage thread failed");
+        })
+        .collect()
+        .await;
+        assert_eq!(items.len(), 2, "the batch, then the error");
+        assert!(items[0].is_ok());
+        let err = items[1].as_ref().unwrap_err().to_string();
+        assert!(err.contains("relvar scan failed"), "{err}");
     }
 }
