@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+tbd-core = { path = "crates/tbd-core" }
+tbd-lang = { path = "crates/tbd-lang" }
+tbd-storage = { path = "crates/tbd-storage" }
+tbd-exec = { path = "crates/tbd-exec" }
+tbd-server = { path = "crates/tbd-server" }
+
+# DataFusion pins arrow; arrow-flight must use the same arrow major version.
+datafusion = { version = "56", default-features = false }
+arrow-flight = "60.2"
+tonic = "0.14"
+fjall = "3.1"
+logos = "0.16"
+ariadne = "0.6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+futures = "0.3"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+# Dependencies are large (DataFusion); full debug info for them bloats link
+# times and trips macOS linker warnings. Keep it for our own crates only.
+[profile.dev.package."*"]
+debug = false
+
+[workspace.lints.rust]
+# macOS ld warns about the size of DataFusion's unwind tables; harmless.
+linker_messages = "allow"

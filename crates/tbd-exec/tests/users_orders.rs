@@ -1,0 +1,376 @@
+//! End-to-end (in-process) tests: Tutorial D source -> IR -> DataFusion -> fjall.
+
+use std::sync::Arc;
+
+use datafusion::arrow::util::pretty::pretty_format_batches;
+use tbd_exec::{ExecError, Outcome, Session};
+use tbd_storage::Engine;
+
+const SCHEMA: &str = include_str!("../../../examples/users_orders.td");
+
+struct Db {
+    _dir: tempfile::TempDir,
+    engine: Arc<Engine>,
+}
+
+fn db() -> Db {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    Db { _dir: dir, engine }
+}
+
+/// Runs a script, returning the rendered outcome of every statement.
+async fn run(s: &mut Session, src: &str) -> Result<Vec<String>, ExecError> {
+    let mut out = Vec::new();
+    for stmt in tbd_lang::parse(src).unwrap_or_else(|e| panic!("{e}")) {
+        out.push(match s.execute(&stmt).await? {
+            Outcome::Done(msg) => msg,
+            Outcome::Relation { batches, .. } => {
+                pretty_format_batches(&batches).unwrap().to_string()
+            }
+        });
+    }
+    Ok(out)
+}
+
+/// Runs a single query, returning its rows sorted (relations are unordered).
+async fn rows(s: &mut Session, src: &str) -> Vec<String> {
+    let out = run(s, src).await.unwrap().pop().unwrap();
+    let mut lines: Vec<String> = out
+        .lines()
+        .filter(|l| l.starts_with("| "))
+        .skip(1) // header
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    lines.sort();
+    lines
+}
+
+#[tokio::test]
+async fn users_and_orders() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    let out = run(&mut s, SCHEMA).await.unwrap();
+    assert_eq!(out[0], "relvar Users created");
+    assert_eq!(out[3], "3 tuples inserted");
+
+    // Result attributes come back in canonical (sorted) order.
+    assert_eq!(
+        rows(
+            &mut s,
+            "Users JOIN Orders WHERE total > 1000 { name, order_id, total }"
+        )
+        .await,
+        ["| Alice | 100 | 2500 |", "| Alice | 101 | 1200 |"]
+    );
+    assert_eq!(
+        rows(
+            &mut s,
+            "SUMMARIZE (Users JOIN Orders) BY { name } : { orders := COUNT(), spent := SUM(total) }"
+        )
+        .await,
+        ["| Alice | 2 | 3700 |", "| Bob | 1 | 800 |"]
+    );
+    assert_eq!(
+        rows(&mut s, "(Users NOT MATCHING Orders) { name }").await,
+        ["| Carol |"]
+    );
+    assert_eq!(
+        rows(&mut s, "(Users MATCHING Orders) { name }").await,
+        ["| Alice |", "| Bob |"]
+    );
+}
+
+#[tokio::test]
+async fn projection_is_a_set() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    // Alice has two orders, but appears once.
+    assert_eq!(rows(&mut s, "Orders { user_id }").await, ["| 1 |", "| 2 |"]);
+    assert_eq!(
+        rows(
+            &mut s,
+            "(Orders WHERE user_id = 1) { user_id } UNION (Orders WHERE user_id = 1) { user_id }"
+        )
+        .await,
+        ["| 1 |"]
+    );
+}
+
+#[tokio::test]
+async fn extend_rename_and_set_operators() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    assert_eq!(
+        rows(
+            &mut s,
+            "(EXTEND Orders WHERE order_id = 100 : { tax := total / 10, gross := tax + total }) { gross, tax }"
+        )
+        .await,
+        ["| 2750 | 250 |"]
+    );
+    assert_eq!(
+        rows(
+            &mut s,
+            "(Users RENAME { name AS who }) { who } MINUS RELATION { TUPLE { who \"Bob\" } }"
+        )
+        .await,
+        ["| Alice |", "| Carol |"]
+    );
+}
+
+#[tokio::test]
+async fn foreign_key_constraint_is_enforced() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+
+    let err = run(
+        &mut s,
+        "INSERT Orders RELATION { TUPLE { order_id 200, user_id 99, total 1 } }",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "constraint `orders_user_fk` would be violated"
+    );
+
+    let err = run(&mut s, "DELETE Users WHERE name = \"Alice\"")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ExecError::ConstraintViolation(_)));
+
+    // Deleting the orders first, then the user, is fine.
+    let out = run(
+        &mut s,
+        "DELETE Orders WHERE user_id = 1; DELETE Users WHERE user_id = 1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, ["2 tuples deleted", "1 tuple deleted"]);
+}
+
+#[tokio::test]
+async fn key_constraint_and_update() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+
+    let err = run(
+        &mut s,
+        "INSERT Users RELATION { TUPLE { user_id 1, name \"X\", email \"x\" } }",
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("key constraint violated"), "{err}");
+
+    let out = run(
+        &mut s,
+        "UPDATE Orders WHERE user_id = 1 : { total := total * 2 }",
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, ["2 tuples updated"]);
+    assert_eq!(
+        rows(&mut s, "(Orders WHERE user_id = 1) { total }").await,
+        ["| 2400 |", "| 5000 |"]
+    );
+
+    // Updating a key to collide with another tuple fails, atomically.
+    let err = run(
+        &mut s,
+        "UPDATE Orders WHERE order_id = 100 : { order_id := 101 }",
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("key constraint violated"), "{err}");
+    assert_eq!(rows(&mut s, "Orders { order_id }").await.len(), 3);
+}
+
+#[tokio::test]
+async fn explicit_transactions_are_isolated() {
+    let db = db();
+    let mut a = Session::new(db.engine.clone());
+    let mut b = Session::new(db.engine.clone());
+    run(&mut a, SCHEMA).await.unwrap();
+
+    run(
+        &mut a,
+        "BEGIN TRANSACTION; INSERT Users RELATION { TUPLE { user_id 4, name \"Dan\", email \"d\" } }",
+    )
+    .await
+    .unwrap();
+    // A sees its own write; B does not.
+    assert_eq!(
+        rows(&mut a, "Users WHERE user_id = 4 { name }").await,
+        ["| Dan |"]
+    );
+    assert!(
+        rows(&mut b, "Users WHERE user_id = 4 { name }")
+            .await
+            .is_empty()
+    );
+
+    // B begins before A commits, so B keeps its snapshot after the commit.
+    run(&mut b, "BEGIN TRANSACTION").await.unwrap();
+    run(&mut a, "COMMIT").await.unwrap();
+    assert!(
+        rows(&mut b, "Users WHERE user_id = 4 { name }")
+            .await
+            .is_empty()
+    );
+    run(&mut b, "ROLLBACK").await.unwrap();
+    assert_eq!(
+        rows(&mut b, "Users WHERE user_id = 4 { name }").await,
+        ["| Dan |"]
+    );
+}
+
+#[tokio::test]
+async fn write_write_conflict_aborts_second_committer() {
+    let db = db();
+    let mut a = Session::new(db.engine.clone());
+    let mut b = Session::new(db.engine.clone());
+    run(&mut a, SCHEMA).await.unwrap();
+
+    run(
+        &mut a,
+        "BEGIN TRANSACTION; UPDATE Orders WHERE order_id = 100 : { total := 1 }",
+    )
+    .await
+    .unwrap();
+    run(
+        &mut b,
+        "BEGIN TRANSACTION; UPDATE Orders WHERE order_id = 100 : { total := 2 }",
+    )
+    .await
+    .unwrap();
+    run(&mut a, "COMMIT").await.unwrap();
+    let err = run(&mut b, "COMMIT").await.unwrap_err();
+    assert!(err.to_string().contains("transaction conflict"), "{err}");
+    assert_eq!(
+        rows(&mut a, "Orders WHERE order_id = 100 { total }").await,
+        ["| 1 |"]
+    );
+}
+
+#[tokio::test]
+async fn constraint_holds_across_concurrent_transactions() {
+    // Classic SI write skew: A deletes a user with no orders while B inserts
+    // an order for that user. Each is valid against its own snapshot. The
+    // constraint re-check at commit (against the latest state) catches it.
+    let db = db();
+    let mut a = Session::new(db.engine.clone());
+    let mut b = Session::new(db.engine.clone());
+    run(&mut a, SCHEMA).await.unwrap();
+
+    run(&mut a, "BEGIN TRANSACTION; DELETE Users WHERE user_id = 3")
+        .await
+        .unwrap();
+    run(
+        &mut b,
+        "BEGIN TRANSACTION; INSERT Orders RELATION { TUPLE { order_id 300, user_id 3, total 5 } }",
+    )
+    .await
+    .unwrap();
+    run(&mut a, "COMMIT").await.unwrap();
+    let err = run(&mut b, "COMMIT").await.unwrap_err();
+    assert!(matches!(err, ExecError::ConstraintViolation(_)), "{err}");
+}
+
+#[tokio::test]
+async fn type_errors_have_spans() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    let src = "Users WHERE name = 1";
+    let stmt = tbd_lang::parse(src).unwrap().remove(0);
+    let err = s.execute(&stmt).await.unwrap_err();
+    let span = err.span().unwrap();
+    assert_eq!(&src[span.start..span.end], "name = 1");
+    assert_eq!(err.to_string(), "cannot compare CHAR with INTEGER");
+}
+
+#[tokio::test]
+async fn data_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut s = Session::new(Engine::open(dir.path()).unwrap());
+        run(&mut s, SCHEMA).await.unwrap();
+    }
+    let mut s = Session::new(Engine::open(dir.path()).unwrap());
+    assert_eq!(rows(&mut s, "Orders { order_id }").await.len(), 3);
+}
+
+#[tokio::test]
+async fn insert_counts_only_new_tuples() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    assert_eq!(
+        run(&mut s, "INSERT Users Users").await.unwrap(),
+        ["0 tuples inserted"]
+    );
+}
+
+#[tokio::test]
+async fn update_works_when_attribute_names_look_like_temporaries() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(
+        &mut s,
+        "VAR R REAL RELATION { a INTEGER, __new_a INTEGER } KEY { a };
+         INSERT R RELATION { TUPLE { a 1, __new_a 10 } }",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        run(&mut s, "UPDATE R : { a := a + 1 }").await.unwrap(),
+        ["1 tuple updated"]
+    );
+    assert_eq!(rows(&mut s, "R").await, ["| 10 | 2 |"]);
+}
+
+#[tokio::test]
+async fn cancelled_statement_keeps_the_transaction() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    run(
+        &mut s,
+        "BEGIN TRANSACTION; INSERT Users RELATION { TUPLE { user_id 4, name \"Dan\", email \"d\" } }",
+    )
+    .await
+    .unwrap();
+
+    // Drop a statement's future part way through, as a cancelled request
+    // would. Whether or not it got far, the transaction must survive.
+    let stmt = tbd_lang::parse("DELETE Orders WHERE user_id = 2")
+        .unwrap()
+        .remove(0);
+    let _ = tokio::time::timeout(std::time::Duration::ZERO, s.execute(&stmt)).await;
+
+    assert!(s.in_transaction());
+    assert_eq!(
+        rows(&mut s, "Users WHERE user_id = 4 { name }").await,
+        ["| Dan |"]
+    );
+    run(&mut s, "ROLLBACK").await.unwrap();
+}
+
+#[tokio::test]
+async fn moderately_deep_queries_execute() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    // Close to the parser's depth limit: everything downstream (type
+    // checking, lowering, DataFusion) must cope with it.
+    let q = format!(
+        "Users {{ user_id }}{}",
+        " UNION Users { user_id }".repeat(tbd_lang::MAX_DEPTH / 2 - 1)
+    );
+    assert_eq!(rows(&mut s, &q).await.len(), 3);
+}
