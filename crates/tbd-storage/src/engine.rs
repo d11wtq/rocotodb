@@ -342,6 +342,15 @@ pub struct Snapshot {
     writes: Arc<Writes>,
 }
 
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("read_ts", &self.read_ts)
+            .field("own_writes", &self.writes.len())
+            .finish()
+    }
+}
+
 impl Snapshot {
     /// Every tuple of `def`, in key order, read lazily.
     pub fn scan(&self, def: &RelvarDef) -> TupleScan {

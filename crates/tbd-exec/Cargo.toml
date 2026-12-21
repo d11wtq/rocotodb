@@ -11,6 +11,9 @@ tbd-core.workspace = true
 tbd-storage.workspace = true
 datafusion.workspace = true
 thiserror.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["sync", "rt"] }
 
 [dev-dependencies]
 tbd-lang.workspace = true

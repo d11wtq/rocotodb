@@ -56,9 +56,20 @@ DataFusion is used as a physical engine only (no SQL frontend; built with
   on all common attributes; set operators align columns by name;
 - schemas are non-nullable, and a null in any result is an internal error.
 
-**PoC shortcut:** relvars are read eagerly into `MemTable`s. The real thing
-needs a streaming `TableProvider` with projection and filter push-down into
-storage.
+Relvars are scanned by `RelvarTable`, a streaming `TableProvider`
+(`tbd-exec/src/table.rs`). It reads from a storage `Snapshot` taken when the
+plan is lowered, so a plan sees a fixed state even while its statement writes
+(UPDATE reads the relvar it changes). The scan runs on a blocking thread,
+because fjall reads are synchronous, and sends Arrow batches through a channel
+that holds at most two. That bounds memory and stops reading as soon as the
+consumer stops, e.g. when a `LIMIT` is satisfied. Projection and limit are
+applied while reading.
+
+**PoC shortcuts:** filters are not pushed into storage yet, so a restriction
+on key attributes still reads the whole relvar. Projection only skips
+building unused columns: every attribute is still decoded, because the tuple
+encoding is sequential. Statement results are still collected in full
+(`Session` calls `collect`), and the server holds them until they are fetched.
 
 ## Storage and MVCC
 
@@ -76,6 +87,9 @@ statements in the same transaction.
 
 - **Isolation:** snapshot isolation. `begin` takes `read_ts = last_committed`.
   Writes are buffered in the transaction, and reads overlay them on the snapshot.
+  Scans are lazy: committed versions stream from fjall in key order and are
+  merged with the buffered writes. The write buffer is shared copy-on-write
+  with any `Snapshot` taken of the transaction, so a snapshot stays fixed.
 - **Commit:** under a global commit lock: (1) first-committer-wins, so abort if
   any written key has a version newer than `read_ts`; (2) run constraint
   validation against *latest committed state + this transaction's writes*;
