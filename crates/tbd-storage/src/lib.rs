@@ -37,7 +37,7 @@
 mod encoding;
 mod engine;
 
-pub use engine::{Engine, Transaction};
+pub use engine::{Engine, Snapshot, Transaction, TupleScan};
 
 use thiserror::Error;
 

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,7 +79,7 @@ impl Engine {
         Transaction {
             engine: self.clone(),
             read_ts: self.last_committed(),
-            writes: BTreeMap::new(),
+            writes: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -121,7 +122,7 @@ impl Engine {
 
         let commit_ts = self.last_committed() + 1;
         let mut batch = self.db.batch().durability(Some(PersistMode::SyncAll));
-        for (key, payload) in &view.writes {
+        for (key, payload) in view.writes.iter() {
             let mut k = Vec::with_capacity(key.len() + 8);
             k.extend_from_slice(key);
             k.extend_from_slice(&(!commit_ts).to_be_bytes());
@@ -164,25 +165,184 @@ impl Engine {
         }
     }
 
-    /// Reads the visible version of every key under `prefix` as of `ts`.
-    fn scan_committed(&self, prefix: &[u8], ts: u64) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
-        let mut out = BTreeMap::new();
-        let mut current: Option<Vec<u8>> = None;
-        for guard in self.data.prefix(prefix) {
-            let (k, v) = guard.into_inner()?;
-            let user_key = &k[..k.len() - 8];
-            if current.as_deref() == Some(user_key) {
-                continue; // already resolved this key
-            }
-            if version_of(&k)? > ts {
-                continue; // too new for this snapshot; an older version may follow
-            }
-            current = Some(user_key.to_vec());
-            if v.first() == Some(&LIVE) {
-                out.insert(user_key.to_vec(), v[1..].to_vec());
+    /// The visible version of every key under `prefix` as of `ts`, in key
+    /// order, read lazily.
+    fn scan_committed(&self, prefix: &[u8], ts: u64) -> CommittedIter {
+        CommittedIter {
+            inner: self.data.prefix(prefix),
+            ts,
+            current: None,
+        }
+    }
+}
+
+/// Committed entries visible at a timestamp, streamed from fjall.
+///
+/// Versions of a key are stored newest first (the version suffix is the
+/// inverted commit timestamp), so the first version at or below `ts` is the
+/// visible one and the rest of that key's versions are skipped.
+struct CommittedIter {
+    inner: fjall::Iter,
+    ts: u64,
+    /// The user key most recently resolved, whose older versions to skip.
+    current: Option<Vec<u8>>,
+}
+
+impl Iterator for CommittedIter {
+    /// `(user key, tuple bytes)` for each live key.
+    type Item = Result<(Vec<u8>, Vec<u8>)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for guard in self.inner.by_ref() {
+            let step = (|| {
+                let (k, v) = guard.into_inner()?;
+                let user_key = &k[..k.len().saturating_sub(8)];
+                if self.current.as_deref() == Some(user_key) {
+                    return Ok(None); // already resolved this key
+                }
+                if version_of(&k)? > self.ts {
+                    return Ok(None); // too new; an older version may follow
+                }
+                self.current = Some(user_key.to_vec());
+                Ok(match v.first() {
+                    Some(&LIVE) => Some((user_key.to_vec(), v[1..].to_vec())),
+                    _ => None, // tombstone: the key is absent at `ts`
+                })
+            })();
+            match step {
+                Ok(None) => continue,
+                Ok(Some(entry)) => return Some(Ok(entry)),
+                Err(e) => return Some(Err(e)),
             }
         }
-        Ok(out)
+        None
+    }
+}
+
+type Writes = BTreeMap<Vec<u8>, Option<Vec<u8>>>;
+
+/// Live entries under a prefix as a transaction sees them: committed data
+/// merged, in key order, with the transaction's own writes. A write
+/// (insert or delete) wins over the committed entry with the same key.
+///
+/// Owns everything it reads from, so it can outlive the transaction that
+/// created it and move to another thread.
+pub(crate) struct RawScan {
+    committed: std::iter::Peekable<CommittedIter>,
+    writes: Arc<Writes>,
+    prefix: Vec<u8>,
+    /// The next own write under the prefix, not yet merged.
+    next_write: Option<(Vec<u8>, Option<Vec<u8>>)>,
+}
+
+impl RawScan {
+    fn new(engine: &Engine, read_ts: u64, writes: Arc<Writes>, prefix: &[u8]) -> Self {
+        let mut scan = RawScan {
+            committed: engine.scan_committed(prefix, read_ts).peekable(),
+            writes,
+            prefix: prefix.to_vec(),
+            next_write: None,
+        };
+        scan.next_write = scan.write_from(Bound::Included(prefix.to_vec()));
+        scan
+    }
+
+    /// The first own write under the prefix starting at `from`. Looked up
+    /// afresh each time rather than holding an iterator into `writes`, which
+    /// would borrow from this struct.
+    fn write_from(&self, from: Bound<Vec<u8>>) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+        self.writes
+            .range((from, Bound::Unbounded))
+            .next()
+            .filter(|(k, _)| k.starts_with(&self.prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+    }
+
+    fn take_write(&mut self) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+        let w = self.next_write.take()?;
+        self.next_write = self.write_from(Bound::Excluded(w.0.clone()));
+        Some(w)
+    }
+}
+
+impl Iterator for RawScan {
+    type Item = Result<(Vec<u8>, Vec<u8>)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let committed_key = match self.committed.peek() {
+                Some(Ok((k, _))) => Some(k.as_slice()),
+                Some(Err(_)) => return self.committed.next(),
+                None => None,
+            };
+            let write_key = self.next_write.as_ref().map(|(k, _)| k.as_slice());
+            let (from_write, skip_committed) = match (committed_key, write_key) {
+                (None, None) => return None,
+                (Some(_), None) => (false, false),
+                (None, Some(_)) => (true, false),
+                (Some(c), Some(w)) => match c.cmp(w) {
+                    std::cmp::Ordering::Less => (false, false),
+                    std::cmp::Ordering::Greater => (true, false),
+                    std::cmp::Ordering::Equal => (true, true),
+                },
+            };
+            if !from_write {
+                return self.committed.next();
+            }
+            if skip_committed {
+                self.committed.next();
+            }
+            let (k, v) = self.take_write().expect("peeked");
+            if let Some(v) = v {
+                return Some(Ok((k, v)));
+            }
+            // An own delete: nothing to yield for this key.
+        }
+    }
+}
+
+/// Tuples of one relvar, decoded as they are read.
+pub struct TupleScan {
+    raw: RawScan,
+    types: Vec<ScalarType>,
+}
+
+impl Iterator for TupleScan {
+    type Item = Result<Tuple>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (_, bytes) = match self.raw.next()? {
+            Ok(entry) => entry,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(decode_tuple(self.types.iter().copied(), &bytes))
+    }
+}
+
+/// A transaction's view of the database frozen at one moment: its snapshot
+/// timestamp plus its writes so far. Cheap to take, and unaffected by the
+/// transaction's later writes (which copy the write buffer if a snapshot
+/// still shares it), so a statement can read the state it started from while
+/// it writes.
+#[derive(Clone)]
+pub struct Snapshot {
+    engine: Arc<Engine>,
+    read_ts: u64,
+    writes: Arc<Writes>,
+}
+
+impl Snapshot {
+    /// Every tuple of `def`, in key order, read lazily.
+    pub fn scan(&self, def: &RelvarDef) -> TupleScan {
+        TupleScan {
+            raw: RawScan::new(
+                &self.engine,
+                self.read_ts,
+                self.writes.clone(),
+                &relvar_prefix(def.id),
+            ),
+            types: def.heading.iter().map(|(_, t)| t).collect(),
+        }
     }
 }
 
@@ -218,7 +378,9 @@ pub struct Transaction {
     engine: Arc<Engine>,
     read_ts: u64,
     /// Storage key (without version) to encoded tuple, or `None` to delete.
-    writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Shared with any [`Snapshot`] taken of the transaction; a write after
+    /// a snapshot copies it first (`Arc::make_mut`), so snapshots stay frozen.
+    writes: Arc<Writes>,
 }
 
 impl Transaction {
@@ -230,20 +392,19 @@ impl Transaction {
         !self.writes.is_empty()
     }
 
-    /// All live entries under `prefix`, as seen by this transaction.
-    fn scan_raw(&self, prefix: &[u8]) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
-        let mut out = self.engine.scan_committed(prefix, self.read_ts)?;
-        let own = self
-            .writes
-            .range(prefix.to_vec()..)
-            .take_while(|(k, _)| k.starts_with(prefix));
-        for (k, v) in own {
-            match v {
-                Some(v) => out.insert(k.clone(), v.clone()),
-                None => out.remove(k),
-            };
+    /// The transaction's current view, frozen. Later writes to the
+    /// transaction do not show through it.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            engine: self.engine.clone(),
+            read_ts: self.read_ts,
+            writes: self.writes.clone(),
         }
-        Ok(out)
+    }
+
+    /// All live entries under `prefix`, as seen by this transaction.
+    fn scan_raw(&self, prefix: &[u8]) -> RawScan {
+        RawScan::new(&self.engine, self.read_ts, self.writes.clone(), prefix)
     }
 
     fn get_raw(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -252,7 +413,11 @@ impl Transaction {
         }
         // A prefix scan on a full key yields exactly that key's versions,
         // because the key encoding is prefix-free.
-        Ok(self.engine.scan_committed(key, self.read_ts)?.remove(key))
+        match self.engine.scan_committed(key, self.read_ts).next() {
+            Some(Ok((k, v))) if k == key => Ok(Some(v)),
+            Some(Err(e)) => Err(e),
+            _ => Ok(None),
+        }
     }
 
     // ---- catalog -------------------------------------------------------
@@ -264,16 +429,14 @@ impl Transaction {
     }
 
     pub fn relvars(&self) -> Result<Vec<RelvarDef>> {
-        self.scan_raw(&relvar_prefix(SYS_RELVARS))?
-            .values()
-            .map(|bytes| serde_json::from_slice(bytes).map_err(corrupt))
+        self.scan_raw(&relvar_prefix(SYS_RELVARS))
+            .map(|entry| serde_json::from_slice(&entry?.1).map_err(corrupt))
             .collect()
     }
 
     pub fn constraints(&self) -> Result<Vec<ConstraintDef>> {
-        self.scan_raw(&relvar_prefix(SYS_CONSTRAINTS))?
-            .values()
-            .map(|bytes| serde_json::from_slice(bytes).map_err(corrupt))
+        self.scan_raw(&relvar_prefix(SYS_CONSTRAINTS))
+            .map(|entry| serde_json::from_slice(&entry?.1).map_err(corrupt))
             .collect()
     }
 
@@ -309,12 +472,11 @@ impl Transaction {
     // ---- tuples --------------------------------------------------------
 
     /// Every tuple of `def`, in key order.
+    ///
+    /// Collects [`Snapshot::scan`]; prefer that where the tuples can be
+    /// consumed as they are read.
     pub fn scan(&self, def: &RelvarDef) -> Result<Vec<Tuple>> {
-        let types: Vec<ScalarType> = def.heading.iter().map(|(_, t)| t).collect();
-        self.scan_raw(&relvar_prefix(def.id))?
-            .values()
-            .map(|bytes| decode_tuple(types.iter().copied(), bytes))
-            .collect()
+        self.snapshot().scan(def).collect()
     }
 
     /// Inserts `tuple`, returning whether it was new. Re-inserting an
@@ -346,7 +508,7 @@ impl Transaction {
                 max: MAX_FJALL_KEY,
             });
         }
-        self.writes.insert(key, payload);
+        Arc::make_mut(&mut self.writes).insert(key, payload);
         Ok(())
     }
 
@@ -354,7 +516,7 @@ impl Transaction {
     pub fn delete(&mut self, def: &RelvarDef, tuple: &Tuple) -> Result<()> {
         let key = self.key_of(def, tuple);
         if self.get_raw(&key)?.is_some() {
-            self.writes.insert(key, None);
+            Arc::make_mut(&mut self.writes).insert(key, None);
         }
         Ok(())
     }
@@ -560,5 +722,115 @@ mod tests {
             .create_relvar("Orders", users_heading(), vec!["id".into()])
             .unwrap();
         assert!(def2.id > def.id);
+    }
+
+    #[tokio::test]
+    async fn snapshot_is_frozen_against_later_writes() {
+        let (_d, e, def) = setup().await;
+        let mut t = e.begin();
+        t.insert(&def, &user(1, "alice")).unwrap();
+        let snap = t.snapshot();
+
+        t.insert(&def, &user(2, "bob")).unwrap();
+        t.delete(&def, &user(1, "alice")).unwrap();
+
+        let frozen: Vec<Tuple> = snap.scan(&def).collect::<Result<_>>().unwrap();
+        assert_eq!(frozen, vec![user(1, "alice")]);
+        assert_eq!(t.scan(&def).unwrap(), vec![user(2, "bob")]);
+    }
+
+    #[tokio::test]
+    async fn scans_outlive_the_transaction_and_cross_threads() {
+        fn assert_send_static<T: Send + 'static>(_: &T) {}
+
+        let (_d, e, def) = setup().await;
+        let mut t = e.begin();
+        t.insert(&def, &user(1, "alice")).unwrap();
+        let scan = t.snapshot().scan(&def);
+        assert_send_static(&scan);
+        drop(t);
+
+        let tuples = tokio::task::spawn_blocking(move || scan.collect::<Result<Vec<_>>>())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(tuples, vec![user(1, "alice")]);
+    }
+
+    #[tokio::test]
+    async fn scans_are_lazy() {
+        let (_d, e, def) = setup().await;
+        let mut t = e.begin();
+        for id in 0..1000 {
+            t.insert(&def, &user(id, "x")).unwrap();
+        }
+        commit(&e, t).await.unwrap();
+
+        let mut scan = e.begin().snapshot().scan(&def);
+        let first: Vec<Tuple> = scan.by_ref().take(3).collect::<Result<_>>().unwrap();
+        assert_eq!(first, vec![user(0, "x"), user(1, "x"), user(2, "x")]);
+        assert_eq!(scan.next().unwrap().unwrap(), user(3, "x"));
+    }
+
+    /// Random inserts, updates and deletes over several commits, checking
+    /// every scan (current transaction, older snapshots) against a model.
+    #[tokio::test]
+    async fn scans_match_a_model_across_versions_and_own_writes() {
+        let (_d, e, def) = setup().await;
+        // A small deterministic generator; no need for a dependency.
+        let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut rand = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let to_tuples = |m: &BTreeMap<i64, String>| -> Vec<Tuple> {
+            m.iter().map(|(id, name)| user(*id, name)).collect()
+        };
+
+        let mut committed: BTreeMap<i64, String> = BTreeMap::new();
+        // Older readers, each with the state they must keep seeing.
+        let mut readers: Vec<(Transaction, Vec<Tuple>)> = Vec::new();
+
+        for round in 0..40 {
+            let mut t = e.begin();
+            let mut model = committed.clone();
+            for _ in 0..rand(12) {
+                let id = rand(24) as i64;
+                match (model.get(&id).cloned(), rand(3)) {
+                    (Some(old), 0) => {
+                        t.delete(&def, &user(id, &old)).unwrap();
+                        model.remove(&id);
+                    }
+                    (Some(old), _) => {
+                        // An update: delete then insert under the same key.
+                        let new = format!("v{round}-{}", rand(100));
+                        t.delete(&def, &user(id, &old)).unwrap();
+                        t.insert(&def, &user(id, &new)).unwrap();
+                        model.insert(id, new);
+                    }
+                    (None, _) => {
+                        let new = format!("v{round}");
+                        assert!(t.insert(&def, &user(id, &new)).unwrap());
+                        model.insert(id, new);
+                    }
+                }
+                assert_eq!(t.scan(&def).unwrap(), to_tuples(&model), "round {round}");
+            }
+            if rand(4) == 0 {
+                readers.push((e.begin(), to_tuples(&committed)));
+            }
+            if rand(5) == 0 {
+                drop(t); // rolled back
+            } else {
+                commit(&e, t).await.unwrap();
+                committed = model;
+            }
+            for (reader, expected) in &readers {
+                assert_eq!(&reader.scan(&def).unwrap(), expected, "round {round}");
+            }
+        }
+        assert_eq!(e.begin().scan(&def).unwrap(), to_tuples(&committed));
     }
 }
