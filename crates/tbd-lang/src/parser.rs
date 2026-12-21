@@ -383,6 +383,10 @@ impl Parser {
 
     fn rel_expr_bp(&mut self, min_bp: u8) -> Result<RelExpr> {
         let mut lhs = self.rel_primary()?;
+        // Primaries such as EXTEND wrap a nested expression in a new node.
+        if rel_depth(&lhs) > MAX_DEPTH {
+            return too_deep(lhs.span);
+        }
         loop {
             let start = lhs.span;
             let kind = if self.peek() == Some(&Tok::LBrace) {
@@ -619,6 +623,10 @@ impl Parser {
             } else {
                 self.scalar_primary()?
             };
+        // Prefix operators also add a tree level on top of their operand.
+        if scalar_depth(&lhs) > MAX_DEPTH {
+            return too_deep(lhs.span);
+        }
         while let Some((op, l_bp, r_bp)) = self.binop() {
             if l_bp < min_bp {
                 break;
@@ -800,6 +808,15 @@ mod tests {
         }
         // Reasonable depth is fine.
         parse(&format!("R{}", " JOIN R".repeat(MAX_DEPTH - 1))).unwrap();
+    }
+
+    #[test]
+    fn prefix_operators_count_towards_tree_depth() {
+        // Neither part is too deep alone, but together the tree is.
+        let half = MAX_DEPTH / 2 + 8;
+        let src = format!("R WHERE {}(a{})", "NOT ".repeat(half), " + 1".repeat(half));
+        let e = parse(&src).unwrap_err();
+        assert!(e.message.contains("nested too deeply"), "{}", e.message);
     }
 
     #[test]
