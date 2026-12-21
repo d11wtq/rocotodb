@@ -1,0 +1,188 @@
+//! The relational algebra IR.
+//!
+//! Every language frontend (Tutorial D today, maybe something else later)
+//! lowers to these types. The type checker, the executor and the catalog all
+//! work in terms of the IR, never in terms of any particular surface syntax.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Span;
+use crate::types::{Heading, ScalarType, Value};
+
+/// A relation-valued expression.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelExpr {
+    pub kind: RelExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum RelExprKind {
+    /// A reference to a relvar by name.
+    Relvar(String),
+    /// A relation literal: `RELATION { TUPLE { ... }, ... }`. Every tuple is
+    /// a list of `(attribute, value)` pairs in source order.
+    Literal(Vec<Vec<(String, Value)>>),
+    /// `r WHERE p`
+    Restrict(Box<RelExpr>, ScalarExpr),
+    /// `r { a, b }` (or `r { ALL BUT c }` with `all_but` set).
+    Project {
+        input: Box<RelExpr>,
+        attrs: Vec<String>,
+        all_but: bool,
+    },
+    /// `r RENAME { a AS b, ... }`
+    Rename(Box<RelExpr>, Vec<(String, String)>),
+    /// `EXTEND r : { a := expr, ... }`
+    Extend(Box<RelExpr>, Vec<(String, ScalarExpr)>),
+    /// `SUMMARIZE r BY { a, ... } : { n := COUNT(), ... }`
+    Summarize {
+        input: Box<RelExpr>,
+        by: Vec<String>,
+        aggs: Vec<(String, Aggregate)>,
+    },
+    /// A dyadic operator such as `JOIN`, `UNION` or `MINUS`.
+    Dyadic(DyadicOp, Box<RelExpr>, Box<RelExpr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DyadicOp {
+    /// Natural join.
+    Join,
+    Union,
+    Intersect,
+    Minus,
+    /// Semijoin: tuples of the left with a match on the right.
+    Matching,
+    /// Semidifference: tuples of the left with no match on the right.
+    NotMatching,
+}
+
+impl DyadicOp {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            DyadicOp::Join => "JOIN",
+            DyadicOp::Union => "UNION",
+            DyadicOp::Intersect => "INTERSECT",
+            DyadicOp::Minus => "MINUS",
+            DyadicOp::Matching => "MATCHING",
+            DyadicOp::NotMatching => "NOT MATCHING",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Aggregate {
+    pub func: AggFunc,
+    /// The attribute aggregated over; `None` only for `COUNT()`.
+    pub arg: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AggFunc {
+    Count,
+    Sum,
+    Min,
+    Max,
+}
+
+/// A scalar-valued expression, evaluated per tuple.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarExpr {
+    pub kind: ScalarExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ScalarExprKind {
+    Attr(String),
+    Literal(Value),
+    Not(Box<ScalarExpr>),
+    Neg(Box<ScalarExpr>),
+    Binary(BinOp, Box<ScalarExpr>, Box<ScalarExpr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BinOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+/// A database constraint: a named boolean condition that must hold after
+/// every transaction commits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ConstraintExpr {
+    /// `IS_EMPTY(r)`: holds if `r` evaluates to the empty relation.
+    IsEmpty(RelExpr),
+}
+
+/// The stored definition of a base relvar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelvarDef {
+    pub name: String,
+    /// Internal id used as the storage prefix. Assigned by the storage engine.
+    pub id: u64,
+    pub heading: Heading,
+    /// The (single, for now) candidate key. Always non-empty in the PoC.
+    pub key: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstraintDef {
+    pub name: String,
+    pub expr: ConstraintExpr,
+}
+
+/// A statement: the unit a frontend hands to the executor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Statement {
+    pub kind: StatementKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum StatementKind {
+    /// Evaluate a relational expression and return the result.
+    Query(RelExpr),
+    /// `VAR name REAL RELATION { ... } KEY { ... }`
+    CreateRelvar {
+        name: String,
+        heading: Vec<(String, ScalarType)>,
+        key: Vec<String>,
+    },
+    /// `CONSTRAINT name expr`
+    CreateConstraint {
+        name: String,
+        expr: ConstraintExpr,
+    },
+    /// `INSERT r expr`
+    Insert {
+        relvar: String,
+        source: RelExpr,
+    },
+    /// `DELETE r WHERE p` (`None` deletes everything).
+    Delete {
+        relvar: String,
+        predicate: Option<ScalarExpr>,
+    },
+    /// `UPDATE r WHERE p : { a := expr, ... }`
+    Update {
+        relvar: String,
+        predicate: Option<ScalarExpr>,
+        assignments: Vec<(String, ScalarExpr)>,
+    },
+    Begin,
+    Commit,
+    Rollback,
+}

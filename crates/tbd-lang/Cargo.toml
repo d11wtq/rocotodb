@@ -1,0 +1,16 @@
+[package]
+name = "tbd-lang"
+description = "Tutorial D frontend: lexer, parser and diagnostics. Produces tbd-core IR."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tbd-core.workspace = true
+logos.workspace = true
+ariadne.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

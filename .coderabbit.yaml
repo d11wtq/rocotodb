@@ -1,0 +1,8 @@
+# CodeRabbit configuration.
+# PoC work targets poc/* base branches, which are not the default branch,
+# so auto review has to be enabled for them explicitly.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - "poc/.*"
