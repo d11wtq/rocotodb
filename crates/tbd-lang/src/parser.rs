@@ -74,6 +74,13 @@ const BP_WHERE: u8 = 10;
 const BP_INFIX: u8 = 20;
 const BP_POSTFIX: u8 = 30;
 
+/// The deepest expression the parser accepts, counting both recursion in the
+/// parser and the depth of the expression tree it builds. Everything after
+/// parsing (type checking, lowering, DataFusion, even dropping the tree)
+/// recurses over the tree, so this bound keeps hostile input from
+/// overflowing the stack and taking the server down.
+pub const MAX_DEPTH: usize = 64;
+
 /// Parses a script: zero or more statements separated by `;`.
 pub fn parse(src: &str) -> Result<Vec<Statement>> {
     let tokens = lex(src)?;
@@ -81,6 +88,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>> {
         tokens,
         pos: 0,
         eof: Span::new(src.len(), src.len()),
+        nesting: 0,
     };
     let mut out = Vec::new();
     while !p.at_end() {
@@ -99,9 +107,57 @@ struct Parser {
     tokens: Vec<(Tok, Span)>,
     pos: usize,
     eof: Span,
+    /// Current recursion depth of `rel_expr`/`scalar_expr`.
+    nesting: usize,
+}
+
+fn too_deep<T>(span: Span) -> Result<T> {
+    Err(ParseError {
+        message: format!("expression is nested too deeply (the limit is {MAX_DEPTH} levels)"),
+        span,
+    })
+}
+
+/// Depth of a relational expression tree. Only called on trees whose
+/// subtrees are already known to be within `MAX_DEPTH`, so its own
+/// recursion is bounded.
+fn rel_depth(e: &RelExpr) -> usize {
+    1 + match &e.kind {
+        RelExprKind::Relvar(_) | RelExprKind::Literal(_) => 0,
+        RelExprKind::Restrict(input, p) => rel_depth(input).max(scalar_depth(p)),
+        RelExprKind::Project { input, .. }
+        | RelExprKind::Rename(input, _)
+        | RelExprKind::Summarize { input, .. } => rel_depth(input),
+        RelExprKind::Extend(input, adds) => adds
+            .iter()
+            .map(|(_, e)| scalar_depth(e))
+            .fold(rel_depth(input), usize::max),
+        RelExprKind::Dyadic(_, l, r) => rel_depth(l).max(rel_depth(r)),
+    }
+}
+
+fn scalar_depth(e: &ScalarExpr) -> usize {
+    1 + match &e.kind {
+        ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
+        ScalarExprKind::Not(inner) | ScalarExprKind::Neg(inner) => scalar_depth(inner),
+        ScalarExprKind::Binary(_, l, r) => scalar_depth(l).max(scalar_depth(r)),
+    }
 }
 
 impl Parser {
+    // ---- recursion limits ----------------------------------------------
+
+    /// Runs `f` one recursion level deeper, failing past `MAX_DEPTH`.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.nesting >= MAX_DEPTH {
+            return too_deep(self.span());
+        }
+        self.nesting += 1;
+        let out = f(self);
+        self.nesting -= 1;
+        out
+    }
+
     // ---- token helpers -------------------------------------------------
 
     fn at_end(&self) -> bool {
@@ -322,6 +378,10 @@ impl Parser {
     // ---- relational expressions ---------------------------------------
 
     fn rel_expr(&mut self, min_bp: u8) -> Result<RelExpr> {
+        self.nested(|p| p.rel_expr_bp(min_bp))
+    }
+
+    fn rel_expr_bp(&mut self, min_bp: u8) -> Result<RelExpr> {
         let mut lhs = self.rel_primary()?;
         loop {
             let start = lhs.span;
@@ -389,6 +449,11 @@ impl Parser {
                 kind,
                 span: start.to(self.prev_span()),
             };
+            // Chains like `a JOIN b JOIN c ...` deepen the tree without
+            // recursing in the parser, so check the tree itself as well.
+            if rel_depth(&lhs) > MAX_DEPTH {
+                return too_deep(lhs.span);
+            }
         }
         Ok(lhs)
     }
@@ -462,14 +527,29 @@ impl Parser {
     }
 
     fn literal(&mut self) -> Result<Value> {
+        let too_large = |span| {
+            Err(ParseError {
+                message: "integer literal is too large".into(),
+                span,
+            })
+        };
         let v = match self.peek() {
-            Some(Tok::Int(i)) => Value::Integer(*i),
+            Some(Tok::Int(i)) => match i64::try_from(*i) {
+                Ok(i) => Value::Integer(i),
+                Err(_) => return too_large(self.span()),
+            },
+            // The lexer keeps the magnitude unsigned, so that the sign can
+            // be applied here and `i64::MIN` is representable.
             Some(Tok::Minus) if matches!(self.peek_at(1), Some(Tok::Int(_))) => {
+                let start = self.span();
                 self.bump();
                 let Some(Tok::Int(i)) = self.peek() else {
                     unreachable!()
                 };
-                Value::Integer(-*i)
+                match 0i64.checked_sub_unsigned(*i) {
+                    Some(v) => Value::Integer(v),
+                    None => return too_large(start.to(self.span())),
+                }
             }
             Some(Tok::Str(s)) => Value::Char(s.clone()),
             Some(Tok::Word(w)) if w == "TRUE" => Value::Boolean(true),
@@ -511,22 +591,34 @@ impl Parser {
     // ---- scalar expressions -------------------------------------------
 
     fn scalar_expr(&mut self, min_bp: u8) -> Result<ScalarExpr> {
+        self.nested(|p| p.scalar_expr_bp(min_bp))
+    }
+
+    fn scalar_expr_bp(&mut self, min_bp: u8) -> Result<ScalarExpr> {
         let start = self.span();
-        let mut lhs = if self.eat_kw("NOT") {
-            let inner = self.scalar_expr(3)?;
-            ScalarExpr {
-                kind: ScalarExprKind::Not(Box::new(inner)),
-                span: start.to(self.prev_span()),
-            }
-        } else if self.eat(&Tok::Minus) {
-            let inner = self.scalar_expr(7)?;
-            ScalarExpr {
-                kind: ScalarExprKind::Neg(Box::new(inner)),
-                span: start.to(self.prev_span()),
-            }
-        } else {
-            self.scalar_primary()?
-        };
+        let mut lhs =
+            if self.peek() == Some(&Tok::Minus) && matches!(self.peek_at(1), Some(Tok::Int(_))) {
+                // A negative literal, folded here so `i64::MIN` can be written.
+                let v = self.literal()?;
+                ScalarExpr {
+                    kind: ScalarExprKind::Literal(v),
+                    span: start.to(self.prev_span()),
+                }
+            } else if self.eat_kw("NOT") {
+                let inner = self.scalar_expr(3)?;
+                ScalarExpr {
+                    kind: ScalarExprKind::Not(Box::new(inner)),
+                    span: start.to(self.prev_span()),
+                }
+            } else if self.eat(&Tok::Minus) {
+                let inner = self.scalar_expr(7)?;
+                ScalarExpr {
+                    kind: ScalarExprKind::Neg(Box::new(inner)),
+                    span: start.to(self.prev_span()),
+                }
+            } else {
+                self.scalar_primary()?
+            };
         while let Some((op, l_bp, r_bp)) = self.binop() {
             if l_bp < min_bp {
                 break;
@@ -538,6 +630,9 @@ impl Parser {
                 kind: ScalarExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
                 span,
             };
+            if scalar_depth(&lhs) > MAX_DEPTH {
+                return too_deep(lhs.span);
+            }
         }
         Ok(lhs)
     }
@@ -686,6 +781,51 @@ mod tests {
         let e = parse(src).unwrap_err();
         assert_eq!(e.message, "expected a relation expression, found `WHERE`");
         assert_eq!(&src[e.span.start..e.span.end], "WHERE");
+    }
+
+    #[test]
+    fn deep_nesting_is_rejected_without_overflowing_the_stack() {
+        let n = 100_000;
+        let cases = [
+            format!("{}R{}", "(".repeat(n), ")".repeat(n)),
+            format!("R{}", " JOIN R".repeat(n)),
+            format!("R WHERE {}a", "NOT ".repeat(n)),
+            format!("R WHERE {}a{}", "(".repeat(n), ")".repeat(n)),
+            format!("R WHERE a{}", " + 1".repeat(n)),
+            format!("R WHERE {}1", "- ".repeat(n)),
+        ];
+        for src in cases {
+            let e = parse(&src).unwrap_err();
+            assert!(e.message.contains("nested too deeply"), "{}", e.message);
+        }
+        // Reasonable depth is fine.
+        parse(&format!("R{}", " JOIN R".repeat(MAX_DEPTH - 1))).unwrap();
+    }
+
+    #[test]
+    fn integer_literal_range() {
+        let min = "RELATION { TUPLE { n -9223372036854775808 } }";
+        let RelExprKind::Literal(rows) = query(min) else {
+            panic!()
+        };
+        assert_eq!(rows[0][0].1, Value::Integer(i64::MIN));
+        let RelExprKind::Restrict(_, p) = query("R WHERE n = -9223372036854775808") else {
+            panic!()
+        };
+        let ScalarExprKind::Binary(_, _, r) = p.kind else {
+            panic!()
+        };
+        assert_eq!(r.kind, ScalarExprKind::Literal(Value::Integer(i64::MIN)));
+        for bad in [
+            "RELATION { TUPLE { n 9223372036854775808 } }",
+            "RELATION { TUPLE { n -9223372036854775809 } }",
+            "R WHERE n = 9223372036854775808",
+        ] {
+            assert_eq!(
+                parse(bad).unwrap_err().message,
+                "integer literal is too large"
+            );
+        }
     }
 
     #[test]

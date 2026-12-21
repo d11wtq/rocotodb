@@ -1,8 +1,9 @@
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::Parser;
-use tbd_cli::{Client, render};
+use tbd_cli::{Client, ends_with_terminator, render};
 
 #[derive(Parser)]
 #[command(about = "Interactive shell for the tbd database")]
@@ -15,34 +16,49 @@ struct Args {
 }
 
 #[tokio::main]
-async fn main() -> std::process::ExitCode {
+async fn main() -> ExitCode {
     let args = Args::parse();
+
+    // Read the script first, so a bad path never opens a session.
+    let script = match &args.file {
+        None => None,
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("cannot read {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+
     let mut client = match Client::connect(&args.url).await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
-            return std::process::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
     };
 
-    if let Some(path) = args.file {
-        let script = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("cannot read {}: {e}", path.display());
-                return std::process::ExitCode::FAILURE;
-            }
-        };
-        return if run(&mut client, &script).await {
-            std::process::ExitCode::SUCCESS
-        } else {
-            std::process::ExitCode::FAILURE
-        };
+    let ok = match script {
+        Some(script) => run(&mut client, &script).await,
+        None => shell(&mut client).await,
+    };
+    // Always close, so the server drops the session and rolls back any
+    // transaction the script left open.
+    client.close().await.ok();
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
+}
 
-    // Shell: accumulate lines until one ends with `;`, then send them.
+/// Reads statements from stdin until EOF. Returns false if input was piped
+/// and any statement failed; an interactive session just reports errors.
+async fn shell(client: &mut Client) -> bool {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
+    let mut ok = true;
     let mut buf = String::new();
     loop {
         if interactive {
@@ -55,16 +71,17 @@ async fn main() -> std::process::ExitCode {
             Ok(_) => {}
         }
         buf.push_str(&line);
-        if line.trim_end().ends_with(';') {
-            run(&mut client, &buf).await;
+        // Send once the input ends with a `;` that terminates a statement
+        // (not one inside a string literal or a comment).
+        if ends_with_terminator(&buf) {
+            ok &= run(client, &buf).await;
             buf.clear();
         }
     }
     if !buf.trim().is_empty() {
-        run(&mut client, &buf).await;
+        ok &= run(client, &buf).await;
     }
-    client.close().await.ok();
-    std::process::ExitCode::SUCCESS
+    ok || interactive
 }
 
 /// Runs a script, printing results. Returns false if a statement failed.

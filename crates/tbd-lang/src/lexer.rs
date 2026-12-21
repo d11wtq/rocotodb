@@ -14,8 +14,10 @@ pub enum Tok {
     #[regex(r"[A-Za-z_][A-Za-z0-9_]*", |lex| lex.slice().to_string())]
     Word(String),
 
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().ok())]
-    Int(i64),
+    /// An unsigned magnitude. The parser applies any sign and range-checks
+    /// it, so that `-9223372036854775808` (`i64::MIN`) can be written.
+    #[regex(r"[0-9]+", |lex| lex.slice().parse::<u64>().ok())]
+    Int(u64),
 
     #[regex(r#""([^"\\]|\\.)*""#, |lex| unescape(lex.slice()))]
     Str(String),

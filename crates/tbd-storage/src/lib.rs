@@ -49,6 +49,8 @@ pub enum StorageError {
     Conflict,
     #[error("key constraint violated on `{relvar}`: a tuple with key {key} already exists")]
     KeyViolation { relvar: String, key: String },
+    #[error("key is too long: {len} bytes encoded, the maximum is {max}")]
+    KeyTooLong { len: usize, max: usize },
     #[error("relvar `{0}` already exists")]
     RelvarExists(String),
     #[error("constraint `{0}` already exists")]

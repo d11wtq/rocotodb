@@ -17,8 +17,16 @@
 //!    message is a rendered diagnostic. Statements before it have taken
 //!    effect (autocommit), or remain in the open transaction.
 //! 3. **DoGet** with a relation's ticket streams its tuples as Arrow record
-//!    batches. Each ticket can be fetched once.
+//!    batches. Each ticket can be fetched once, and only by the session that
+//!    produced it (the `x-tbd-session` header is required here too). Tickets
+//!    are random and carry no session authority of their own.
 //! 4. **DoAction `close`** ends the session, rolling back any transaction.
+//!    It waits for an `execute` already running in the session to finish,
+//!    and nothing runs in the session after it returns.
+//!
+//! PoC shortcut: there is no authentication. Anyone who can reach the
+//! listener can open a session with full access to the database, so the
+//! server binds to loopback by default.
 //!
 //! PoC shortcut: query results are materialised in the session until the
 //! client fetches them, rather than streamed straight from execution.
@@ -58,7 +66,9 @@ pub async fn serve(
 struct SessionState {
     session: Session,
     results: HashMap<String, (SchemaRef, Vec<RecordBatch>)>,
-    next_result: u64,
+    /// Set by `close` while holding the state lock; requests that were
+    /// already waiting for the lock see it and do nothing.
+    closed: bool,
 }
 
 pub struct TbdFlightService {
@@ -99,13 +109,16 @@ impl TbdFlightService {
         &self,
         req: &Request<Action>,
     ) -> Result<Vec<Result<arrow_flight::Result, Status>>, Status> {
-        let (session_id, state) = self.session(req)?;
+        let (_, state) = self.session(req)?;
         let source = std::str::from_utf8(&req.get_ref().body)
             .map_err(|_| Status::invalid_argument("script is not valid UTF-8"))?;
         let statements = tbd_lang::parse(source)
             .map_err(|e| Status::invalid_argument(tbd_lang::render(source, e.span, &e.message)))?;
 
         let mut state = state.lock().await;
+        if state.closed {
+            return Err(closed());
+        }
         let mut out = Vec::new();
         for stmt in &statements {
             let body = match state.session.execute(stmt).await {
@@ -113,8 +126,7 @@ impl TbdFlightService {
                     serde_json::json!({ "kind": "done", "message": message })
                 }
                 Ok(Outcome::Relation { heading, batches }) => {
-                    state.next_result += 1;
-                    let ticket = format!("{session_id}/{}", state.next_result);
+                    let ticket = uuid::Uuid::new_v4().to_string();
                     let schema = tbd_exec::schema_for(&heading);
                     state.results.insert(ticket.clone(), (schema, batches));
                     serde_json::json!({ "kind": "relation", "ticket": ticket, "heading": heading.to_string() })
@@ -134,6 +146,10 @@ impl TbdFlightService {
         }
         Ok(out)
     }
+}
+
+fn closed() -> Status {
+    Status::not_found("session is closed")
 }
 
 type Stream<T> = Pin<Box<dyn futures::Stream<Item = Result<T, Status>> + Send + 'static>>;
@@ -162,7 +178,7 @@ impl FlightService for TbdFlightService {
         let state = SessionState {
             session: Session::new(self.engine.clone()),
             results: HashMap::new(),
-            next_result: 0,
+            closed: false,
         };
         self.sessions
             .lock()
@@ -185,7 +201,16 @@ impl FlightService for TbdFlightService {
                 Ok(Response::new(Box::pin(stream::iter(results))))
             }
             "close" => {
-                let (id, _) = self.session(&req)?;
+                let (id, state) = self.session(&req)?;
+                // Taking the state lock waits for any running execute. Once
+                // closed is set, nothing else runs in this session, and the
+                // session (with any open transaction) is dropped: rolled back.
+                let mut state = state.lock().await;
+                if state.closed {
+                    return Err(closed());
+                }
+                state.closed = true;
+                state.results.clear();
                 self.sessions.lock().unwrap().remove(&id);
                 Ok(Response::new(Box::pin(stream::empty())))
             }
@@ -222,14 +247,16 @@ impl FlightService for TbdFlightService {
         let ticket = std::str::from_utf8(&req.get_ref().ticket)
             .map_err(|_| Status::invalid_argument("bad ticket"))?
             .to_string();
-        let session_id = ticket.split('/').next().unwrap_or_default();
-        let (_, state) = self.lookup(session_id)?;
+        let (_, state) = self.session(&req)?;
+        let mut state = state.lock().await;
+        if state.closed {
+            return Err(closed());
+        }
         let (schema, batches) = state
-            .lock()
-            .await
             .results
             .remove(&ticket)
             .ok_or_else(|| Status::not_found("unknown or already fetched ticket"))?;
+        drop(state);
         let stream = FlightDataEncoderBuilder::new()
             .with_schema(schema)
             .build(stream::iter(batches.into_iter().map(Ok)))

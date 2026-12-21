@@ -15,4 +15,4 @@ mod lexer;
 mod parser;
 
 pub use diagnostics::render;
-pub use parser::{ParseError, parse};
+pub use parser::{MAX_DEPTH, ParseError, parse};

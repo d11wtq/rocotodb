@@ -23,6 +23,9 @@ const FIRST_USER_RELVAR: u64 = 16;
 const META_LAST_TS: &[u8] = b"last_committed_ts";
 const META_NEXT_RELVAR: &[u8] = b"next_relvar_id";
 
+/// fjall's maximum key length, in bytes.
+const MAX_FJALL_KEY: usize = u16::MAX as usize;
+
 const TOMBSTONE: u8 = 0;
 const LIVE: u8 = 1;
 
@@ -290,7 +293,7 @@ impl Transaction {
             key,
         };
         let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
-        self.writes.insert(name_key(SYS_RELVARS, name), Some(bytes));
+        self.write(name_key(SYS_RELVARS, name), Some(bytes))?;
         Ok(def)
     }
 
@@ -300,8 +303,7 @@ impl Transaction {
             return Err(StorageError::ConstraintExists(def.name));
         }
         let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
-        self.writes.insert(key, Some(bytes));
-        Ok(())
+        self.write(key, Some(bytes))
     }
 
     // ---- tuples --------------------------------------------------------
@@ -315,23 +317,37 @@ impl Transaction {
             .collect()
     }
 
-    /// Inserts `tuple`. Re-inserting an identical tuple is a no-op (relations
-    /// are sets); a different tuple with the same key is a key violation.
-    pub fn insert(&mut self, def: &RelvarDef, tuple: &Tuple) -> Result<()> {
+    /// Inserts `tuple`, returning whether it was new. Re-inserting an
+    /// identical tuple is a no-op (relations are sets); a different tuple
+    /// with the same key is a key violation.
+    pub fn insert(&mut self, def: &RelvarDef, tuple: &Tuple) -> Result<bool> {
         let key = self.key_of(def, tuple);
         let mut bytes = Vec::new();
         encode_values(&tuple.0, &mut bytes);
         match self.get_raw(&key)? {
-            Some(existing) if existing == bytes => Ok(()),
+            Some(existing) if existing == bytes => Ok(false),
             Some(_) => Err(StorageError::KeyViolation {
                 relvar: def.name.clone(),
                 key: describe_key(def, tuple),
             }),
             None => {
-                self.writes.insert(key, Some(bytes));
-                Ok(())
+                self.write(key, Some(bytes))?;
+                Ok(true)
             }
         }
+    }
+
+    /// Buffers a write, rejecting keys too long for fjall once the version
+    /// suffix is added (fjall panics on them rather than returning an error).
+    fn write(&mut self, key: Vec<u8>, payload: Option<Vec<u8>>) -> Result<()> {
+        if key.len() + 8 > MAX_FJALL_KEY {
+            return Err(StorageError::KeyTooLong {
+                len: key.len() + 8,
+                max: MAX_FJALL_KEY,
+            });
+        }
+        self.writes.insert(key, payload);
+        Ok(())
     }
 
     /// Deletes the tuple with the same key as `tuple`, if present.
@@ -469,12 +485,29 @@ mod tests {
     async fn key_violation() {
         let (_d, e, def) = setup().await;
         let mut t = e.begin();
-        t.insert(&def, &user(1, "alice")).unwrap();
-        t.insert(&def, &user(1, "alice")).unwrap(); // identical: no-op
+        assert!(t.insert(&def, &user(1, "alice")).unwrap());
+        assert!(!t.insert(&def, &user(1, "alice")).unwrap()); // identical: no-op
         assert!(matches!(
             t.insert(&def, &user(1, "bob")),
             Err(StorageError::KeyViolation { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn overlong_keys_are_rejected_not_panicked_on() {
+        let (_d, e, _) = setup().await;
+        let mut t = e.begin();
+        let heading: Heading = [("k".to_string(), ScalarType::Char)].into_iter().collect();
+        let def = t.create_relvar("Big", heading, vec!["k".into()]).unwrap();
+        // 8-byte relvar prefix + string + 2-byte terminator + 8-byte version.
+        let fits = "x".repeat(MAX_FJALL_KEY - 18);
+        let too_long = "x".repeat(MAX_FJALL_KEY - 17);
+        t.insert(&def, &Tuple(vec![Value::Char(fits)])).unwrap();
+        assert!(matches!(
+            t.insert(&def, &Tuple(vec![Value::Char(too_long)])),
+            Err(StorageError::KeyTooLong { .. })
+        ));
+        commit(&e, t).await.unwrap();
     }
 
     #[tokio::test]

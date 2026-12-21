@@ -304,3 +304,73 @@ async fn data_survives_restart() {
     let mut s = Session::new(Engine::open(dir.path()).unwrap());
     assert_eq!(rows(&mut s, "Orders { order_id }").await.len(), 3);
 }
+
+#[tokio::test]
+async fn insert_counts_only_new_tuples() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    assert_eq!(
+        run(&mut s, "INSERT Users Users").await.unwrap(),
+        ["0 tuples inserted"]
+    );
+}
+
+#[tokio::test]
+async fn update_works_when_attribute_names_look_like_temporaries() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(
+        &mut s,
+        "VAR R REAL RELATION { a INTEGER, __new_a INTEGER } KEY { a };
+         INSERT R RELATION { TUPLE { a 1, __new_a 10 } }",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        run(&mut s, "UPDATE R : { a := a + 1 }").await.unwrap(),
+        ["1 tuple updated"]
+    );
+    assert_eq!(rows(&mut s, "R").await, ["| 10 | 2 |"]);
+}
+
+#[tokio::test]
+async fn cancelled_statement_keeps_the_transaction() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    run(
+        &mut s,
+        "BEGIN TRANSACTION; INSERT Users RELATION { TUPLE { user_id 4, name \"Dan\", email \"d\" } }",
+    )
+    .await
+    .unwrap();
+
+    // Drop a statement's future part way through, as a cancelled request
+    // would. Whether or not it got far, the transaction must survive.
+    let stmt = tbd_lang::parse("DELETE Orders WHERE user_id = 2")
+        .unwrap()
+        .remove(0);
+    let _ = tokio::time::timeout(std::time::Duration::ZERO, s.execute(&stmt)).await;
+
+    assert!(s.in_transaction());
+    assert_eq!(
+        rows(&mut s, "Users WHERE user_id = 4 { name }").await,
+        ["| Dan |"]
+    );
+    run(&mut s, "ROLLBACK").await.unwrap();
+}
+
+#[tokio::test]
+async fn moderately_deep_queries_execute() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    // Close to the parser's depth limit: everything downstream (type
+    // checking, lowering, DataFusion) must cope with it.
+    let q = format!(
+        "Users {{ user_id }}{}",
+        " UNION Users { user_id }".repeat(tbd_lang::MAX_DEPTH / 2 - 1)
+    );
+    assert_eq!(rows(&mut s, &q).await.len(), 3);
+}

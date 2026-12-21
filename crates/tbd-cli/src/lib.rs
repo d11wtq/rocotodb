@@ -111,6 +111,42 @@ impl Client {
     }
 }
 
+/// Whether `input` ends with a statement terminator: a `;` outside string
+/// literals and `//` comments, followed by nothing but whitespace and
+/// comments. The shell uses this to decide when to send what it has read.
+///
+/// This mirrors the lexer's rules for strings and comments only; the
+/// client deliberately does not depend on the server's parser.
+pub fn ends_with_terminator(input: &str) -> bool {
+    let mut terminated = false;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                terminated = false;
+                // Skip the string literal, honouring backslash escapes.
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => {
+                            chars.next();
+                        }
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                // Skip the comment, up to (not including) the newline.
+                while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            ';' => terminated = true,
+            c if c.is_whitespace() => {}
+            _ => terminated = false,
+        }
+    }
+    terminated
+}
+
 /// Renders a response for display.
 pub fn render(r: &Response) -> String {
     match r {
@@ -131,5 +167,22 @@ pub fn render(r: &Response) -> String {
                 if rows == 1 { "" } else { "s" }
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends_with_terminator as ends;
+
+    #[test]
+    fn statement_terminators() {
+        assert!(ends("Users;\n"));
+        assert!(ends("Users; // trailing comment\n"));
+        assert!(!ends("Users"));
+        assert!(!ends("RELATION {\n// Note;\n"));
+        assert!(!ends("RELATION { TUPLE { s \"a;\n"));
+        assert!(!ends("RELATION { TUPLE { s \"a;\" } }"));
+        assert!(ends("RELATION { TUPLE { s \"a\\\";\" } };"));
+        assert!(ends("RELATION {\n// Note;\nTUPLE { id 1 }\n};\n"));
     }
 }

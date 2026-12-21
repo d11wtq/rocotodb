@@ -105,8 +105,17 @@ CONSTRAINT orders_user_fk IS_EMPTY ( Orders { user_id } MINUS Users { user_id } 
 See the module docs in `crates/tbd-server/src/lib.rs`. In short: Handshake
 opens a session, and the client sends the session id as the `x-tbd-session`
 header. DoAction `execute` runs a script and streams one JSON result per
-statement. Query results are fetched with DoGet using the returned ticket.
-Errors arrive as gRPC status messages that contain a rendered diagnostic.
+statement. Query results are fetched with DoGet using the returned ticket,
+from the same session. Errors arrive as gRPC status messages that contain a
+rendered diagnostic.
+
+**PoC shortcut:** there is no authentication or authorisation. Anyone who
+can reach the listener has full access to the database, so the server binds
+to loopback by default.
+
+Hostile input is bounded where it could crash the server. Expressions
+deeper than `tbd_lang::MAX_DEPTH` are rejected at parse time, and keys
+longer than fjall's 64 KiB limit are rejected at write time.
 
 ## Not yet decided / future
 

@@ -120,14 +120,17 @@ impl Session {
                     .ok_or_else(|| tx_err("no transaction in progress"))?;
                 Ok(Outcome::Done("rolled back".into()))
             }
-            _ => match self.txn.take() {
-                // Explicit transaction: a failed statement leaves the
-                // transaction as it was before the statement.
-                Some(mut txn) => {
-                    let before = txn.clone();
-                    let res = self.run(&mut txn, stmt).await;
-                    self.txn = Some(if res.is_ok() { txn } else { before });
-                    res
+            _ => match &self.txn {
+                // Explicit transaction: the statement runs against a working
+                // copy, which replaces the transaction only on success. A
+                // failed statement, or one whose future is dropped part way
+                // (e.g. a cancelled request), leaves the transaction as it
+                // was before the statement.
+                Some(txn) => {
+                    let mut working = txn.clone();
+                    let out = self.run(&mut working, stmt).await?;
+                    self.txn = Some(working);
+                    Ok(out)
                 }
                 // Autocommit: the statement is its own transaction.
                 None => {
@@ -180,10 +183,13 @@ impl Session {
                 let def = txn.relvar(relvar)?.expect("type checked");
                 let batches = self.collect(txn, source).await?;
                 let tuples = batches_to_tuples(&def.heading, &batches)?;
+                let mut inserted = 0;
                 for t in &tuples {
-                    txn.insert(&def, t)?;
+                    if txn.insert(&def, t)? {
+                        inserted += 1;
+                    }
                 }
-                plural(tuples.len(), "inserted")
+                plural(inserted, "inserted")
             }
 
             StatementKind::Delete { relvar, predicate } => {
@@ -204,7 +210,14 @@ impl Session {
             } => {
                 let def = txn.relvar(relvar)?.expect("type checked");
                 // One plan yields each matching tuple's old and new values
-                // side by side: `a` (old) and `__new_a` (new).
+                // side by side: `a` (old) and `{prefix}a` (new). The prefix
+                // is chosen so that no new name collides with an attribute,
+                // and is the same for every attribute so canonical order is
+                // preserved.
+                let mut prefix = String::from("__new_");
+                while def.heading.names().any(|n| n.starts_with(&prefix)) {
+                    prefix.push('_');
+                }
                 let input = Lowerer::new(txn).rel(&restricted(relvar, predicate))?;
                 let mut exprs: Vec<Expr> = def.heading.names().map(attr).collect();
                 for (name, _) in def.heading.iter() {
@@ -212,7 +225,7 @@ impl Session {
                         Some((_, e)) => scalar(e),
                         None => attr(name),
                     };
-                    exprs.push(new.alias(format!("__new_{name}")));
+                    exprs.push(new.alias(format!("{prefix}{name}")));
                 }
                 let plan = LogicalPlanBuilder::from(input).project(exprs)?.build()?;
                 let batches = self.ctx.execute_logical_plan(plan).await?.collect().await?;
@@ -220,7 +233,7 @@ impl Session {
                 let new_heading: Heading = def
                     .heading
                     .iter()
-                    .map(|(n, t)| (format!("__new_{n}"), t))
+                    .map(|(n, t)| (format!("{prefix}{n}"), t))
                     .collect();
                 let new = batches_to_tuples(&new_heading, &batches)?;
                 // Delete everything first so that updates which permute key
