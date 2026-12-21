@@ -172,6 +172,7 @@ impl Engine {
             inner: self.data.prefix(prefix),
             ts,
             current: None,
+            failed: false,
         }
     }
 }
@@ -186,6 +187,10 @@ struct CommittedIter {
     ts: u64,
     /// The user key most recently resolved, whose older versions to skip.
     current: Option<Vec<u8>>,
+    /// Set once an error is returned. The iteration ends there: the failed
+    /// entry's key was never resolved, so going on could yield one of its
+    /// older versions as if it were the visible one.
+    failed: bool,
 }
 
 impl Iterator for CommittedIter {
@@ -193,6 +198,9 @@ impl Iterator for CommittedIter {
     type Item = Result<(Vec<u8>, Vec<u8>)>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
         for guard in self.inner.by_ref() {
             let step = (|| {
                 let (k, v) = guard.into_inner()?;
@@ -212,7 +220,10 @@ impl Iterator for CommittedIter {
             match step {
                 Ok(None) => continue,
                 Ok(Some(entry)) => return Some(Ok(entry)),
-                Err(e) => return Some(Err(e)),
+                Err(e) => {
+                    self.failed = true;
+                    return Some(Err(e));
+                }
             }
         }
         None
