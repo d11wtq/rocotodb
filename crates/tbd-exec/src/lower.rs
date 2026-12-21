@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use datafusion::catalog::MemTable;
+use datafusion::catalog::{MemTable, TableProvider};
 use datafusion::common::{Column, JoinType};
 use datafusion::datasource::provider_as_source;
 use datafusion::functions::expr_fn::coalesce;
@@ -18,6 +18,8 @@ use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder, lit};
 use tbd_core::ir::*;
 use tbd_core::{Heading, Tuple, Value};
 use tbd_storage::Transaction;
+
+use crate::table::RelvarTable;
 
 use crate::convert::{schema_for, tuples_to_batch};
 use crate::session::ExecError;
@@ -56,19 +58,21 @@ impl<'a> Lowerer<'a> {
         format!("t{}", self.next_alias)
     }
 
-    /// Scans a set of tuples, materialised as an in-memory table.
-    ///
-    /// PoC shortcut: relvars are read eagerly from the transaction. A real
-    /// implementation would provide a streaming `TableProvider` with
-    /// projection and filter push-down into storage.
-    fn scan_tuples(&mut self, heading: &Heading, tuples: &[Tuple]) -> Result<LogicalPlan> {
-        let batch = tuples_to_batch(heading, tuples)?;
-        let table = MemTable::try_new(schema_for(heading), vec![vec![batch]])?;
+    /// Scans `table`, re-establishing the unqualified-columns invariant.
+    fn scan(&mut self, heading: &Heading, table: Arc<dyn TableProvider>) -> Result<LogicalPlan> {
         let alias = self.alias();
-        let plan = LogicalPlanBuilder::scan(&alias, provider_as_source(Arc::new(table)), None)?
+        let plan = LogicalPlanBuilder::scan(&alias, provider_as_source(table), None)?
             .project(heading.names().map(|n| qualified(&alias, n).alias(n)))?
             .build()?;
         Ok(plan)
+    }
+
+    /// Scans a relation literal's tuples, held in memory. Literals come from
+    /// the query text, so they are small.
+    fn scan_tuples(&mut self, heading: &Heading, tuples: &[Tuple]) -> Result<LogicalPlan> {
+        let batch = tuples_to_batch(heading, tuples)?;
+        let table = MemTable::try_new(schema_for(heading), vec![vec![batch]])?;
+        self.scan(heading, Arc::new(table))
     }
 
     pub fn rel(&mut self, e: &RelExpr) -> Result<LogicalPlan> {
@@ -78,8 +82,9 @@ impl<'a> Lowerer<'a> {
                     .txn
                     .relvar(name)?
                     .ok_or_else(|| ExecError::Internal(format!("relvar `{name}` vanished")))?;
-                let tuples = self.txn.scan(&def)?;
-                self.scan_tuples(&def.heading, &tuples)
+                let heading = def.heading.clone();
+                let table = RelvarTable::new(self.txn.snapshot(), def);
+                self.scan(&heading, Arc::new(table))
             }
 
             RelExprKind::Literal(rows) => {

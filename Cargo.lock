@@ -2681,7 +2681,9 @@ dependencies = [
 name = "tbd-exec"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "datafusion",
+ "futures",
  "tbd-core",
  "tbd-lang",
  "tbd-storage",

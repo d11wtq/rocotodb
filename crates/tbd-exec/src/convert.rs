@@ -8,7 +8,7 @@ use datafusion::arrow::array::{
 };
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
-use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
 use crate::session::ExecError;
@@ -33,51 +33,107 @@ pub fn schema_for(heading: &Heading) -> SchemaRef {
 
 /// Builds a record batch from tuples in canonical attribute order.
 pub fn tuples_to_batch(heading: &Heading, tuples: &[Tuple]) -> Result<RecordBatch, ExecError> {
-    let columns: Vec<ArrayRef> = heading
-        .iter()
-        .enumerate()
-        .map(|(i, (_, ty))| -> ArrayRef {
-            match ty {
-                ScalarType::Integer => {
-                    let mut b = Int64Builder::with_capacity(tuples.len());
-                    for t in tuples {
-                        let Value::Integer(v) = &t.0[i] else {
-                            unreachable!("type checked")
-                        };
-                        b.append_value(*v);
-                    }
-                    Arc::new(b.finish())
-                }
-                ScalarType::Char => {
-                    let mut b = StringBuilder::new();
-                    for t in tuples {
-                        let Value::Char(v) = &t.0[i] else {
-                            unreachable!("type checked")
-                        };
-                        b.append_value(v);
-                    }
-                    Arc::new(b.finish())
-                }
-                ScalarType::Boolean => {
-                    let mut b = BooleanBuilder::with_capacity(tuples.len());
-                    for t in tuples {
-                        let Value::Boolean(v) = &t.0[i] else {
-                            unreachable!("type checked")
-                        };
-                        b.append_value(*v);
-                    }
-                    Arc::new(b.finish())
-                }
-            }
-        })
-        .collect();
-    let schema = schema_for(heading);
-    if columns.is_empty() {
-        let opts = datafusion::arrow::record_batch::RecordBatchOptions::new()
-            .with_row_count(Some(tuples.len()));
-        return Ok(RecordBatch::try_new_with_options(schema, columns, &opts)?);
+    let mut b = BatchBuilder::new(heading, None, tuples.len());
+    for t in tuples {
+        b.push(t);
     }
-    Ok(RecordBatch::try_new(schema, columns)?)
+    b.finish()
+}
+
+/// Accumulates tuples into a record batch, keeping only some attributes.
+///
+/// Tuples are in canonical attribute order for the heading; `projection`
+/// picks attributes by index into that order (all of them when `None`).
+pub struct BatchBuilder {
+    schema: SchemaRef,
+    columns: Vec<(usize, ColumnBuilder)>,
+    rows: usize,
+}
+
+enum ColumnBuilder {
+    Integer(Int64Builder),
+    Char(StringBuilder),
+    Boolean(BooleanBuilder),
+}
+
+impl BatchBuilder {
+    pub fn new(heading: &Heading, projection: Option<&[usize]>, capacity: usize) -> Self {
+        let full = schema_for(heading);
+        let indices: Vec<usize> = match projection {
+            Some(p) => p.to_vec(),
+            None => (0..heading.len()).collect(),
+        };
+        let types: Vec<ScalarType> = heading.iter().map(|(_, t)| t).collect();
+        let columns = indices
+            .iter()
+            .map(|&i| {
+                let col = match types[i] {
+                    ScalarType::Integer => {
+                        ColumnBuilder::Integer(Int64Builder::with_capacity(capacity))
+                    }
+                    ScalarType::Char => ColumnBuilder::Char(StringBuilder::new()),
+                    ScalarType::Boolean => {
+                        ColumnBuilder::Boolean(BooleanBuilder::with_capacity(capacity))
+                    }
+                };
+                (i, col)
+            })
+            .collect();
+        let schema = Arc::new(full.project(&indices).expect("indices are in the heading"));
+        BatchBuilder {
+            schema,
+            columns,
+            rows: 0,
+        }
+    }
+
+    pub fn schema(&self) -> SchemaRef {
+        self.schema.clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
+    pub fn push(&mut self, tuple: &Tuple) {
+        for (i, col) in &mut self.columns {
+            match (col, &tuple.0[*i]) {
+                (ColumnBuilder::Integer(b), Value::Integer(v)) => b.append_value(*v),
+                (ColumnBuilder::Char(b), Value::Char(v)) => b.append_value(v),
+                (ColumnBuilder::Boolean(b), Value::Boolean(v)) => b.append_value(*v),
+                _ => unreachable!("tuple matches its heading"),
+            }
+        }
+        self.rows += 1;
+    }
+
+    /// The batch of everything pushed so far. The builder is left empty,
+    /// ready for the next batch.
+    pub fn finish(&mut self) -> Result<RecordBatch, ExecError> {
+        let columns: Vec<ArrayRef> = self
+            .columns
+            .iter_mut()
+            .map(|(_, col)| -> ArrayRef {
+                match col {
+                    ColumnBuilder::Integer(b) => Arc::new(b.finish()),
+                    ColumnBuilder::Char(b) => Arc::new(b.finish()),
+                    ColumnBuilder::Boolean(b) => Arc::new(b.finish()),
+                }
+            })
+            .collect();
+        // A batch with no columns (e.g. for `COUNT()`) still has a row count.
+        let opts = RecordBatchOptions::new().with_row_count(Some(self.rows));
+        self.rows = 0;
+        Ok(RecordBatch::try_new_with_options(
+            self.schema.clone(),
+            columns,
+            &opts,
+        )?)
+    }
 }
 
 /// Normalises engine output to the canonical schema for `heading`: columns
@@ -101,8 +157,7 @@ pub fn normalize_batch(heading: &Heading, batch: &RecordBatch) -> Result<RecordB
         columns.push(cast(col, field.data_type())?);
     }
     if columns.is_empty() {
-        let opts = datafusion::arrow::record_batch::RecordBatchOptions::new()
-            .with_row_count(Some(batch.num_rows()));
+        let opts = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
         return Ok(RecordBatch::try_new_with_options(schema, columns, &opts)?);
     }
     Ok(RecordBatch::try_new(schema, columns)?)
