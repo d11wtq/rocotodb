@@ -4,18 +4,62 @@
 //! heading is a *set* of attributes: attribute order carries no meaning. We
 //! store headings in a `BTreeMap` so that every heading has one canonical
 //! attribute order, which storage and execution rely on.
+//!
+//! A user-defined type has one possible representation (possrep): named
+//! components, each of some type. Its values are the tuples of component
+//! values, in declaration order:
+//!
+//! ```text
+//!   TYPE POINT POSSREP { X INTEGER, Y INTEGER };
+//!
+//!   ScalarType::User(POINT { X INTEGER, Y INTEGER })
+//!   Value::Possrep([Integer(1), Integer(2)])        -- POINT(1, 2)
+//! ```
+//!
+//! PoC shortcut: a user-defined type carries its components wherever it
+//! goes, so storage and execution never look types up. That is sound only
+//! while types cannot be altered or dropped.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// The built-in scalar types supported by the proof of concept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A scalar type: built in, or user-defined.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ScalarType {
     Integer,
     Char,
     Boolean,
+    User(Box<UserType>),
+}
+
+/// A user-defined type with a single possrep.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UserType {
+    pub name: String,
+    /// Components in declaration order: the selector's parameter order.
+    pub components: Vec<(String, ScalarType)>,
+}
+
+impl UserType {
+    pub fn component(&self, name: &str) -> Option<&ScalarType> {
+        self.components
+            .iter()
+            .find(|(c, _)| c == name)
+            .map(|(_, t)| t)
+    }
+
+    /// How many components it holds, counted through nested types.
+    pub fn size(&self) -> usize {
+        self.components
+            .iter()
+            .map(|(_, t)| match t {
+                ScalarType::User(u) => 1 + u.size(),
+                _ => 1,
+            })
+            .sum()
+    }
 }
 
 impl fmt::Display for ScalarType {
@@ -24,6 +68,7 @@ impl fmt::Display for ScalarType {
             ScalarType::Integer => "INTEGER",
             ScalarType::Char => "CHAR",
             ScalarType::Boolean => "BOOLEAN",
+            ScalarType::User(t) => &t.name,
         })
     }
 }
@@ -34,14 +79,20 @@ pub enum Value {
     Integer(i64),
     Char(String),
     Boolean(bool),
+    /// A value of a user-defined type: its components in declaration order.
+    /// It does not know its type, which the heading it belongs to does.
+    Possrep(Vec<Value>),
 }
 
 impl Value {
-    pub fn scalar_type(&self) -> ScalarType {
+    /// The type of a literal: `None` for a value of a user-defined type,
+    /// which can be written only with its selector.
+    pub fn literal_type(&self) -> Option<ScalarType> {
         match self {
-            Value::Integer(_) => ScalarType::Integer,
-            Value::Char(_) => ScalarType::Char,
-            Value::Boolean(_) => ScalarType::Boolean,
+            Value::Integer(_) => Some(ScalarType::Integer),
+            Value::Char(_) => Some(ScalarType::Char),
+            Value::Boolean(_) => Some(ScalarType::Boolean),
+            Value::Possrep(_) => None,
         }
     }
 }
@@ -53,6 +104,16 @@ impl fmt::Display for Value {
             Value::Char(s) => write!(f, "{s:?}"),
             Value::Boolean(true) => f.write_str("TRUE"),
             Value::Boolean(false) => f.write_str("FALSE"),
+            Value::Possrep(vs) => {
+                f.write_str("(")?;
+                for (i, v) in vs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{v}")?;
+                }
+                f.write_str(")")
+            }
         }
     }
 }
@@ -78,8 +139,8 @@ impl Heading {
         }
     }
 
-    pub fn get(&self, name: &str) -> Option<ScalarType> {
-        self.0.get(name).copied()
+    pub fn get(&self, name: &str) -> Option<&ScalarType> {
+        self.0.get(name)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -91,8 +152,8 @@ impl Heading {
     }
 
     /// Attributes in canonical (sorted) order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, ScalarType)> {
-        self.0.iter().map(|(k, v)| (k.as_str(), *v))
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ScalarType)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v))
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

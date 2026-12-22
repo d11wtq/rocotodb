@@ -74,9 +74,8 @@ nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size
 limits count only what expansion adds, and are charged before each copy.
 
-Next: user-defined types whose selectors and `THE_` operators are inlined
-the same way, then a spike on running procedural code as WASM over Arrow
-batches.
+Next: type constraints, then a spike on running procedural code as WASM
+over Arrow batches.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the
@@ -89,6 +88,49 @@ message through, inside our own "evaluation failed" error.
 `DROP OPERATOR`, which would need dependency tracking. An argument used
 several times in a body is copied, and so computed several times unless
 DataFusion eliminates the common subexpression.
+
+### User-defined types
+
+A type has one possible representation (possrep): named components, each of
+a built-in or user-defined type. Types are stored in the catalog (system
+relvar 3). A type's selector shares the operators' namespace, so declaring
+a type or an operator also writes a claim on its name (system relvar 4):
+two transactions that take the same name conflict at commit. A type may
+hold at most 1024 components counted through nested types, since each
+type carries its components' definitions.
+
+```
+TYPE POINT POSSREP { X INTEGER, Y INTEGER };
+
+VAR Shapes REAL RELATION { id INTEGER, at POINT } KEY { id };
+INSERT Shapes RELATION { TUPLE { id 1, at POINT(1, 2) } };
+EXTEND Shapes : { x := THE_X(at) }
+```
+
+The type's name is its selector, an operator that builds values from the
+components in declaration order. `THE_X` reads component `X` of any type
+that has one. Both go through the type checker like any call. Then
+inlining turns them into `Possrep` and `Component` IR nodes, which the
+parser never produces, and lowering turns those into DataFusion's
+`named_struct` and `get_field`. So a value is an Arrow struct, and the
+engine sees nothing but built-ins.
+
+Declarations name types (`ir::TypeName`), and the type checker resolves
+the names. In storage, a value's encoding is its components' encodings in
+order, so keys stay order-preserving and prefix-free.
+
+**PoC shortcuts:**
+- **Components are embedded:** a user-defined `ScalarType` carries its
+  components, so storage and execution never look a type up. That holds
+  only while types cannot be altered or dropped, and there is no
+  `DROP TYPE`.
+- **Possreps:** one per type, and no type constraint yet.
+- **`THE_` resolution:** the type checker resolves `THE_` by argument type,
+  a special case standing in for overloading.
+- **Equality only:** values compare for equality, and nothing else: `<`,
+  `MIN` and `MAX` are rejected until a type can define its own ordering.
+- **Display:** the shell shows values in Arrow's struct format,
+  `{X: 1, Y: 2}`, not as selector calls.
 
 ## Execution (DataFusion)
 
@@ -127,8 +169,8 @@ key   = relvar_id u64 BE | order-preserving, prefix-free key encoding | !commit_
 value = 0x00 (tombstone) | 0x01 ++ encoded tuple
 ```
 
-The catalog (relvar and constraint definitions) is stored in the same layout,
-as system relvars 0 and 1. So DDL is transactional and visible to later
+The catalog is stored in the same layout, as system relvars: 0 holds
+relvars, 1 constraints, 2 operators, 3 types and 4 operator-name claims. So DDL is transactional and visible to later
 statements in the same transaction.
 
 - **Isolation:** snapshot isolation. `begin` takes `read_ts = last_committed`.
@@ -146,7 +188,15 @@ statements in the same transaction.
 
 **PoC shortcuts:** no GC of old versions; there is one global commit lock;
 every constraint is re-evaluated in full at every statement and commit; there
-are no secondary indexes; each relvar has only one key.
+are no secondary indexes; each relvar has only one key. Stores carry no
+format version, so nothing stops an older build opening a newer store, or
+handles a store written by an older build. Two known cases: an older build
+can declare an operator under an existing type's name, which then shadows
+its selector; and an operator named `THE_X` from before user types shadows
+the `THE_X` component operator. New reserved words (`TYPE`, `POSSREP`) can
+also make an existing relvar of that name unreachable, as there are no
+quoted identifiers. On main: a format version that older builds refuse,
+migrations on upgrade, and quoted identifiers.
 
 ## Constraints
 

@@ -24,6 +24,11 @@
 //! replaces each call of one with its body, so execution only ever sees
 //! built-ins.
 //!
+//! So do selectors: a user-defined type's name is the operator that builds
+//! its values, `POINT(1, 2)`. The `THE_` operators that read components are
+//! resolved by the type checker from their argument's type, since one name
+//! like `THE_X` can apply to several types.
+//!
 //! PoC shortcut: no overloading. One name, one signature. Tutorial D allows
 //! several operators with the same name and different parameter types, which
 //! user-defined types will need (e.g. `=` per type). Resolution will then
@@ -31,7 +36,7 @@
 
 use crate::ir::OperatorDef;
 use crate::typecheck::Catalog;
-use crate::types::ScalarType;
+use crate::types::{ScalarType, UserType};
 
 /// The parameter and result types of an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +50,8 @@ pub struct Signature {
 pub enum Operator {
     Builtin(Builtin),
     User(OperatorDef),
+    /// The selector of a user-defined type.
+    Selector(UserType),
 }
 
 impl Operator {
@@ -52,8 +59,12 @@ impl Operator {
         match self {
             Operator::Builtin(b) => b.signature(),
             Operator::User(def) => Signature {
-                params: def.params.iter().map(|(_, t)| *t).collect(),
-                returns: def.returns,
+                params: def.params.iter().map(|(_, t)| t.clone()).collect(),
+                returns: def.returns.clone(),
+            },
+            Operator::Selector(t) => Signature {
+                params: t.components.iter().map(|(_, t)| t.clone()).collect(),
+                returns: ScalarType::User(Box::new(t.clone())),
             },
         }
     }
@@ -104,12 +115,13 @@ impl Builtin {
     }
 }
 
-/// Resolves an operator name: built-ins first, then the catalog. Names are
-/// case-sensitive, like keywords.
+/// Resolves an operator name: built-ins first, then the catalog's operators
+/// and types. Names are case-sensitive, like keywords.
 pub fn resolve(name: &str, cat: &dyn Catalog) -> Option<Operator> {
     builtin(name)
         .map(Operator::Builtin)
         .or_else(|| cat.operator(name).map(Operator::User))
+        .or_else(|| cat.user_type(name).map(Operator::Selector))
 }
 
 pub fn builtin(name: &str) -> Option<Builtin> {

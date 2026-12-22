@@ -1,24 +1,41 @@
 //! Conversion between tbd tuples and Arrow record batches.
+//!
+//! A value of a user-defined type is an Arrow struct whose fields are its
+//! components, in declaration order:
+//!
+//! ```text
+//!   p POINT          Struct { X: Int64, Y: Int64 }
+//!   POINT(1, 2)      {X: 1, Y: 2}
+//! ```
 
 use std::sync::Arc;
 
 use datafusion::arrow::array::{
     Array, ArrayRef, BooleanArray, BooleanBuilder, Int64Array, Int64Builder, StringArray,
-    StringBuilder,
+    StringBuilder, StructArray,
 };
 use datafusion::arrow::compute::cast;
-use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
 use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
+use tbd_core::types::UserType;
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
 use crate::session::ExecError;
 
-pub fn arrow_type(ty: ScalarType) -> DataType {
+pub fn arrow_type(ty: &ScalarType) -> DataType {
     match ty {
         ScalarType::Integer => DataType::Int64,
         ScalarType::Char => DataType::Utf8,
         ScalarType::Boolean => DataType::Boolean,
+        ScalarType::User(t) => DataType::Struct(fields(t)),
     }
+}
+
+fn fields(t: &UserType) -> Fields {
+    t.components
+        .iter()
+        .map(|(name, ty)| Field::new(name, arrow_type(ty), false))
+        .collect()
 }
 
 /// The Arrow schema for a heading: canonical attribute order, no nulls.
@@ -54,6 +71,8 @@ enum ColumnBuilder {
     Integer(Int64Builder),
     Char(StringBuilder),
     Boolean(BooleanBuilder),
+    /// Values of a user-defined type, built into a struct array at the end.
+    Possrep(ScalarType, Vec<Value>),
 }
 
 impl BatchBuilder {
@@ -63,7 +82,7 @@ impl BatchBuilder {
             Some(p) => p.to_vec(),
             None => (0..heading.len()).collect(),
         };
-        let types: Vec<ScalarType> = heading.iter().map(|(_, t)| t).collect();
+        let types: Vec<&ScalarType> = heading.iter().map(|(_, t)| t).collect();
         let columns = indices
             .iter()
             .map(|&i| {
@@ -75,6 +94,7 @@ impl BatchBuilder {
                     ScalarType::Boolean => {
                         ColumnBuilder::Boolean(BooleanBuilder::with_capacity(capacity))
                     }
+                    t @ ScalarType::User(_) => ColumnBuilder::Possrep(t.clone(), Vec::new()),
                 };
                 (i, col)
             })
@@ -105,6 +125,7 @@ impl BatchBuilder {
                 (ColumnBuilder::Integer(b), Value::Integer(v)) => b.append_value(*v),
                 (ColumnBuilder::Char(b), Value::Char(v)) => b.append_value(v),
                 (ColumnBuilder::Boolean(b), Value::Boolean(v)) => b.append_value(*v),
+                (ColumnBuilder::Possrep(_, vs), v @ Value::Possrep(_)) => vs.push(v.clone()),
                 _ => unreachable!("tuple matches its heading"),
             }
         }
@@ -122,6 +143,10 @@ impl BatchBuilder {
                     ColumnBuilder::Integer(b) => Arc::new(b.finish()),
                     ColumnBuilder::Char(b) => Arc::new(b.finish()),
                     ColumnBuilder::Boolean(b) => Arc::new(b.finish()),
+                    ColumnBuilder::Possrep(t, vs) => {
+                        let vs = std::mem::take(vs);
+                        array_of(t, &vs.iter().collect::<Vec<_>>())
+                    }
                 }
             })
             .collect();
@@ -175,28 +200,87 @@ pub fn batches_to_tuples(
             .map(|_| Vec::with_capacity(heading.len()))
             .collect();
         for (col, (_, ty)) in batch.columns().iter().zip(heading.iter()) {
-            match ty {
-                ScalarType::Integer => {
-                    let a = col.as_any().downcast_ref::<Int64Array>().expect("cast");
-                    for (r, v) in rows.iter_mut().zip(a.values()) {
-                        r.push(Value::Integer(*v));
-                    }
-                }
-                ScalarType::Char => {
-                    let a = col.as_any().downcast_ref::<StringArray>().expect("cast");
-                    for (i, r) in rows.iter_mut().enumerate() {
-                        r.push(Value::Char(a.value(i).to_string()));
-                    }
-                }
-                ScalarType::Boolean => {
-                    let a = col.as_any().downcast_ref::<BooleanArray>().expect("cast");
-                    for (i, r) in rows.iter_mut().enumerate() {
-                        r.push(Value::Boolean(a.value(i)));
-                    }
-                }
+            for (r, v) in rows.iter_mut().zip(values_of(ty, col.as_ref())) {
+                r.push(v);
             }
         }
         out.extend(rows.into_iter().map(Tuple));
     }
     Ok(out)
+}
+
+/// An array of values of type `ty`.
+fn array_of(ty: &ScalarType, values: &[&Value]) -> ArrayRef {
+    match ty {
+        ScalarType::Integer => Arc::new(Int64Array::from_iter_values(values.iter().map(
+            |v| match v {
+                Value::Integer(i) => *i,
+                _ => wrong(ty),
+            },
+        ))),
+        ScalarType::Char => Arc::new(StringArray::from_iter_values(values.iter().map(
+            |v| match v {
+                Value::Char(s) => s,
+                _ => wrong(ty),
+            },
+        ))),
+        ScalarType::Boolean => Arc::new(BooleanArray::from_iter(values.iter().map(|v| match v {
+            Value::Boolean(b) => Some(*b),
+            _ => wrong(ty),
+        }))),
+        ScalarType::User(t) => {
+            let children = t
+                .components
+                .iter()
+                .enumerate()
+                .map(|(i, (_, ct))| {
+                    let component: Vec<&Value> = values
+                        .iter()
+                        .map(|v| match v {
+                            Value::Possrep(cs) => &cs[i],
+                            _ => wrong(ty),
+                        })
+                        .collect();
+                    array_of(ct, &component)
+                })
+                .collect();
+            Arc::new(StructArray::new(fields(t), children, None))
+        }
+    }
+}
+
+fn wrong(ty: &ScalarType) -> ! {
+    unreachable!("a value does not match its type {ty}")
+}
+
+/// The values in `col`, an array of type `ty` (after normalising).
+fn values_of(ty: &ScalarType, col: &dyn Array) -> Vec<Value> {
+    match ty {
+        ScalarType::Integer => {
+            let a = col.as_any().downcast_ref::<Int64Array>().expect("cast");
+            a.values().iter().map(|v| Value::Integer(*v)).collect()
+        }
+        ScalarType::Char => {
+            let a = col.as_any().downcast_ref::<StringArray>().expect("cast");
+            a.iter()
+                .map(|v| Value::Char(v.unwrap_or_default().to_string()))
+                .collect()
+        }
+        ScalarType::Boolean => {
+            let a = col.as_any().downcast_ref::<BooleanArray>().expect("cast");
+            a.iter()
+                .map(|v| Value::Boolean(v.unwrap_or_default()))
+                .collect()
+        }
+        ScalarType::User(t) => {
+            let a = col.as_any().downcast_ref::<StructArray>().expect("cast");
+            let mut rows: Vec<Vec<Value>> = vec![Vec::with_capacity(t.components.len()); a.len()];
+            for ((_, ct), child) in t.components.iter().zip(a.columns()) {
+                for (r, v) in rows.iter_mut().zip(values_of(ct, child.as_ref())) {
+                    r.push(v);
+                }
+            }
+            rows.into_iter().map(Value::Possrep).collect()
+        }
+    }
 }

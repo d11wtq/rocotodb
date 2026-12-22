@@ -185,21 +185,41 @@ impl Inliner<'_> {
                     stats,
                 )
             }
+            ScalarExprKind::Possrep(fields) => {
+                let mut stats = Vec::with_capacity(fields.len());
+                let mut out = Vec::with_capacity(fields.len());
+                for (c, e) in fields {
+                    let b = self.expr(e, frame, at.child())?;
+                    stats.push(b.stats());
+                    out.push((c.clone(), b.expr));
+                }
+                (ScalarExprKind::Possrep(out), stats)
+            }
+            ScalarExprKind::Component(inner, c) => {
+                let [inner] = self.children([inner], frame, at.child())?;
+                let stats = vec![inner.stats()];
+                (
+                    ScalarExprKind::Component(Box::new(inner.expr), c.clone()),
+                    stats,
+                )
+            }
             ScalarExprKind::Call(name, args) => {
-                let builtin = operators::builtin(name).is_some();
-                let call_arg = if builtin { at.child() } else { at.arg() };
+                // Built-ins, selectors and THE_ become nodes of their own;
+                // a user-defined operator's body replaces its call.
+                let def = match operators::resolve(name, self.cat) {
+                    Some(operators::Operator::User(def)) => Some(def),
+                    _ => None,
+                };
+                let call_arg = if def.is_some() { at.arg() } else { at.child() };
                 let args = args
                     .iter()
                     .map(|a| self.expr(a, frame, call_arg))
                     .collect::<Result<Vec<_>>>()?;
-                if builtin {
+                let Some(def) = def else {
                     let stats = args.iter().map(Built::stats).collect();
-                    let args = args.into_iter().map(|a| a.expr).collect();
-                    let kind = ScalarExprKind::Call(name.clone(), args);
+                    let args: Vec<ScalarExpr> = args.into_iter().map(|a| a.expr).collect();
+                    let kind = self.call_node(span, name, args)?;
                     return self.node(span, kind, stats, frame.is_some());
-                }
-                let Some(def) = self.cat.operator(name) else {
-                    return err(span, format!("no operator named `{name}`"));
                 };
                 if at.nesting >= MAX_NESTING {
                     return err(
@@ -219,6 +239,31 @@ impl Inliner<'_> {
             }
         };
         self.node(span, kind, children, frame.is_some())
+    }
+
+    /// The node for a call of anything but a user-defined operator.
+    fn call_node(
+        &mut self,
+        span: Span,
+        name: &str,
+        args: Vec<ScalarExpr>,
+    ) -> Result<ScalarExprKind> {
+        if operators::builtin(name).is_some() {
+            return Ok(ScalarExprKind::Call(name.to_string(), args));
+        }
+        if let Some(t) = self.cat.user_type(name) {
+            // The component names come from the catalog, not the source:
+            // charge them like any other copied text.
+            let names: usize = t.components.iter().map(|(c, _)| c.len()).sum();
+            self.charge(names, span)?;
+            let fields = t.components.into_iter().map(|(c, _)| c).zip(args);
+            return Ok(ScalarExprKind::Possrep(fields.collect()));
+        }
+        if let (Some(c), [_]) = (name.strip_prefix("THE_"), &args[..]) {
+            let arg = args.into_iter().next().expect("one argument");
+            return Ok(ScalarExprKind::Component(Box::new(arg), c.to_string()));
+        }
+        err(span, format!("no operator named `{name}`"))
     }
 
     fn children<const N: usize>(
@@ -295,7 +340,10 @@ impl Inliner<'_> {
 fn own_bytes(kind: &ScalarExprKind) -> usize {
     match kind {
         ScalarExprKind::Literal(Value::Char(s)) => s.len(),
-        ScalarExprKind::Attr(name) | ScalarExprKind::Call(name, _) => name.len(),
+        ScalarExprKind::Attr(name)
+        | ScalarExprKind::Call(name, _)
+        | ScalarExprKind::Component(_, name) => name.len(),
+        ScalarExprKind::Possrep(fields) => fields.iter().map(|(c, _)| c.len()).sum(),
         _ => 0,
     }
 }
@@ -305,7 +353,10 @@ fn tree_bytes(e: &ScalarExpr) -> usize {
     own_bytes(&e.kind)
         + match &e.kind {
             ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
-            ScalarExprKind::Not(e) | ScalarExprKind::Neg(e) => tree_bytes(e),
+            ScalarExprKind::Not(e) | ScalarExprKind::Neg(e) | ScalarExprKind::Component(e, _) => {
+                tree_bytes(e)
+            }
+            ScalarExprKind::Possrep(fields) => fields.iter().map(|(_, e)| tree_bytes(e)).sum(),
             ScalarExprKind::Binary(_, l, r) => tree_bytes(l) + tree_bytes(r),
             ScalarExprKind::Call(_, args) => args.iter().map(tree_bytes).sum(),
         }
@@ -328,6 +379,7 @@ fn err<T>(span: Span, message: String) -> Result<T> {
 mod tests {
     use super::*;
     use crate::ir::{BinOp, OperatorDef, RelvarDef};
+    use crate::types::UserType;
     use std::collections::HashMap;
 
     struct Ops(HashMap<String, OperatorDef>);
@@ -501,6 +553,29 @@ mod tests {
         let ops = Ops(defs);
         assert!(inline(&call("B3", vec![]), &ops).is_ok());
         too_much(inline(&call("B5", vec![]), &ops).unwrap_err());
+    }
+
+    #[test]
+    fn selector_component_names_are_charged() {
+        // T has one component with a 64 KiB name; each T(1) copies it.
+        struct Types;
+        impl Catalog for Types {
+            fn relvar(&self, _: &str) -> Option<RelvarDef> {
+                None
+            }
+            fn user_type(&self, name: &str) -> Option<UserType> {
+                (name == "T").then(|| UserType {
+                    name: "T".into(),
+                    components: vec![("x".repeat(1 << 16), ScalarType::Integer)],
+                })
+            }
+        }
+        let bin = |op, l, r| sc(ScalarExprKind::Binary(op, Box::new(l), Box::new(r)));
+        let same = || bin(BinOp::Eq, call("T", vec![int(1)]), call("T", vec![int(1)]));
+        let ands = |n: usize| (1..n).fold(same(), |acc, _| bin(BinOp::And, acc, same()));
+        assert!(inline(&ands(4), &Types).is_ok());
+        let e = inline(&ands(16), &Types).unwrap_err();
+        assert!(e.message.contains("copies more than"), "{}", e.message);
     }
 
     #[test]

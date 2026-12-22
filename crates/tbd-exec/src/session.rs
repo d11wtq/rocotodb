@@ -153,6 +153,7 @@ impl Session {
     }
 
     async fn run(&self, txn: &mut Transaction, stmt: &Statement) -> Result<Outcome, ExecError> {
+        let span = stmt.span;
         let heading = typecheck::check_statement(stmt, &*txn)?;
         let outcome = match &stmt.kind {
             StatementKind::Query(expr) => {
@@ -166,14 +167,21 @@ impl Session {
             }
 
             StatementKind::CreateRelvar { name, heading, key } => {
-                let h: Heading = heading.iter().cloned().collect();
+                let h = typecheck::resolve_heading(heading, span, &*txn)?;
                 txn.create_relvar(name, h, key.clone())?;
                 format!("relvar {name} created")
             }
 
-            StatementKind::CreateOperator(def) => {
-                txn.create_operator(def.clone())?;
-                format!("operator {} created", def.name)
+            StatementKind::CreateOperator(decl) => {
+                let def = typecheck::resolve_operator(decl, span, &*txn)?;
+                txn.create_operator(def)?;
+                format!("operator {} created", decl.name)
+            }
+
+            StatementKind::CreateType { name, components } => {
+                let t = typecheck::resolve_user_type(name, components, span, &*txn)?;
+                txn.create_type(t)?;
+                format!("type {name} created")
             }
 
             StatementKind::CreateConstraint { name, expr } => {
@@ -238,7 +246,7 @@ impl Session {
                 let new_heading: Heading = def
                     .heading
                     .iter()
-                    .map(|(n, t)| (format!("{prefix}{n}"), t))
+                    .map(|(n, t)| (format!("{prefix}{n}"), t.clone()))
                     .collect();
                 let new = batches_to_tuples(&new_heading, &batches)?;
                 // Delete everything first so that updates which permute key

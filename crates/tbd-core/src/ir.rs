@@ -111,8 +111,25 @@ pub enum ScalarExprKind {
     Neg(Box<ScalarExpr>),
     Binary(BinOp, Box<ScalarExpr>, Box<ScalarExpr>),
     /// A call of a read-only operator by name, e.g. `LENGTH(name)`.
-    /// Resolved by the type checker; see [`crate::operators`].
+    /// Resolved by the type checker; see [`crate::operators`]. Selectors
+    /// (`POINT(1, 2)`) and component access (`THE_X(p)`) are calls too.
     Call(String, Vec<ScalarExpr>),
+    /// A value of a user-defined type, built from its named components in
+    /// declaration order. Only [`crate::inline`] produces this, from a
+    /// selector call.
+    Possrep(Vec<(String, ScalarExpr)>),
+    /// One component of a value of a user-defined type. Only
+    /// [`crate::inline`] produces this, from a `THE_` call.
+    Component(Box<ScalarExpr>, String),
+}
+
+/// A type as a declaration names it. The type checker resolves it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum TypeName {
+    /// One of the built-in types (never [`ScalarType::User`]).
+    Builtin(ScalarType),
+    /// A user-defined type.
+    Named(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +175,15 @@ pub struct ConstraintDef {
     pub expr: ConstraintExpr,
 }
 
+/// A user-defined, read-only operator as declared: its types are names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OperatorDecl {
+    pub name: String,
+    pub params: Vec<(String, TypeName)>,
+    pub returns: TypeName,
+    pub body: ScalarExpr,
+}
+
 /// The stored definition of a user-defined, read-only operator whose body
 /// is a single expression over its parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,8 +210,13 @@ pub enum StatementKind {
     /// `VAR name REAL RELATION { ... } KEY { ... }`
     CreateRelvar {
         name: String,
-        heading: Vec<(String, ScalarType)>,
+        heading: Vec<(String, TypeName)>,
         key: Vec<String>,
+    },
+    /// `TYPE name POSSREP { component T, ... }`
+    CreateType {
+        name: String,
+        components: Vec<(String, TypeName)>,
     },
     /// `CONSTRAINT name expr`
     CreateConstraint {
@@ -193,7 +224,7 @@ pub enum StatementKind {
         expr: ConstraintExpr,
     },
     /// `OPERATOR name (p T, ...) RETURNS T; RETURN expr; END OPERATOR`
-    CreateOperator(OperatorDef),
+    CreateOperator(OperatorDecl),
     /// `INSERT r expr`
     Insert {
         relvar: String,
