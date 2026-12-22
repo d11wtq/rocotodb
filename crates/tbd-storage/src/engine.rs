@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
-use tbd_core::ir::{ConstraintDef, RelvarDef};
+use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef};
 use tbd_core::typecheck::Catalog;
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
@@ -18,6 +18,8 @@ type Result<T> = std::result::Result<T, StorageError>;
 const SYS_RELVARS: u64 = 0;
 /// System relvar holding constraint definitions, keyed by name.
 const SYS_CONSTRAINTS: u64 = 1;
+/// System relvar holding user-defined operator definitions, keyed by name.
+const SYS_OPERATORS: u64 = 2;
 /// Ids below this are reserved for system relvars.
 const FIRST_USER_RELVAR: u64 = 16;
 
@@ -444,19 +446,19 @@ impl Transaction {
 
     pub fn relvar(&self, name: &str) -> Result<Option<RelvarDef>> {
         self.get_raw(&name_key(SYS_RELVARS, name))?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(corrupt))
+            .map(|bytes| decode(&bytes))
             .transpose()
     }
 
     pub fn relvars(&self) -> Result<Vec<RelvarDef>> {
         self.scan_raw(&relvar_prefix(SYS_RELVARS))
-            .map(|entry| serde_json::from_slice(&entry?.1).map_err(corrupt))
+            .map(|entry| decode(&entry?.1))
             .collect()
     }
 
     pub fn constraints(&self) -> Result<Vec<ConstraintDef>> {
         self.scan_raw(&relvar_prefix(SYS_CONSTRAINTS))
-            .map(|entry| serde_json::from_slice(&entry?.1).map_err(corrupt))
+            .map(|entry| decode(&entry?.1))
             .collect()
     }
 
@@ -484,6 +486,21 @@ impl Transaction {
         let key = name_key(SYS_CONSTRAINTS, &def.name);
         if self.get_raw(&key)?.is_some() {
             return Err(StorageError::ConstraintExists(def.name));
+        }
+        let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
+        self.write(key, Some(bytes))
+    }
+
+    pub fn operator(&self, name: &str) -> Result<Option<OperatorDef>> {
+        self.get_raw(&name_key(SYS_OPERATORS, name))?
+            .map(|bytes| decode(&bytes))
+            .transpose()
+    }
+
+    pub fn create_operator(&mut self, def: OperatorDef) -> Result<()> {
+        let key = name_key(SYS_OPERATORS, &def.name);
+        if self.get_raw(&key)?.is_some() {
+            return Err(StorageError::OperatorExists(def.name));
         }
         let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
         self.write(key, Some(bytes))
@@ -560,6 +577,21 @@ fn describe_key(def: &RelvarDef, tuple: &Tuple) -> String {
     format!("{{ {} }}", parts.join(", "))
 }
 
+/// Decodes a catalog entry.
+///
+/// serde_json refuses input nested more than 128 levels, and each level of
+/// an expression tree takes about three, so a stored constraint or operator
+/// body that the parser accepted could not be read back. Expressions are
+/// already bounded by the parser's depth limit (and inlined ones are never
+/// stored), so the recursion here is bounded too.
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    de.disable_recursion_limit();
+    let value = T::deserialize(&mut de).map_err(corrupt)?;
+    de.end().map_err(corrupt)?;
+    Ok(value)
+}
+
 fn corrupt(e: serde_json::Error) -> StorageError {
     StorageError::Corrupt(format!("catalog entry: {e}"))
 }
@@ -569,6 +601,10 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 impl Catalog for Transaction {
     fn relvar(&self, name: &str) -> Option<RelvarDef> {
         Transaction::relvar(self, name).ok().flatten()
+    }
+
+    fn operator(&self, name: &str) -> Option<OperatorDef> {
+        Transaction::operator(self, name).ok().flatten()
     }
 }
 

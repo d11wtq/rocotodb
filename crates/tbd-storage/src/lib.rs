@@ -55,6 +55,8 @@ pub enum StorageError {
     RelvarExists(String),
     #[error("constraint `{0}` already exists")]
     ConstraintExists(String),
+    #[error("operator `{0}` already exists")]
+    OperatorExists(String),
     #[error("corrupt data: {0}")]
     Corrupt(String),
 }

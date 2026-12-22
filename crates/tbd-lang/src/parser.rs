@@ -42,6 +42,7 @@ const KEYWORDS: &[&str] = &[
     "CONSTRAINT",
     "COUNT",
     "DELETE",
+    "END",
     "EXTEND",
     "FALSE",
     "INSERT",
@@ -54,10 +55,13 @@ const KEYWORDS: &[&str] = &[
     "MIN",
     "MINUS",
     "NOT",
+    "OPERATOR",
     "OR",
     "REAL",
     "RELATION",
     "RENAME",
+    "RETURN",
+    "RETURNS",
     "ROLLBACK",
     "SUM",
     "SUMMARIZE",
@@ -75,11 +79,9 @@ const BP_INFIX: u8 = 20;
 const BP_POSTFIX: u8 = 30;
 
 /// The deepest expression the parser accepts, counting both recursion in the
-/// parser and the depth of the expression tree it builds. Everything after
-/// parsing (type checking, lowering, DataFusion, even dropping the tree)
-/// recurses over the tree, so this bound keeps hostile input from
-/// overflowing the stack and taking the server down.
-pub const MAX_DEPTH: usize = 64;
+/// parser and the depth of the expression tree it builds. See
+/// [`tbd_core::ir::MAX_DEPTH`].
+pub const MAX_DEPTH: usize = tbd_core::ir::MAX_DEPTH;
 
 /// Parses a script: zero or more statements separated by `;`.
 pub fn parse(src: &str) -> Result<Vec<Statement>> {
@@ -293,6 +295,8 @@ impl Parser {
                 name,
                 expr: ConstraintExpr::IsEmpty(expr),
             }
+        } else if self.eat_kw("OPERATOR") {
+            self.create_operator()?
         } else if self.eat_kw("INSERT") {
             // INSERT name rel
             let relvar = self.ident("a relvar name")?;
@@ -345,6 +349,41 @@ impl Parser {
         self.expect_kw("KEY")?;
         let key = self.braced_list(|p| p.ident("an attribute name"))?;
         Ok(StatementKind::CreateRelvar { name, heading, key })
+    }
+
+    /// OPERATOR name ( param type, ... ) RETURNS type ;
+    ///   RETURN scalar ;
+    /// END OPERATOR
+    fn create_operator(&mut self) -> Result<StatementKind> {
+        let name = self.ident("an operator name")?;
+        self.expect(&Tok::LParen)?;
+        let mut params = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                let param = self.ident("a parameter name")?;
+                params.push((param, self.scalar_type()?));
+                if self.eat(&Tok::RParen) {
+                    break;
+                }
+                self.expect(&Tok::Comma)?;
+            }
+        }
+        self.expect_kw("RETURNS")?;
+        let returns = self.scalar_type()?;
+        self.expect(&Tok::Semi)?;
+        // PoC shortcut: the body is a single RETURN. Tutorial D allows a
+        // sequence of statements, with variables, IF and loops.
+        self.expect_kw("RETURN")?;
+        let body = self.scalar_expr(0)?;
+        self.expect(&Tok::Semi)?;
+        self.expect_kw("END")?;
+        self.expect_kw("OPERATOR")?;
+        Ok(StatementKind::CreateOperator(OperatorDef {
+            name,
+            params,
+            returns,
+            body,
+        }))
     }
 
     fn scalar_type(&mut self) -> Result<ScalarType> {
@@ -830,6 +869,32 @@ mod tests {
             query("R WHERE F() = G(a, b, c)"),
             RelExprKind::Restrict(..)
         ));
+    }
+
+    #[test]
+    fn operator_definition() {
+        let StatementKind::CreateOperator(def) = one(
+            "OPERATOR FULL_NAME (F CHAR, L CHAR) RETURNS CHAR; RETURN F || \" \" || L; END OPERATOR;",
+        ) else {
+            panic!()
+        };
+        assert_eq!(def.name, "FULL_NAME");
+        assert_eq!(
+            def.params,
+            [
+                ("F".into(), ScalarType::Char),
+                ("L".into(), ScalarType::Char)
+            ]
+        );
+        assert_eq!(def.returns, ScalarType::Char);
+        assert!(matches!(
+            def.body.kind,
+            ScalarExprKind::Binary(BinOp::Concat, ..)
+        ));
+        // No parameters; and the statement's own `;`s don't end it early.
+        let stmts =
+            parse("OPERATOR ANSWER () RETURNS INTEGER; RETURN 42; END OPERATOR; R").unwrap();
+        assert_eq!(stmts.len(), 2);
     }
 
     #[test]

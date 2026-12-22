@@ -14,7 +14,7 @@ use tbd_storage::{Engine, StorageError, Transaction};
 use thiserror::Error;
 
 use crate::convert::{batches_to_tuples, normalize_batch};
-use crate::lower::{Lowerer, attr, scalar};
+use crate::lower::{Lowerer, attr};
 
 #[derive(Debug, Error)]
 pub enum ExecError {
@@ -171,6 +171,11 @@ impl Session {
                 format!("relvar {name} created")
             }
 
+            StatementKind::CreateOperator(def) => {
+                txn.create_operator(def.clone())?;
+                format!("operator {} created", def.name)
+            }
+
             StatementKind::CreateConstraint { name, expr } => {
                 txn.create_constraint(ConstraintDef {
                     name: name.clone(),
@@ -222,7 +227,7 @@ impl Session {
                 let mut exprs: Vec<Expr> = def.heading.names().map(attr).collect();
                 for (name, _) in def.heading.iter() {
                     let new = match assignments.iter().find(|(a, _)| a == name) {
-                        Some((_, e)) => scalar(e),
+                        Some((_, e)) => Lowerer::new(txn).scalar(e)?,
                         None => attr(name),
                     };
                     exprs.push(new.alias(format!("{prefix}{name}")));

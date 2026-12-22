@@ -57,6 +57,12 @@ impl<'a> Lowerer<'a> {
         Lowerer { txn, next_alias: 0 }
     }
 
+    /// Lowers a type-checked scalar expression, inlining any calls of
+    /// user-defined operators first.
+    pub fn scalar(&self, e: &ScalarExpr) -> Result<Expr> {
+        Ok(scalar(&tbd_core::inline::inline(e, self.txn)?))
+    }
+
     fn alias(&mut self) -> String {
         self.next_alias += 1;
         format!("t{}", self.next_alias)
@@ -114,7 +120,7 @@ impl<'a> Lowerer<'a> {
             RelExprKind::Restrict(input, pred) => {
                 let input = self.rel(input)?;
                 Ok(LogicalPlanBuilder::from(input)
-                    .filter(scalar(pred))?
+                    .filter(self.scalar(pred)?)?
                     .build()?)
             }
 
@@ -154,7 +160,7 @@ impl<'a> Lowerer<'a> {
                 // to earlier ones.
                 for (name, e) in adds {
                     let mut exprs: Vec<Expr> = names(&plan).iter().map(|n| attr(n)).collect();
-                    exprs.push(scalar(e).alias(name));
+                    exprs.push(self.scalar(e)?.alias(name));
                     plan = LogicalPlanBuilder::from(plan).project(exprs)?.build()?;
                 }
                 Ok(plan)
@@ -256,8 +262,9 @@ fn align(plan: LogicalPlan, order: &[String]) -> Result<LogicalPlan> {
         .build()?)
 }
 
-/// Lowers a scalar expression. Attribute references are unqualified.
-pub fn scalar(e: &ScalarExpr) -> Expr {
+/// Lowers a scalar expression that calls only built-in operators (see
+/// [`Lowerer::scalar`]). Attribute references are unqualified.
+fn scalar(e: &ScalarExpr) -> Expr {
     match &e.kind {
         ScalarExprKind::Attr(n) => attr(n),
         ScalarExprKind::Literal(v) => match v {
@@ -292,8 +299,8 @@ pub fn scalar(e: &ScalarExpr) -> Expr {
 /// Lowers a call of an operator that the type checker has resolved.
 fn call(name: &str, mut args: Vec<Expr>) -> Expr {
     use datafusion::functions::expr_fn::{abs, character_length, lower, upper};
-    let Some(operators::Operator::Builtin(op)) = operators::resolve(name) else {
-        unreachable!("the type checker resolved `{name}`")
+    let Some(op) = operators::builtin(name) else {
+        unreachable!("`{name}` was inlined or rejected by the type checker")
     };
     let mut arg = || args.remove(0);
     match op {

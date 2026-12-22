@@ -9,6 +9,14 @@ use serde::{Deserialize, Serialize};
 use crate::Span;
 use crate::types::{Heading, ScalarType, Value};
 
+/// The deepest expression tree that anything may hand to the type checker or
+/// the engine, whether parsed or produced by [`crate::inline`]. Everything
+/// downstream (type checking, lowering, DataFusion, even dropping the tree)
+/// recurses over it, so this bound keeps hostile input from overflowing the
+/// stack and taking the server down. DataFusion is the deepest recurser: in
+/// a debug build on a 2 MiB thread stack it overflows somewhere past 100.
+pub const MAX_DEPTH: usize = 64;
+
 /// A relation-valued expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RelExpr {
@@ -149,6 +157,18 @@ pub struct ConstraintDef {
     pub expr: ConstraintExpr,
 }
 
+/// The stored definition of a user-defined, read-only operator whose body
+/// is a single expression over its parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OperatorDef {
+    pub name: String,
+    /// Parameters in declaration order; calls pass arguments positionally.
+    pub params: Vec<(String, ScalarType)>,
+    pub returns: ScalarType,
+    /// Refers to parameters as attributes, by name.
+    pub body: ScalarExpr,
+}
+
 /// A statement: the unit a frontend hands to the executor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Statement {
@@ -171,6 +191,8 @@ pub enum StatementKind {
         name: String,
         expr: ConstraintExpr,
     },
+    /// `OPERATOR name (p T, ...) RETURNS T; RETURN expr; END OPERATOR`
+    CreateOperator(OperatorDef),
     /// `INSERT r expr`
     Insert {
         relvar: String,

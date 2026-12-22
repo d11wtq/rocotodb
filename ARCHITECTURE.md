@@ -53,17 +53,40 @@ closed enum, so `tbd-exec` has to lower every one of them (to DataFusion's
 own functions) or it won't compile. Today's built-ins are `LENGTH`, `UPPER`,
 `LOWER` and `ABS`, plus the infix `||` for concatenation.
 
-User-defined operators will resolve through the same registry, from the
-catalog. The plan, roughly in order: expression-only operators inlined into
-the IR (no runtime at all), user-defined types whose selectors and `THE_`
-operators are inlined the same way, then a spike on running procedural code
-as WASM over Arrow batches.
+User-defined operators are created with Tutorial D's `OPERATOR` statement
+and stored in the catalog (system relvar 2), so they are versioned and
+transactional like relvars:
+
+```
+OPERATOR FULL_NAME (F CHAR, L CHAR) RETURNS CHAR;
+  RETURN F || " " || L;
+END OPERATOR;
+```
+
+They need no runtime. The type checker resolves a call against the
+operator's signature, then `tbd-core::inline` replaces the call with the
+body, the parameters replaced by the arguments, before lowering. DataFusion
+only ever sees built-ins, so it optimises straight through user-defined
+operators. A body can call only operators that already exist, and
+operators cannot be redefined, so calls between them never form a cycle.
+Inlining has limits on nesting, tree depth and size, so a hostile
+definition cannot exhaust memory or the stack.
+
+Next: user-defined types whose selectors and `THE_` operators are inlined
+the same way, then a spike on running procedural code as WASM over Arrow
+batches.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the
 registry once overloading exists, so a user-defined type can define its own
 `=` and `<`. Run-time errors such as overflow in `ABS` pass DataFusion's
 message through, inside our own "evaluation failed" error.
+
+**PoC shortcuts:** an operator's body is a single `RETURN` expression
+(Tutorial D allows statements, variables, `IF` and loops). There is no
+`DROP OPERATOR`, which would need dependency tracking. An argument used
+several times in a body is copied, and so computed several times unless
+DataFusion eliminates the common subexpression.
 
 ## Execution (DataFusion)
 
