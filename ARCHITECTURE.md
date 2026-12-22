@@ -69,8 +69,10 @@ body, the parameters replaced by the arguments, before lowering. DataFusion
 only ever sees built-ins, so it optimises straight through user-defined
 operators. A body can call only operators that already exist, and
 operators cannot be redefined, so calls between them never form a cycle.
-Inlining has limits on nesting, tree depth and size, so a hostile
-definition cannot exhaust memory or the stack.
+Inlining has limits on nesting, tree depth, and the nodes and literal
+bytes it copies, so a hostile definition cannot exhaust memory or the
+stack. Depth is checked while descending, so the inliner's own recursion
+is bounded too. Size limits count only what expansion adds.
 
 Next: user-defined types whose selectors and `THE_` operators are inlined
 the same way, then a spike on running procedural code as WASM over Arrow

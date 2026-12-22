@@ -22,10 +22,13 @@
 //! statement being run.
 //!
 //! Expansion can grow without bound: an operator that uses its parameter
-//! twice doubles its argument, and such operators can be stacked. Three
-//! limits keep a hostile definition from exhausting memory or the stack,
-//! which everything after this pass needs, since it all recurses over the
-//! tree.
+//! twice doubles its argument, and such operators can be stacked. Limits on
+//! nesting, depth, nodes and copied bytes keep a hostile definition from
+//! exhausting memory or the stack, which everything after this pass needs,
+//! since it all recurses over the tree. Depth is checked on the way down as
+//! well as on the way up, so this pass's own recursion is bounded too. Nodes
+//! and bytes count only what expansion adds: an expression without user
+//! calls passes through whatever its size.
 //!
 //! PoC shortcut: an argument used several times is copied, so it is also
 //! computed several times, unless the engine notices the common
@@ -35,7 +38,7 @@ use crate::Span;
 use crate::ir::{ScalarExpr, ScalarExprKind};
 use crate::operators;
 use crate::typecheck::{Catalog, TypeError};
-use crate::types::ScalarType;
+use crate::types::{ScalarType, Value};
 
 /// How deeply calls of user-defined operators may nest, counting calls
 /// within operator bodies.
@@ -46,12 +49,18 @@ pub const MAX_DEPTH: usize = crate::ir::MAX_DEPTH;
 /// The most nodes that inlining one expression may build, counting every
 /// copy of an argument. This bounds the work, not just the result.
 pub const MAX_NODES: usize = 10_000;
+/// The most bytes of literals that copying arguments may duplicate.
+pub const MAX_BYTES: usize = 1 << 20;
 
 /// Expands every call of a user-defined operator in `e`. `e` must have
 /// passed the type checker against the same catalog.
 pub fn inline(e: &ScalarExpr, cat: &dyn Catalog) -> Result<ScalarExpr> {
-    let mut inliner = Inliner { cat, nodes: 0 };
-    Ok(inliner.expr(e, None, 0)?.expr)
+    let mut inliner = Inliner {
+        cat,
+        nodes: 0,
+        bytes: 0,
+    };
+    Ok(inliner.expr(e, None, 0, 0)?.expr)
 }
 
 /// An expression with the size and depth of its tree.
@@ -81,34 +90,47 @@ struct Frame<'f> {
 struct Inliner<'a> {
     cat: &'a dyn Catalog,
     nodes: usize,
+    bytes: usize,
 }
 
 impl Inliner<'_> {
-    fn expr(&mut self, e: &ScalarExpr, frame: Option<&Frame>, nesting: usize) -> Result<Built> {
+    /// `above` counts the nodes being built above `e`: each becomes an
+    /// ancestor of what `e` expands to.
+    fn expr(
+        &mut self,
+        e: &ScalarExpr,
+        frame: Option<&Frame>,
+        nesting: usize,
+        above: usize,
+    ) -> Result<Built> {
         // Inside a body, everything takes the span of the outermost call.
         let span = frame.map_or(e.span, |f| f.span);
+        if above >= MAX_DEPTH {
+            return too_deep(span);
+        }
+        let below = above + 1;
         let (kind, children): (ScalarExprKind, Vec<Stats>) = match &e.kind {
             ScalarExprKind::Attr(name) => {
                 if let Some(f) = frame {
                     let i = f.params.iter().position(|(p, _)| p == name);
                     let arg = &f.args[i.expect("operator bodies refer only to parameters")];
-                    return self.grow(arg.clone(), span);
+                    return self.grow(arg, span);
                 }
                 (ScalarExprKind::Attr(name.clone()), vec![])
             }
             ScalarExprKind::Literal(v) => (ScalarExprKind::Literal(v.clone()), vec![]),
             ScalarExprKind::Not(inner) => {
-                let [inner] = self.children([inner], frame, nesting)?;
+                let [inner] = self.children([inner], frame, nesting, below)?;
                 let stats = vec![inner.stats()];
                 (ScalarExprKind::Not(Box::new(inner.expr)), stats)
             }
             ScalarExprKind::Neg(inner) => {
-                let [inner] = self.children([inner], frame, nesting)?;
+                let [inner] = self.children([inner], frame, nesting, below)?;
                 let stats = vec![inner.stats()];
                 (ScalarExprKind::Neg(Box::new(inner.expr)), stats)
             }
             ScalarExprKind::Binary(op, l, r) => {
-                let [l, r] = self.children([l, r], frame, nesting)?;
+                let [l, r] = self.children([l, r], frame, nesting, below)?;
                 let stats = vec![l.stats(), r.stats()];
                 (
                     ScalarExprKind::Binary(*op, Box::new(l.expr), Box::new(r.expr)),
@@ -118,12 +140,13 @@ impl Inliner<'_> {
             ScalarExprKind::Call(name, args) => {
                 let args = args
                     .iter()
-                    .map(|a| self.expr(a, frame, nesting))
+                    .map(|a| self.expr(a, frame, nesting, below))
                     .collect::<Result<Vec<_>>>()?;
                 if operators::builtin(name).is_some() {
                     let stats = args.iter().map(Built::stats).collect();
                     let args = args.into_iter().map(|a| a.expr).collect();
-                    return self.node(span, ScalarExprKind::Call(name.clone(), args), stats);
+                    let kind = ScalarExprKind::Call(name.clone(), args);
+                    return self.node(span, kind, stats, frame.is_some());
                 }
                 let Some(def) = self.cat.operator(name) else {
                     return err(span, format!("no operator named `{name}`"));
@@ -141,10 +164,11 @@ impl Inliner<'_> {
                     args: &args,
                     span,
                 };
-                return self.expr(&def.body, Some(&frame), nesting + 1);
+                // The body replaces the call: no node of its own.
+                return self.expr(&def.body, Some(&frame), nesting + 1, above);
             }
         };
-        self.node(span, kind, children)
+        self.node(span, kind, children, frame.is_some())
     }
 
     fn children<const N: usize>(
@@ -152,29 +176,45 @@ impl Inliner<'_> {
         exprs: [&ScalarExpr; N],
         frame: Option<&Frame>,
         nesting: usize,
+        above: usize,
     ) -> Result<[Built; N]> {
         let mut out = Vec::with_capacity(N);
         for e in exprs {
-            out.push(self.expr(e, frame, nesting)?);
+            out.push(self.expr(e, frame, nesting, above)?);
         }
         Ok(out.try_into().unwrap_or_else(|_| unreachable!()))
     }
 
-    /// A new node over children with the given sizes and depths.
-    fn node(&mut self, span: Span, kind: ScalarExprKind, children: Vec<Stats>) -> Result<Built> {
+    /// A new node over children with the given sizes and depths, `expanded`
+    /// if it comes from an operator's body.
+    fn node(
+        &mut self,
+        span: Span,
+        kind: ScalarExprKind,
+        children: Vec<Stats>,
+        expanded: bool,
+    ) -> Result<Built> {
         let built = Built {
             expr: ScalarExpr { kind, span },
             nodes: 1 + children.iter().map(|c| c.0).sum::<usize>(),
             depth: 1 + children.iter().map(|c| c.1).max().unwrap_or(0),
         };
-        self.nodes += 1;
+        self.nodes += usize::from(expanded);
         self.check(built, span)
     }
 
-    /// A copy of an argument, substituted for a parameter.
-    fn grow(&mut self, arg: Built, span: Span) -> Result<Built> {
+    /// A copy of an argument, substituted for a parameter. The bytes are
+    /// charged before the copy is made.
+    fn grow(&mut self, arg: &Built, span: Span) -> Result<Built> {
         self.nodes += arg.nodes;
-        self.check(arg, span)
+        self.bytes += literal_bytes(&arg.expr);
+        if self.bytes > MAX_BYTES {
+            return err(
+                span,
+                format!("expanding operator calls here copies more than {MAX_BYTES} bytes"),
+            );
+        }
+        self.check(arg.clone(), span)
     }
 
     fn check(&self, built: Built, span: Span) -> Result<Built> {
@@ -185,13 +225,28 @@ impl Inliner<'_> {
             );
         }
         if built.depth > MAX_DEPTH {
-            return err(
-                span,
-                format!("expanding operator calls here nests more than {MAX_DEPTH} deep"),
-            );
+            return too_deep(span);
         }
         Ok(built)
     }
+}
+
+/// The bytes held by the literals in `e`.
+fn literal_bytes(e: &ScalarExpr) -> usize {
+    match &e.kind {
+        ScalarExprKind::Literal(Value::Char(s)) => s.len(),
+        ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
+        ScalarExprKind::Not(e) | ScalarExprKind::Neg(e) => literal_bytes(e),
+        ScalarExprKind::Binary(_, l, r) => literal_bytes(l) + literal_bytes(r),
+        ScalarExprKind::Call(_, args) => args.iter().map(literal_bytes).sum(),
+    }
+}
+
+fn too_deep<T>(span: Span) -> Result<T> {
+    err(
+        span,
+        format!("expanding operator calls here nests more than {MAX_DEPTH} deep"),
+    )
 }
 
 type Result<T> = std::result::Result<T, TypeError>;
@@ -204,7 +259,6 @@ fn err<T>(span: Span, message: String) -> Result<T> {
 mod tests {
     use super::*;
     use crate::ir::{BinOp, OperatorDef, RelvarDef};
-    use crate::types::Value;
     use std::collections::HashMap;
 
     struct Ops(HashMap<String, OperatorDef>);
@@ -319,15 +373,16 @@ mod tests {
         );
 
         // DEEP_n(X) = DEEP_{n-1}(X) + 1 + ... + 1: a deep tree from few calls.
-        let ones = |e: ScalarExpr| (0..30).fold(e, |acc, _| add(acc, int(1)));
-        let mut defs = HashMap::from([op("P0", attr("X"))]);
-        for n in 1..=3 {
-            defs.extend([op(
-                &format!("P{n}"),
-                ones(call(&format!("P{}", n - 1), vec![attr("X")])),
-            )]);
-        }
-        let ops = Ops(defs);
+        let deep = |ones: usize, levels: usize| {
+            let mut defs = HashMap::from([op("P0", attr("X"))]);
+            for n in 1..=levels {
+                let prev = call(&format!("P{}", n - 1), vec![attr("X")]);
+                let body = (0..ones).fold(prev, |acc, _| add(acc, int(1)));
+                defs.extend([op(&format!("P{n}"), body)]);
+            }
+            Ops(defs)
+        };
+        let ops = deep(30, 3);
         assert!(inline(&call("P2", vec![attr("a")]), &ops).is_ok());
         let e = inline(&call("P3", vec![attr("a")]), &ops).unwrap_err();
         assert!(
@@ -335,5 +390,40 @@ mod tests {
             "{}",
             e.message
         );
+        // Stopped on the way down: walking all 1920 levels first would
+        // overflow the stack before the depth on the way up was checked.
+        let ops = deep(60, 32);
+        let e = inline(&call("P32", vec![attr("a")]), &ops).unwrap_err();
+        assert!(
+            e.message.contains("nests more than 64 deep"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn copied_bytes_are_bounded() {
+        // DUP(X) = X || X, applied five times to a 64 KiB literal: 2 MiB.
+        let concat = |l, r| {
+            sc(ScalarExprKind::Binary(
+                BinOp::Concat,
+                Box::new(l),
+                Box::new(r),
+            ))
+        };
+        let ops = Ops(HashMap::from([op("DUP", concat(attr("X"), attr("X")))]));
+        let big = sc(ScalarExprKind::Literal(Value::Char("x".repeat(1 << 16))));
+        let dup = |n: usize| (0..n).fold(big.clone(), |acc, _| call("DUP", vec![acc]));
+        assert!(inline(&dup(3), &ops).is_ok());
+        let e = inline(&dup(5), &ops).unwrap_err();
+        assert!(e.message.contains("copies more than"), "{}", e.message);
+    }
+
+    #[test]
+    fn expressions_without_user_calls_pass_whatever_their_size() {
+        // A balanced tree of 2^15 additions: wide, but shallow.
+        let wide = (0..15).fold(int(1), |acc, _| add(acc.clone(), acc));
+        let ops = Ops(HashMap::new());
+        assert!(inline(&wide, &ops).is_ok());
     }
 }
