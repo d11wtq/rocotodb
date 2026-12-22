@@ -147,19 +147,12 @@ fn rel_depth(e: &RelExpr) -> usize {
 }
 
 fn scalar_depth(e: &ScalarExpr) -> usize {
-    1 + match &e.kind {
-        ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
-        ScalarExprKind::Not(inner)
-        | ScalarExprKind::Neg(inner)
-        | ScalarExprKind::Component(inner, _) => scalar_depth(inner),
-        ScalarExprKind::Possrep(fields) => fields
-            .iter()
-            .map(|(_, e)| scalar_depth(e))
-            .max()
-            .unwrap_or(0),
-        ScalarExprKind::Binary(_, l, r) => scalar_depth(l).max(scalar_depth(r)),
-        ScalarExprKind::Call(_, args) => args.iter().map(scalar_depth).max().unwrap_or(0),
-    }
+    1 + e
+        .children()
+        .into_iter()
+        .map(scalar_depth)
+        .max()
+        .unwrap_or(0)
 }
 
 impl Parser {
@@ -313,14 +306,7 @@ impl Parser {
         } else if self.eat_kw("OPERATOR") {
             self.create_operator()?
         } else if self.eat_kw("TYPE") {
-            // TYPE name POSSREP { component type, ... }
-            let name = self.ident("a type name")?;
-            self.expect_kw("POSSREP")?;
-            let components = self.braced_list(|p| {
-                let c = p.ident("a component name")?;
-                Ok((c, p.type_name()?))
-            })?;
-            StatementKind::CreateType { name, components }
+            self.create_type()?
         } else if self.eat_kw("INSERT") {
             // INSERT name rel
             let relvar = self.ident("a relvar name")?;
@@ -411,6 +397,33 @@ impl Parser {
     }
 
     /// A built-in type, or the name of a user-defined one.
+    /// `TYPE name POSSREP { component type, ... [CONSTRAINT expr] }`, after
+    /// `TYPE`.
+    fn create_type(&mut self) -> Result<StatementKind> {
+        let name = self.ident("a type name")?;
+        self.expect_kw("POSSREP")?;
+        self.expect(&Tok::LBrace)?;
+        let mut components = Vec::new();
+        let mut constraint = None;
+        loop {
+            let c = self.ident("a component name")?;
+            components.push((c, self.type_name()?));
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if self.eat_kw("CONSTRAINT") {
+                constraint = Some(self.scalar_expr(0)?);
+            }
+            self.expect(&Tok::RBrace)?;
+            break;
+        }
+        Ok(StatementKind::CreateType {
+            name,
+            components,
+            constraint,
+        })
+    }
+
     fn type_name(&mut self) -> Result<TypeName> {
         let builtin = match self.peek() {
             Some(Tok::Word(w)) => match w.as_str() {
@@ -937,8 +950,18 @@ mod tests {
                     ("X".into(), TypeName::Builtin(ScalarType::Integer)),
                     ("LABEL".into(), TypeName::Named("NAME".into())),
                 ],
+                constraint: None,
             }
         );
+        let StatementKind::CreateType { constraint, .. } =
+            one("TYPE NAT POSSREP { N INTEGER CONSTRAINT N >= 0 };")
+        else {
+            panic!("not a type");
+        };
+        assert!(matches!(
+            constraint.map(|c| c.kind),
+            Some(ScalarExprKind::Binary(BinOp::Ge, ..))
+        ));
         let e = parse("TYPE POINT { X INTEGER };").unwrap_err();
         assert!(e.message.contains("POSSREP"), "{}", e.message);
     }

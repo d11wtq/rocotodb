@@ -36,7 +36,7 @@
 //! subexpression.
 
 use crate::Span;
-use crate::ir::{ScalarExpr, ScalarExprKind};
+use crate::ir::{OperatorDef, ScalarExpr, ScalarExprKind};
 use crate::operators;
 use crate::typecheck::{Catalog, TypeError};
 use crate::types::{ScalarType, Value};
@@ -94,6 +94,18 @@ struct Frame<'f> {
     params: &'f [(String, ScalarType)],
     args: &'f [Built],
     span: Span,
+}
+
+/// Refuses to go into one more body (an operator's or a constraint's)
+/// past [`MAX_NESTING`].
+fn nesting_ok(at: At, span: Span) -> Result<()> {
+    if at.nesting >= MAX_NESTING {
+        return err(
+            span,
+            format!("calls of user-defined operators nest more than {MAX_NESTING} deep"),
+        );
+    }
+    Ok(())
 }
 
 /// Where the walk is.
@@ -195,6 +207,36 @@ impl Inliner<'_> {
                 }
                 (ScalarExprKind::Possrep(out), stats)
             }
+            ScalarExprKind::Checked {
+                value,
+                condition,
+                type_name,
+            } => {
+                let [value, condition] = self.children([value, condition], frame, at.child())?;
+                let stats = vec![value.stats(), condition.stats()];
+                let kind = ScalarExprKind::Checked {
+                    value: Box::new(value.expr),
+                    condition: Box::new(condition.expr),
+                    type_name: type_name.clone(),
+                };
+                (kind, stats)
+            }
+            ScalarExprKind::After { first, value } => {
+                let mut stats = Vec::with_capacity(first.len() + 1);
+                let mut out = Vec::with_capacity(first.len());
+                for e in first {
+                    let b = self.expr(e, frame, at.child())?;
+                    stats.push(b.stats());
+                    out.push(b.expr);
+                }
+                let value = self.expr(value, frame, at.child())?;
+                stats.push(value.stats());
+                let kind = ScalarExprKind::After {
+                    first: out,
+                    value: Box::new(value.expr),
+                };
+                (kind, stats)
+            }
             ScalarExprKind::Component(inner, c) => {
                 let [inner] = self.children([inner], frame, at.child())?;
                 let stats = vec![inner.stats()];
@@ -203,42 +245,127 @@ impl Inliner<'_> {
                     stats,
                 )
             }
-            ScalarExprKind::Call(name, args) => {
-                // Built-ins, selectors and THE_ become nodes of their own;
-                // a user-defined operator's body replaces its call.
-                let def = match operators::resolve(name, self.cat) {
-                    Some(operators::Operator::User(def)) => Some(def),
-                    _ => None,
-                };
-                let call_arg = if def.is_some() { at.arg() } else { at.child() };
-                let args = args
-                    .iter()
-                    .map(|a| self.expr(a, frame, call_arg))
-                    .collect::<Result<Vec<_>>>()?;
-                let Some(def) = def else {
-                    let stats = args.iter().map(Built::stats).collect();
-                    let args: Vec<ScalarExpr> = args.into_iter().map(|a| a.expr).collect();
-                    let kind = self.call_node(span, name, args)?;
-                    return self.node(span, kind, stats, frame.is_some());
-                };
-                if at.nesting >= MAX_NESTING {
-                    return err(
-                        span,
-                        format!(
-                            "calls of user-defined operators nest more than {MAX_NESTING} deep"
-                        ),
-                    );
-                }
+            ScalarExprKind::Call(name, args) => return self.call(span, name, args, frame, at),
+        };
+        self.node(span, kind, children, frame.is_some())
+    }
+
+    /// A call: built-ins, selectors and THE_ become nodes of their own; a
+    /// user-defined operator's body replaces its call. Kept out of
+    /// [`Self::expr`] so that its locals don't enlarge every frame of the
+    /// recursion.
+    fn call(
+        &mut self,
+        span: Span,
+        name: &str,
+        args: &[ScalarExpr],
+        frame: Option<&Frame>,
+        at: At,
+    ) -> Result<Built> {
+        // Built-ins, selectors and THE_ become nodes of their own;
+        // a user-defined operator's body replaces its call.
+        let def = match operators::resolve(name, self.cat) {
+            Some(operators::Operator::User(def)) => Some(def),
+            _ => None,
+        };
+        let call_arg = if def.is_some() { at.arg() } else { at.child() };
+        let args = args
+            .iter()
+            .map(|a| self.expr(a, frame, call_arg))
+            .collect::<Result<Vec<_>>>()?;
+        match def {
+            Some(def) => self.user_call(span, &def, args, at),
+            None => self.other_call(span, name, args, frame, at),
+        }
+    }
+
+    /// A call of anything but a user-defined operator, its arguments
+    /// expanded. A selector checks its type's constraint, inlined over the
+    /// same arguments.
+    fn other_call(
+        &mut self,
+        span: Span,
+        name: &str,
+        args: Vec<Built>,
+        frame: Option<&Frame>,
+        at: At,
+    ) -> Result<Built> {
+        let checked = self.cat.type_def(name).and_then(|d| {
+            let c = d.constraint?;
+            Some((d.ty.components, c))
+        });
+        let condition = match &checked {
+            Some((params, c)) => {
+                nesting_ok(at, span)?;
                 let frame = Frame {
-                    params: &def.params,
+                    params,
                     args: &args,
                     span,
                 };
-                // The body replaces the call: no node of its own.
-                return self.expr(&def.body, Some(&frame), at.body());
+                Some(self.expr(c, Some(&frame), at.body())?)
             }
+            None => None,
         };
-        self.node(span, kind, children, frame.is_some())
+        let stats = args.iter().map(Built::stats).collect();
+        let args: Vec<ScalarExpr> = args.into_iter().map(|a| a.expr).collect();
+        let kind = self.call_node(span, name, args)?;
+        let value = self.node(span, kind, stats, frame.is_some())?;
+        let Some(condition) = condition else {
+            return Ok(value);
+        };
+        self.charge(name.len(), span)?;
+        let stats = vec![value.stats(), condition.stats()];
+        let kind = ScalarExprKind::Checked {
+            value: Box::new(value.expr),
+            condition: Box::new(condition.expr),
+            type_name: name.to_string(),
+        };
+        self.node(span, kind, stats, true)
+    }
+
+    /// A call of a user-defined operator, its arguments expanded: its body,
+    /// the parameters replaced by the arguments.
+    fn user_call(
+        &mut self,
+        span: Span,
+        def: &OperatorDef,
+        args: Vec<Built>,
+        at: At,
+    ) -> Result<Built> {
+        nesting_ok(at, span)?;
+        // Arguments the body never uses are evaluated all the same,
+        // for their errors (a selector's constraint, say). Those
+        // that cannot fail are dropped.
+        let unused: Vec<Built> = def
+            .params
+            .iter()
+            .zip(&args)
+            .filter(|((p, _), a)| {
+                !mentions(&def.body, p)
+                    && !matches!(
+                        a.expr.kind,
+                        ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_)
+                    )
+            })
+            .map(|(_, a)| a.clone())
+            .collect();
+        let frame = Frame {
+            params: &def.params,
+            args: &args,
+            span,
+        };
+        // The body replaces the call: no node of its own, unless
+        // some arguments go unused.
+        let body = self.expr(&def.body, Some(&frame), at.body())?;
+        if unused.is_empty() {
+            return Ok(body);
+        }
+        let stats = unused.iter().chain([&body]).map(Built::stats).collect();
+        let kind = ScalarExprKind::After {
+            first: unused.into_iter().map(|a| a.expr).collect(),
+            value: Box::new(body.expr),
+        };
+        self.node(span, kind, stats, true)
     }
 
     /// The node for a call of anything but a user-defined operator.
@@ -342,7 +469,10 @@ fn own_bytes(kind: &ScalarExprKind) -> usize {
         ScalarExprKind::Literal(Value::Char(s)) => s.len(),
         ScalarExprKind::Attr(name)
         | ScalarExprKind::Call(name, _)
-        | ScalarExprKind::Component(_, name) => name.len(),
+        | ScalarExprKind::Component(_, name)
+        | ScalarExprKind::Checked {
+            type_name: name, ..
+        } => name.len(),
         ScalarExprKind::Possrep(fields) => fields.iter().map(|(c, _)| c.len()).sum(),
         _ => 0,
     }
@@ -350,16 +480,13 @@ fn own_bytes(kind: &ScalarExprKind) -> usize {
 
 /// The text held by all of `e`.
 fn tree_bytes(e: &ScalarExpr) -> usize {
-    own_bytes(&e.kind)
-        + match &e.kind {
-            ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
-            ScalarExprKind::Not(e) | ScalarExprKind::Neg(e) | ScalarExprKind::Component(e, _) => {
-                tree_bytes(e)
-            }
-            ScalarExprKind::Possrep(fields) => fields.iter().map(|(_, e)| tree_bytes(e)).sum(),
-            ScalarExprKind::Binary(_, l, r) => tree_bytes(l) + tree_bytes(r),
-            ScalarExprKind::Call(_, args) => args.iter().map(tree_bytes).sum(),
-        }
+    own_bytes(&e.kind) + e.children().into_iter().map(tree_bytes).sum::<usize>()
+}
+
+/// Whether `e` refers to attribute (or parameter) `name`.
+fn mentions(e: &ScalarExpr, name: &str) -> bool {
+    matches!(&e.kind, ScalarExprKind::Attr(a) if a == name)
+        || e.children().into_iter().any(|c| mentions(c, name))
 }
 
 fn too_deep<T>(span: Span) -> Result<T> {
@@ -378,7 +505,7 @@ fn err<T>(span: Span, message: String) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{BinOp, OperatorDef, RelvarDef};
+    use crate::ir::{BinOp, RelvarDef};
     use crate::types::UserType;
     use std::collections::HashMap;
 

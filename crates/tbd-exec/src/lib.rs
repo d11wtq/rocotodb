@@ -19,6 +19,7 @@
 //! [`Session`] executes statements: autocommit or explicit transactions, DML
 //! and DDL, and constraint checking.
 
+mod check;
 mod convert;
 mod lower;
 mod session;
