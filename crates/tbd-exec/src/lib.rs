@@ -24,6 +24,7 @@ mod convert;
 mod lower;
 mod session;
 mod table;
+pub mod wasm;
 
 pub use convert::{batches_to_tuples, schema_for, tuples_to_batch};
 pub use session::{ExecError, Outcome, Session};

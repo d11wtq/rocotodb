@@ -78,7 +78,72 @@ nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size
 limits count only what expansion adds, and are charged before each copy.
 
-Next: a spike on running procedural code as WASM over Arrow batches.
+### WASM (spike)
+
+A body that inlining cannot express, with loops or local state, can run as
+a WASM module in wasmtime (`tbd-exec/src/wasm.rs`), wrapped as a DataFusion
+function. The module is called once per Arrow batch, not once per row: the
+host copies each argument's buffers into the module's memory (an INTEGER as
+`n` i64s, a CHAR as Arrow's offsets and UTF-8 data), calls `run`, and reads
+`n` results back. Each batch gets a fresh instance, with fuel (a step
+budget) and a memory cap, so nothing leaks between batches and an endless
+loop stops with an error. Nothing calls it from Tutorial D yet.
+
+What it costs, from `cargo run --release -p tbd-exec --example wasm_bench`
+(Apple M1 Pro, nanoseconds per row, 2^20 rows in batches of 8192):
+
+| | native | per batch | reused instance | no fuel | epochs | per row |
+|---|---|---|---|---|---|---|
+| TWICE (2 * N + 1) | 1.7 | 9.6 | 5.7 | 1.9 | 2.5 | 18.5 |
+| STEPS (Collatz loop) | 131 | 188 | 183 | 187 | 186 | 197 |
+
+- **Per batch, not per row:** a call into WASM costs ~17 ns, so per-row
+  calls cost more than the work in cheap functions. Per batch it is
+  spread over 8192 rows.
+- **Real work runs at ~1.4x native** (STEPS), whatever the limit.
+- **A fresh instance per batch costs ~12 µs** (~1.5 ns a row at this batch
+  size). Reusing instances (a pool) would save it, at the cost of state
+  surviving between batches.
+- **Fuel is expensive in tight loops** (~3.8 ns a row on TWICE). Epoch
+  interruption, a timer that the code checks at loop heads, costs a sixth
+  as much, but limits time rather than steps, so it is not deterministic.
+
+Getting a fresh instance for each batch, four ways (µs for a one-row
+batch, where the fixed cost shows; at 8192 rows they differ by under
+1 ns a row):
+
+|                                   | on demand | pooled | background | both |
+|-----------------------------------|-----------|--------|------------|------|
+| back to back                      | 11.6      | 7.0    | 13.3       | 5.0  |
+| 200 µs apart                      | 13.0      | 9.0    | 5.6        | 6.5  |
+
+"Pooled" is wasmtime's pooling allocator, which reserves memory and table
+slots up front and wipes a slot when its instance is dropped. "Background"
+builds instances ahead on one thread and drops used ones on another. A
+one-row batch splits into instantiate 3.5 µs (pooled 1.2), use 3.1 µs
+(mostly `alloc` growing memory) and drop 5.0 µs (pooled 2.8), so:
+
+- **The pooling allocator halves the fixed cost** with no threads and the
+  same isolation, but caps how many instances can exist at once and
+  reserves address space for each slot, so it needs sizing per server.
+- **Background threads take instantiate and drop off the batch's path**,
+  leaving only the use, but only when the thread has had time to work
+  ahead. Back to back, or on a busy server, the batch waits for it anyway.
+  The total work is the same; it moves to other cores.
+- These are macOS numbers. On Linux wasmtime resets pooled memory with
+  copy-on-write mappings, which should be cheaper again.
+
+So the per-batch interface is cheap enough. Next: call such operators from
+Tutorial D, as `OPERATOR ... WASM FOREIGN "..." END OPERATOR` (Rel's form
+for foreign operators), and then, if that holds up, compile procedural
+Tutorial D to WASM on the server.
+
+**PoC shortcuts:** INTEGER and CHAR arguments, INTEGER results only; the
+modules are hand-written in the WASM text format; fuel rather than epochs.
+Nothing checks that a module's result for a row depends only on that row
+(the contract that lets DataFusion treat it as immutable): code compiled
+from Tutorial D would meet it by construction, and an uploaded module
+would be trusted to.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the
