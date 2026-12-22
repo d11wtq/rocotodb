@@ -247,3 +247,128 @@ async fn nesting_is_bounded() {
     let e = error(&mut s, "TYPE T9 POSSREP { A T8, B T8 };").await;
     assert!(e.contains("nests more than 1024 components"), "{e}");
 }
+
+const RANGES: &str = r#"
+    OPERATOR WIDTH (LO INTEGER, HI INTEGER) RETURNS INTEGER; RETURN HI - LO; END OPERATOR;
+    TYPE RANGE POSSREP { LO INTEGER, HI INTEGER CONSTRAINT LO <= HI AND WIDTH(LO, HI) <= 100 };
+    TYPE SPAN POSSREP { R RANGE, NAME CHAR CONSTRAINT LENGTH(NAME) > 0 };
+    VAR Ranges REAL RELATION { id INTEGER, r RANGE } KEY { id };
+    INSERT Ranges RELATION { TUPLE { id 1, r RANGE(1, 5) }, TUPLE { id 2, r RANGE(10, 10) } };
+"#;
+
+fn violates(e: ExecError, type_name: &str) {
+    assert!(matches!(e, ExecError::TypeConstraint(_)), "{e:?}");
+    let want = format!("a value of type {type_name} would violate the type's constraint");
+    assert_eq!(e.to_string(), want);
+}
+
+#[tokio::test]
+async fn selectors_check_type_constraints() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, RANGES).await.unwrap();
+
+    // Literal arguments, computed arguments, and a user operator in the
+    // constraint.
+    violates(
+        run(&mut s, "RELATION { TUPLE { r RANGE(5, 1) } }")
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+    violates(
+        run(&mut s, "RELATION { TUPLE { r RANGE(0, 101) } }")
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+    assert_eq!(
+        rows(&mut s, "EXTEND RELATION { TUPLE { r RANGE(0, 100) } } : { w := WIDTH(THE_LO(r), THE_HI(r)) } { w }").await,
+        ["| 100 |"]
+    );
+    // One failing row fails the whole query.
+    violates(
+        run(&mut s, "EXTEND Ranges : { s := RANGE(THE_HI(r), 6) }")
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+    // Nested selectors check each type.
+    violates(
+        run(&mut s, r#"RELATION { TUPLE { s SPAN(RANGE(1, 2), "") } }"#)
+            .await
+            .unwrap_err(),
+        "SPAN",
+    );
+    violates(
+        run(&mut s, r#"RELATION { TUPLE { s SPAN(RANGE(2, 1), "a") } }"#)
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+
+    // Updates and inserts that would store a bad value change nothing.
+    violates(
+        run(
+            &mut s,
+            "UPDATE Ranges : { r := RANGE(THE_LO(r), THE_HI(r) - 3) }",
+        )
+        .await
+        .unwrap_err(),
+        "RANGE",
+    );
+    violates(
+        run(
+            &mut s,
+            "INSERT Ranges RELATION { TUPLE { id 3, r RANGE(3, 1) } }",
+        )
+        .await
+        .unwrap_err(),
+        "RANGE",
+    );
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND Ranges : { lo := THE_LO(r), hi := THE_HI(r) } { id, lo, hi }"
+        )
+        .await,
+        ["| 10 | 2 | 10 |", "| 5 | 1 | 1 |"]
+    );
+}
+
+#[tokio::test]
+async fn type_constraints_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut s = Session::new(Engine::open(dir.path()).unwrap());
+        run(&mut s, RANGES).await.unwrap();
+    }
+    let mut s = Session::new(Engine::open(dir.path()).unwrap());
+    violates(
+        run(&mut s, "RELATION { TUPLE { r RANGE(5, 1) } }")
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+}
+
+#[tokio::test]
+async fn type_constraint_errors() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    for (src, want) in [
+        (
+            "TYPE T POSSREP { X INTEGER CONSTRAINT X + 1 };",
+            "a type constraint must be BOOLEAN, found INTEGER",
+        ),
+        (
+            "TYPE T POSSREP { X INTEGER CONSTRAINT Y > 0 };",
+            "no attribute `Y`",
+        ),
+        // A type cannot use its own selector: it does not exist yet.
+        ("TYPE T POSSREP { X INTEGER CONSTRAINT T(X) = T(0) };", "T"),
+    ] {
+        let e = error(&mut s, src).await;
+        assert!(e.contains(want), "{src}: {e}");
+    }
+}

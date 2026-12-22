@@ -96,6 +96,18 @@ struct Frame<'f> {
     span: Span,
 }
 
+/// Refuses to go into one more body (an operator's or a constraint's)
+/// past [`MAX_NESTING`].
+fn nesting_ok(at: At, span: Span) -> Result<()> {
+    if at.nesting >= MAX_NESTING {
+        return err(
+            span,
+            format!("calls of user-defined operators nest more than {MAX_NESTING} deep"),
+        );
+    }
+    Ok(())
+}
+
 /// Where the walk is.
 #[derive(Clone, Copy)]
 struct At {
@@ -195,6 +207,20 @@ impl Inliner<'_> {
                 }
                 (ScalarExprKind::Possrep(out), stats)
             }
+            ScalarExprKind::Checked {
+                value,
+                condition,
+                type_name,
+            } => {
+                let [value, condition] = self.children([value, condition], frame, at.child())?;
+                let stats = vec![value.stats(), condition.stats()];
+                let kind = ScalarExprKind::Checked {
+                    value: Box::new(value.expr),
+                    condition: Box::new(condition.expr),
+                    type_name: type_name.clone(),
+                };
+                (kind, stats)
+            }
             ScalarExprKind::Component(inner, c) => {
                 let [inner] = self.children([inner], frame, at.child())?;
                 let stats = vec![inner.stats()];
@@ -216,19 +242,41 @@ impl Inliner<'_> {
                     .map(|a| self.expr(a, frame, call_arg))
                     .collect::<Result<Vec<_>>>()?;
                 let Some(def) = def else {
+                    // A selector checks its type's constraint, inlined
+                    // over the same arguments.
+                    let checked = self.cat.type_def(name).and_then(|d| {
+                        let c = d.constraint?;
+                        Some((d.ty.components, c))
+                    });
+                    let condition = match &checked {
+                        Some((params, c)) => {
+                            nesting_ok(at, span)?;
+                            let frame = Frame {
+                                params,
+                                args: &args,
+                                span,
+                            };
+                            Some(self.expr(c, Some(&frame), at.body())?)
+                        }
+                        None => None,
+                    };
                     let stats = args.iter().map(Built::stats).collect();
                     let args: Vec<ScalarExpr> = args.into_iter().map(|a| a.expr).collect();
                     let kind = self.call_node(span, name, args)?;
-                    return self.node(span, kind, stats, frame.is_some());
+                    let value = self.node(span, kind, stats, frame.is_some())?;
+                    let Some(condition) = condition else {
+                        return Ok(value);
+                    };
+                    self.charge(name.len(), span)?;
+                    let stats = vec![value.stats(), condition.stats()];
+                    let kind = ScalarExprKind::Checked {
+                        value: Box::new(value.expr),
+                        condition: Box::new(condition.expr),
+                        type_name: name.clone(),
+                    };
+                    return self.node(span, kind, stats, true);
                 };
-                if at.nesting >= MAX_NESTING {
-                    return err(
-                        span,
-                        format!(
-                            "calls of user-defined operators nest more than {MAX_NESTING} deep"
-                        ),
-                    );
-                }
+                nesting_ok(at, span)?;
                 let frame = Frame {
                     params: &def.params,
                     args: &args,
@@ -342,7 +390,10 @@ fn own_bytes(kind: &ScalarExprKind) -> usize {
         ScalarExprKind::Literal(Value::Char(s)) => s.len(),
         ScalarExprKind::Attr(name)
         | ScalarExprKind::Call(name, _)
-        | ScalarExprKind::Component(_, name) => name.len(),
+        | ScalarExprKind::Component(_, name)
+        | ScalarExprKind::Checked {
+            type_name: name, ..
+        } => name.len(),
         ScalarExprKind::Possrep(fields) => fields.iter().map(|(c, _)| c.len()).sum(),
         _ => 0,
     }
@@ -359,6 +410,9 @@ fn tree_bytes(e: &ScalarExpr) -> usize {
             ScalarExprKind::Possrep(fields) => fields.iter().map(|(_, e)| tree_bytes(e)).sum(),
             ScalarExprKind::Binary(_, l, r) => tree_bytes(l) + tree_bytes(r),
             ScalarExprKind::Call(_, args) => args.iter().map(tree_bytes).sum(),
+            ScalarExprKind::Checked {
+                value, condition, ..
+            } => tree_bytes(value) + tree_bytes(condition),
         }
 }
 

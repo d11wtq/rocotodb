@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
-use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef};
+use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef, TypeDef};
 use tbd_core::typecheck::Catalog;
-use tbd_core::types::UserType;
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
 use crate::StorageError;
@@ -511,7 +510,7 @@ impl Transaction {
         if self.get_raw(&key)?.is_some() {
             return Err(StorageError::OperatorExists(def.name));
         }
-        if self.user_type(&def.name)?.is_some() {
+        if self.type_def(&def.name)?.is_some() {
             return Err(StorageError::TypeExists(def.name));
         }
         self.claim_operator_name(&def.name)?;
@@ -519,22 +518,23 @@ impl Transaction {
         self.write(key, Some(bytes))
     }
 
-    pub fn user_type(&self, name: &str) -> Result<Option<UserType>> {
+    pub fn type_def(&self, name: &str) -> Result<Option<TypeDef>> {
         self.get_raw(&name_key(SYS_TYPES, name))?
             .map(|bytes| decode(&bytes))
             .transpose()
     }
 
-    pub fn create_type(&mut self, t: UserType) -> Result<()> {
-        let key = name_key(SYS_TYPES, &t.name);
+    pub fn create_type(&mut self, def: TypeDef) -> Result<()> {
+        let name = &def.ty.name;
+        let key = name_key(SYS_TYPES, name);
         if self.get_raw(&key)?.is_some() {
-            return Err(StorageError::TypeExists(t.name));
+            return Err(StorageError::TypeExists(name.clone()));
         }
-        if self.operator(&t.name)?.is_some() {
-            return Err(StorageError::OperatorExists(t.name));
+        if self.operator(name)?.is_some() {
+            return Err(StorageError::OperatorExists(name.clone()));
         }
-        self.claim_operator_name(&t.name)?;
-        let bytes = serde_json::to_vec(&t).map_err(corrupt)?;
+        self.claim_operator_name(name)?;
+        let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
         self.write(key, Some(bytes))
     }
 
@@ -644,8 +644,8 @@ impl Catalog for Transaction {
         Transaction::operator(self, name).ok().flatten()
     }
 
-    fn user_type(&self, name: &str) -> Option<UserType> {
-        Transaction::user_type(self, name).ok().flatten()
+    fn type_def(&self, name: &str) -> Option<TypeDef> {
+        Transaction::type_def(self, name).ok().flatten()
     }
 }
 
@@ -734,9 +734,12 @@ mod tests {
         use tbd_core::ir::{ScalarExpr, ScalarExprKind};
 
         let (_d, e, _) = setup().await;
-        let point = || UserType {
-            name: "P".into(),
-            components: vec![("X".into(), ScalarType::Integer)],
+        let point = || TypeDef {
+            ty: tbd_core::types::UserType {
+                name: "P".into(),
+                components: vec![("X".into(), ScalarType::Integer)],
+            },
+            constraint: None,
         };
         let op = || OperatorDef {
             name: "P".into(),

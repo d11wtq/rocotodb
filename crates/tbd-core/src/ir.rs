@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Span;
-use crate::types::{Heading, ScalarType, Value};
+use crate::types::{Heading, ScalarType, UserType, Value};
 
 /// The deepest expression tree that anything may hand to the type checker or
 /// the engine, whether parsed or produced by [`crate::inline`]. Everything
@@ -121,6 +121,14 @@ pub enum ScalarExprKind {
     /// One component of a value of a user-defined type. Only
     /// [`crate::inline`] produces this, from a `THE_` call.
     Component(Box<ScalarExpr>, String),
+    /// A value of the named user-defined type, given only if the condition
+    /// holds: evaluation fails otherwise. Only [`crate::inline`] produces
+    /// this, from a selector call of a type with a constraint.
+    Checked {
+        value: Box<ScalarExpr>,
+        condition: Box<ScalarExpr>,
+        type_name: String,
+    },
 }
 
 /// A type as a declaration names it. The type checker resolves it.
@@ -184,6 +192,16 @@ pub struct OperatorDecl {
     pub body: ScalarExpr,
 }
 
+/// The stored definition of a user-defined type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeDef {
+    pub ty: UserType,
+    /// Which possrep values are values of the type: a BOOLEAN expression
+    /// that refers to the components as attributes, by name. Every
+    /// selector call checks it.
+    pub constraint: Option<ScalarExpr>,
+}
+
 /// The stored definition of a user-defined, read-only operator whose body
 /// is a single expression over its parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,10 +231,12 @@ pub enum StatementKind {
         heading: Vec<(String, TypeName)>,
         key: Vec<String>,
     },
-    /// `TYPE name POSSREP { component T, ... }`
+    /// `TYPE name POSSREP { component T, ... [CONSTRAINT expr] }`
     CreateType {
         name: String,
         components: Vec<(String, TypeName)>,
+        /// Over the components, by name; must be BOOLEAN.
+        constraint: Option<ScalarExpr>,
     },
     /// `CONSTRAINT name expr`
     CreateConstraint {

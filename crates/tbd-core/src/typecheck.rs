@@ -27,9 +27,14 @@ pub trait Catalog {
         None
     }
 
-    /// A user-defined type.
-    fn user_type(&self, _name: &str) -> Option<UserType> {
+    /// A user-defined type's definition, with its constraint.
+    fn type_def(&self, _name: &str) -> Option<TypeDef> {
         None
+    }
+
+    /// A user-defined type.
+    fn user_type(&self, name: &str) -> Option<UserType> {
+        self.type_def(name).map(|d| d.ty)
     }
 }
 
@@ -80,14 +85,15 @@ pub fn resolve_heading(
         .collect())
 }
 
-/// Resolves a new type. Its selector is an operator named after it, so the
-/// name must be free as an operator too.
+/// Resolves a new type and checks its constraint. Its selector is an
+/// operator named after it, so the name must be free as an operator too.
 pub fn resolve_user_type(
     name: &str,
     components: &[(String, TypeName)],
+    constraint: Option<&ScalarExpr>,
     span: Span,
     cat: &dyn Catalog,
-) -> Result<UserType> {
+) -> Result<TypeDef> {
     if cat.user_type(name).is_some()
         || matches!(
             name,
@@ -117,7 +123,20 @@ pub fn resolve_user_type(
             format!("type `{name}` nests more than {MAX_TYPE_SIZE} components in all"),
         );
     }
-    Ok(t)
+    if let Some(c) = constraint {
+        let components: Heading = t.components.iter().cloned().collect();
+        let got = check_scalar(c, &components, cat)?;
+        if got != ScalarType::Boolean {
+            return err(
+                c.span,
+                format!("a type constraint must be BOOLEAN, found {got}"),
+            );
+        }
+    }
+    Ok(TypeDef {
+        ty: t,
+        constraint: constraint.cloned(),
+    })
 }
 
 /// Resolves and checks a new operator (see [`check_operator`]).
@@ -178,8 +197,12 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             resolve_operator(decl, stmt.span, cat)?;
             Ok(None)
         }
-        StatementKind::CreateType { name, components } => {
-            resolve_user_type(name, components, stmt.span, cat)?;
+        StatementKind::CreateType {
+            name,
+            components,
+            constraint,
+        } => {
+            resolve_user_type(name, components, constraint.as_ref(), stmt.span, cat)?;
             Ok(None)
         }
         StatementKind::CreateConstraint { expr, .. } => {
@@ -471,9 +494,9 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading, cat: &dyn Catalog) -> Result<Sc
             Some(t) => Ok(t),
             None => err(e.span, "a value of a user-defined type is not a literal"),
         },
-        ScalarExprKind::Possrep(_) | ScalarExprKind::Component(..) => {
-            err(e.span, "possrep nodes come only from inlining")
-        }
+        ScalarExprKind::Possrep(_)
+        | ScalarExprKind::Component(..)
+        | ScalarExprKind::Checked { .. } => err(e.span, "possrep nodes come only from inlining"),
         ScalarExprKind::Not(inner) => {
             expect_type(inner, h, ScalarType::Boolean, cat)?;
             Ok(ScalarType::Boolean)

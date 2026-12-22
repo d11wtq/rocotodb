@@ -74,8 +74,7 @@ nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size
 limits count only what expansion adds, and are charged before each copy.
 
-Next: type constraints, then a spike on running procedural code as WASM
-over Arrow batches.
+Next: a spike on running procedural code as WASM over Arrow batches.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the
@@ -115,6 +114,21 @@ parser never produces, and lowering turns those into DataFusion's
 `named_struct` and `get_field`. So a value is an Arrow struct, and the
 engine sees nothing but built-ins.
 
+A type may have a constraint, a BOOLEAN expression over its components
+that every value must satisfy:
+
+```
+TYPE RANGE POSSREP { LO INTEGER, HI INTEGER CONSTRAINT LO <= HI };
+```
+
+The selector is the only way to make a value, so it is the only place the
+constraint is checked. Inlining expands the constraint over the
+selector's arguments, as it expands an operator's body, and wraps the
+value in a `Checked` node. Lowering turns that into a small DataFusion
+function (`tbd-exec/src/check.rs`) that passes the value through, or fails
+the statement with a type constraint violation if the condition is false
+for any row.
+
 Declarations name types (`ir::TypeName`), and the type checker resolves
 the names. In storage, a value's encoding is its components' encodings in
 order, so keys stay order-preserving and prefix-free.
@@ -124,7 +138,10 @@ order, so keys stay order-preserving and prefix-free.
   components, so storage and execution never look a type up. That holds
   only while types cannot be altered or dropped, and there is no
   `DROP TYPE`.
-- **Possreps:** one per type, and no type constraint yet.
+- **Possreps:** one per type.
+- **Constraint checks:** the value is built even for rows that fail the
+  check. Stored values are never re-checked, which is sound only while a
+  type's constraint cannot change.
 - **`THE_` resolution:** the type checker resolves `THE_` by argument type,
   a special case standing in for overloading.
 - **Equality only:** values compare for equality, and nothing else: `<`,

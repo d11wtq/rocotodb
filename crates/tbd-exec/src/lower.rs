@@ -300,6 +300,11 @@ fn scalar(e: &ScalarExpr) -> Expr {
                 .collect(),
         ),
         ScalarExprKind::Component(e, c) => get_field(scalar(e), c.clone()),
+        ScalarExprKind::Checked {
+            value,
+            condition,
+            type_name,
+        } => crate::check::checked(type_name, scalar(condition), scalar(value)),
     }
 }
 

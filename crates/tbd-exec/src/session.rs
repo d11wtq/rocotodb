@@ -5,6 +5,8 @@ use std::sync::Arc;
 use datafusion::arrow::error::ArrowError;
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::error::DataFusionError;
+
+use crate::check::TypeConstraintViolation;
 use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
 use datafusion::prelude::SessionContext;
 use tbd_core::ir::*;
@@ -31,6 +33,8 @@ pub enum ExecError {
     /// reported without exposing engine internals in the message.
     #[error("evaluation failed: {0}")]
     Evaluation(String),
+    #[error(transparent)]
+    TypeConstraint(#[from] TypeConstraintViolation),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -49,7 +53,13 @@ impl ExecError {
 impl From<DataFusionError> for ExecError {
     fn from(e: DataFusionError) -> Self {
         // Strip DataFusion's context wrappers and keep the root message.
-        ExecError::Evaluation(e.find_root().message().to_string())
+        let root = e.find_root();
+        if let DataFusionError::External(e) = root
+            && let Some(v) = e.downcast_ref::<TypeConstraintViolation>()
+        {
+            return TypeConstraintViolation(v.0.clone()).into();
+        }
+        ExecError::Evaluation(root.message().to_string())
     }
 }
 
@@ -178,9 +188,19 @@ impl Session {
                 format!("operator {} created", decl.name)
             }
 
-            StatementKind::CreateType { name, components } => {
-                let t = typecheck::resolve_user_type(name, components, span, &*txn)?;
-                txn.create_type(t)?;
+            StatementKind::CreateType {
+                name,
+                components,
+                constraint,
+            } => {
+                let def = typecheck::resolve_user_type(
+                    name,
+                    components,
+                    constraint.as_ref(),
+                    span,
+                    &*txn,
+                )?;
+                txn.create_type(def)?;
                 format!("type {name} created")
             }
 
