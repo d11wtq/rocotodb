@@ -2816,6 +2816,7 @@ name = "tbd-storage"
 version = "0.1.0"
 dependencies = [
  "fjall",
+ "serde",
  "serde_json",
  "tbd-core",
  "tempfile",

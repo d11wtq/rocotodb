@@ -18,6 +18,11 @@ use crate::types::{Heading, ScalarType};
 /// Read access to relvar definitions, as of some transaction's snapshot.
 pub trait Catalog {
     fn relvar(&self, name: &str) -> Option<RelvarDef>;
+
+    /// A user-defined operator. Built-ins are not in the catalog.
+    fn operator(&self, _name: &str) -> Option<OperatorDef> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -67,6 +72,10 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             }
             Ok(None)
         }
+        StatementKind::CreateOperator(def) => {
+            check_operator(def, stmt.span, cat)?;
+            Ok(None)
+        }
         StatementKind::CreateConstraint { expr, .. } => {
             check_constraint(expr, cat)?;
             Ok(None)
@@ -88,7 +97,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
         StatementKind::Delete { relvar, predicate } => {
             let def = lookup(relvar, stmt.span, cat)?;
             if let Some(p) = predicate {
-                expect_type(p, &def.heading, ScalarType::Boolean)?;
+                expect_type(p, &def.heading, ScalarType::Boolean, cat)?;
             }
             Ok(None)
         }
@@ -99,7 +108,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
         } => {
             let def = lookup(relvar, stmt.span, cat)?;
             if let Some(p) = predicate {
-                expect_type(p, &def.heading, ScalarType::Boolean)?;
+                expect_type(p, &def.heading, ScalarType::Boolean, cat)?;
             }
             let mut seen = BTreeSet::new();
             for (attr, expr) in assignments {
@@ -109,12 +118,38 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
                 if !seen.insert(attr) {
                     return err(expr.span, format!("attribute `{attr}` is assigned twice"));
                 }
-                expect_type(expr, &def.heading, ty)?;
+                expect_type(expr, &def.heading, ty, cat)?;
             }
             Ok(None)
         }
         StatementKind::Begin | StatementKind::Commit | StatementKind::Rollback => Ok(None),
     }
+}
+
+/// Checks a new operator: its name is free, its parameters are distinct,
+/// and its body has the declared type given only the parameters.
+///
+/// The body can call only operators that already exist, and an operator
+/// cannot be redefined, so calls between operators can never form a cycle.
+fn check_operator(def: &OperatorDef, span: Span, cat: &dyn Catalog) -> Result<()> {
+    let name = &def.name;
+    if operators::resolve(name, cat).is_some() {
+        return err(span, format!("operator `{name}` already exists"));
+    }
+    let mut params = Heading::new();
+    for (p, ty) in &def.params {
+        if !params.insert(p.clone(), *ty) {
+            return err(span, format!("parameter `{p}` is declared twice"));
+        }
+    }
+    let got = check_scalar(&def.body, &params, cat)?;
+    if got != def.returns {
+        return err(
+            def.body.span,
+            format!("`{name}` returns {}, but its body is {got}", def.returns),
+        );
+    }
+    Ok(())
 }
 
 pub fn check_constraint(expr: &ConstraintExpr, cat: &dyn Catalog) -> Result<()> {
@@ -167,7 +202,7 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
 
         RelExprKind::Restrict(input, pred) => {
             let h = check_rel(input, cat)?;
-            expect_type(pred, &h, ScalarType::Boolean)?;
+            expect_type(pred, &h, ScalarType::Boolean, cat)?;
             Ok(h)
         }
 
@@ -219,7 +254,7 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
             let mut h = check_rel(input, cat)?;
             for (name, e) in adds {
                 // Each new attribute may refer to the ones added before it.
-                let ty = check_scalar(e, &h)?;
+                let ty = check_scalar(e, &h, cat)?;
                 if !h.insert(name.clone(), ty) {
                     return err(
                         e.span,
@@ -312,8 +347,8 @@ fn check_aggregate(agg: &Aggregate, h: &Heading) -> Result<ScalarType> {
     }
 }
 
-fn expect_type(e: &ScalarExpr, h: &Heading, want: ScalarType) -> Result<()> {
-    let got = check_scalar(e, h)?;
+fn expect_type(e: &ScalarExpr, h: &Heading, want: ScalarType, cat: &dyn Catalog) -> Result<()> {
+    let got = check_scalar(e, h, cat)?;
     if got != want {
         return err(e.span, format!("expected a {want} expression, found {got}"));
     }
@@ -321,7 +356,7 @@ fn expect_type(e: &ScalarExpr, h: &Heading, want: ScalarType) -> Result<()> {
 }
 
 /// Infers the type of a scalar expression in the context of a heading.
-pub fn check_scalar(e: &ScalarExpr, h: &Heading) -> Result<ScalarType> {
+pub fn check_scalar(e: &ScalarExpr, h: &Heading, cat: &dyn Catalog) -> Result<ScalarType> {
     match &e.kind {
         ScalarExprKind::Attr(name) => match h.get(name) {
             Some(t) => Ok(t),
@@ -329,34 +364,34 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading) -> Result<ScalarType> {
         },
         ScalarExprKind::Literal(v) => Ok(v.scalar_type()),
         ScalarExprKind::Not(inner) => {
-            expect_type(inner, h, ScalarType::Boolean)?;
+            expect_type(inner, h, ScalarType::Boolean, cat)?;
             Ok(ScalarType::Boolean)
         }
         ScalarExprKind::Neg(inner) => {
-            expect_type(inner, h, ScalarType::Integer)?;
+            expect_type(inner, h, ScalarType::Integer, cat)?;
             Ok(ScalarType::Integer)
         }
         ScalarExprKind::Binary(op, l, r) => {
             use BinOp::*;
             match op {
                 And | Or => {
-                    expect_type(l, h, ScalarType::Boolean)?;
-                    expect_type(r, h, ScalarType::Boolean)?;
+                    expect_type(l, h, ScalarType::Boolean, cat)?;
+                    expect_type(r, h, ScalarType::Boolean, cat)?;
                     Ok(ScalarType::Boolean)
                 }
                 Add | Sub | Mul | Div => {
-                    expect_type(l, h, ScalarType::Integer)?;
-                    expect_type(r, h, ScalarType::Integer)?;
+                    expect_type(l, h, ScalarType::Integer, cat)?;
+                    expect_type(r, h, ScalarType::Integer, cat)?;
                     Ok(ScalarType::Integer)
                 }
                 Concat => {
-                    expect_type(l, h, ScalarType::Char)?;
-                    expect_type(r, h, ScalarType::Char)?;
+                    expect_type(l, h, ScalarType::Char, cat)?;
+                    expect_type(r, h, ScalarType::Char, cat)?;
                     Ok(ScalarType::Char)
                 }
                 Eq | Ne | Lt | Le | Gt | Ge => {
-                    let lt = check_scalar(l, h)?;
-                    let rt = check_scalar(r, h)?;
+                    let lt = check_scalar(l, h, cat)?;
+                    let rt = check_scalar(r, h, cat)?;
                     if lt != rt {
                         return err(e.span, format!("cannot compare {lt} with {rt}"));
                     }
@@ -364,12 +399,18 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading) -> Result<ScalarType> {
                 }
             }
         }
-        ScalarExprKind::Call(name, args) => check_call(e.span, name, args, h),
+        ScalarExprKind::Call(name, args) => check_call(e.span, name, args, h, cat),
     }
 }
 
-fn check_call(span: Span, name: &str, args: &[ScalarExpr], h: &Heading) -> Result<ScalarType> {
-    let Some(op) = operators::resolve(name) else {
+fn check_call(
+    span: Span,
+    name: &str,
+    args: &[ScalarExpr],
+    h: &Heading,
+    cat: &dyn Catalog,
+) -> Result<ScalarType> {
+    let Some(op) = operators::resolve(name, cat) else {
         if matches!(name, "COUNT" | "SUM" | "MIN" | "MAX") {
             return err(span, format!("{name} is an aggregate: use it in SUMMARIZE"));
         }
@@ -388,7 +429,7 @@ fn check_call(span: Span, name: &str, args: &[ScalarExpr], h: &Heading) -> Resul
         );
     }
     for (i, (arg, want)) in args.iter().zip(&sig.params).enumerate() {
-        let got = check_scalar(arg, h)?;
+        let got = check_scalar(arg, h, cat)?;
         if got != *want {
             return err(
                 arg.span,
@@ -572,7 +613,7 @@ mod tests {
     #[test]
     fn operator_calls_are_checked_against_their_signatures() {
         let users = cat().relvar("Users").unwrap().heading;
-        let check = |e: ScalarExpr| check_scalar(&e, &users).map_err(|e| e.message);
+        let check = |e: ScalarExpr| check_scalar(&e, &users, &cat()).map_err(|e| e.message);
 
         assert_eq!(
             check(call("LENGTH", vec![attr("name")])),

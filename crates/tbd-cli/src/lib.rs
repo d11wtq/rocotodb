@@ -115,10 +115,15 @@ impl Client {
 /// literals and `//` comments, followed by nothing but whitespace and
 /// comments. The shell uses this to decide when to send what it has read.
 ///
-/// This mirrors the lexer's rules for strings and comments only; the
+/// An `OPERATOR` definition has `;` inside it, so it ends only at the `;`
+/// after `END OPERATOR`.
+///
+/// This mirrors the lexer's rules for strings, comments and words only; the
 /// client deliberately does not depend on the server's parser.
 pub fn ends_with_terminator(input: &str) -> bool {
     let mut terminated = false;
+    // The statement's words so far, while it may still be an OPERATOR.
+    let mut words: Vec<String> = Vec::new();
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -139,9 +144,26 @@ pub fn ends_with_terminator(input: &str) -> bool {
                 // Skip the comment, up to (not including) the newline.
                 while chars.next_if(|&c| c != '\n').is_some() {}
             }
-            ';' => terminated = true,
+            ';' => {
+                let in_operator = words.first().is_some_and(|w| w == "OPERATOR");
+                terminated = !in_operator || words.ends_with(&["END".into(), "OPERATOR".into()]);
+                if terminated {
+                    words.clear();
+                }
+            }
             c if c.is_whitespace() => {}
-            _ => terminated = false,
+            c => {
+                terminated = false;
+                if c.is_alphanumeric() || c == '_' {
+                    let mut w = String::from(c);
+                    while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+                        w.push(c);
+                    }
+                    words.push(w);
+                } else {
+                    words.push(c.into());
+                }
+            }
         }
     }
     terminated
@@ -184,5 +206,22 @@ mod tests {
         assert!(!ends("RELATION { TUPLE { s \"a;\" } }"));
         assert!(ends("RELATION { TUPLE { s \"a\\\";\" } };"));
         assert!(ends("RELATION {\n// Note;\nTUPLE { id 1 }\n};\n"));
+    }
+
+    #[test]
+    fn operator_definitions_end_at_end_operator() {
+        let header = "OPERATOR F (X INTEGER) RETURNS INTEGER;\n";
+        let body = "  RETURN X + 1;\n";
+        assert!(!ends(header));
+        assert!(!ends(&format!("{header}{body}")));
+        assert!(!ends(&format!("{header}{body}END OPERATOR")));
+        assert!(ends(&format!("{header}{body}END OPERATOR;\n")));
+        assert!(ends(&format!(
+            "Users;\n{header}{body}END OPERATOR; // done\n"
+        )));
+        assert!(ends(&format!("{header}{body}END OPERATOR;\nUsers;")));
+        assert!(!ends(&format!("{header}{body}END OPERATOR;\n{header}")));
+        // Only the statement's first word counts.
+        assert!(ends("Users WHERE OPERATOR = 1;"));
     }
 }

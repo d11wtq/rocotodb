@@ -455,3 +455,155 @@ async fn aggregates_outside_summarize_get_a_hint() {
     // A bare aggregate name is still not an expression.
     assert!(tbd_lang::parse("Users WHERE COUNT > 0").is_err());
 }
+
+const OPERATORS: &str = r#"
+OPERATOR BIG (TOTAL INTEGER) RETURNS BOOLEAN; RETURN TOTAL >= 1000; END OPERATOR;
+OPERATOR SHOUT (S CHAR) RETURNS CHAR; RETURN UPPER(S) || "!"; END OPERATOR;
+OPERATOR GREETING (NAME CHAR) RETURNS CHAR; RETURN SHOUT("hi " || NAME); END OPERATOR;
+OPERATOR LONG (S CHAR) RETURNS BOOLEAN; RETURN LENGTH(S) > 10; END OPERATOR;
+"#;
+
+#[tokio::test]
+async fn user_defined_operators() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    let out = run(&mut s, OPERATORS).await.unwrap();
+    assert_eq!(out[0], "operator BIG created");
+
+    // In WHERE and EXTEND, calling each other and built-ins.
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND Orders WHERE BIG(total) : { g := GREETING(\"#\") } { order_id, g }"
+        )
+        .await,
+        ["| HI #! | 100 |", "| HI #! | 101 |"]
+    );
+    // In UPDATE.
+    run(
+        &mut s,
+        "UPDATE Users WHERE user_id = 2 : { name := SHOUT(name) }",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rows(&mut s, "Users WHERE user_id = 2 { name }").await,
+        ["| BOB! |"]
+    );
+    // In a constraint, which is checked against every later write.
+    run(
+        &mut s,
+        "CONSTRAINT short_names IS_EMPTY ( Users WHERE LONG(name) )",
+    )
+    .await
+    .unwrap();
+    let err = run(
+        &mut s,
+        "INSERT Users RELATION { TUPLE { user_id 9, name \"Bartholomew Jr\", email \"b@x\" } }",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, ExecError::ConstraintViolation(_)), "{err}");
+}
+
+#[tokio::test]
+async fn operator_definitions_are_checked() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    run(&mut s, OPERATORS).await.unwrap();
+    let cases = [
+        // Operators can call only operators that exist already, so calls
+        // between them never form a cycle.
+        (
+            "OPERATOR F (X INTEGER) RETURNS INTEGER; RETURN F(X); END OPERATOR",
+            "no operator named `F`",
+        ),
+        (
+            "OPERATOR BIG (X INTEGER) RETURNS BOOLEAN; RETURN TRUE; END OPERATOR",
+            "operator `BIG` already exists",
+        ),
+        (
+            "OPERATOR LENGTH (S CHAR) RETURNS INTEGER; RETURN 0; END OPERATOR",
+            "operator `LENGTH` already exists",
+        ),
+        (
+            "OPERATOR F (X INTEGER, X CHAR) RETURNS INTEGER; RETURN 0; END OPERATOR",
+            "parameter `X` is declared twice",
+        ),
+        (
+            "OPERATOR F (X INTEGER) RETURNS CHAR; RETURN X + 1; END OPERATOR",
+            "`F` returns CHAR, but its body is INTEGER",
+        ),
+        // The body sees its parameters only, not any relvar's attributes.
+        (
+            "OPERATOR F (X INTEGER) RETURNS CHAR; RETURN name; END OPERATOR",
+            "no attribute `name` in heading { X INTEGER }",
+        ),
+    ];
+    for (src, want) in cases {
+        let err = run(&mut s, src).await.unwrap_err();
+        assert_eq!(err.to_string(), want, "{src}");
+    }
+
+    // Calls are checked against the signature, at the argument.
+    let src = "Users WHERE SHOUT(user_id) = \"X\"";
+    let stmt = tbd_lang::parse(src).unwrap().remove(0);
+    let err = s.execute(&stmt).await.unwrap_err();
+    let span = err.span().unwrap();
+    assert_eq!(&src[span.start..span.end], "user_id");
+    assert_eq!(
+        err.to_string(),
+        "argument 1 of SHOUT must be CHAR, found INTEGER"
+    );
+}
+
+#[tokio::test]
+async fn operators_are_transactional() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    run(
+        &mut s,
+        "BEGIN TRANSACTION; \
+         OPERATOR TWICE (X INTEGER) RETURNS INTEGER; RETURN X * 2; END OPERATOR; \
+         EXTEND Orders WHERE order_id = 102 : { t := TWICE(total) } { t }",
+    )
+    .await
+    .unwrap();
+    run(&mut s, "ROLLBACK").await.unwrap();
+    let err = run(&mut s, "Orders WHERE TWICE(total) > 0")
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "no operator named `TWICE`");
+}
+
+#[tokio::test]
+async fn deeply_inlined_operators_execute() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    // P2 inlines to 61 levels, just under the limit, to show the engine
+    // copes with the deepest tree we allow (in a debug build too).
+    let ones = " + 1".repeat(30);
+    let mut src = format!("OPERATOR P1 (X INTEGER) RETURNS INTEGER; RETURN X{ones}; END OPERATOR;");
+    for n in 2..=3 {
+        src += &format!(
+            "OPERATOR P{n} (X INTEGER) RETURNS INTEGER; RETURN P{}(X){ones}; END OPERATOR;",
+            n - 1
+        );
+    }
+    run(&mut s, &src).await.unwrap();
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND RELATION { TUPLE { i 0 } } : { p := P2(i) } { p }"
+        )
+        .await,
+        ["| 60 |"]
+    );
+    let err = run(&mut s, "EXTEND RELATION { TUPLE { i 0 } } : { p := P3(i) }")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("nests more than 64 deep"), "{err}");
+}
