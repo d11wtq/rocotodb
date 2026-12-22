@@ -430,3 +430,28 @@ async fn abs_overflow_is_an_evaluation_error() {
     assert!(matches!(err, ExecError::Evaluation(_)), "{err:?}");
     assert!(err.to_string().contains("overflow"), "{err}");
 }
+
+#[tokio::test]
+async fn aggregates_outside_summarize_get_a_hint() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    for (src, want) in [
+        (
+            "Users WHERE COUNT() > 0",
+            "COUNT is an aggregate: use it in SUMMARIZE",
+        ),
+        (
+            "EXTEND Users : { m := MAX(user_id) }",
+            "MAX is an aggregate: use it in SUMMARIZE",
+        ),
+    ] {
+        let stmt = tbd_lang::parse(src)
+            .unwrap_or_else(|e| panic!("{src}: {e}"))
+            .remove(0);
+        let err = s.execute(&stmt).await.unwrap_err();
+        assert_eq!(err.to_string(), want);
+    }
+    // A bare aggregate name is still not an expression.
+    assert!(tbd_lang::parse("Users WHERE COUNT > 0").is_err());
+}

@@ -684,6 +684,17 @@ impl Parser {
             Some(Tok::Word(w)) if w == "TRUE" || w == "FALSE" => {
                 ScalarExprKind::Literal(self.literal()?)
             }
+            // Aggregates are keywords, but `COUNT(...)` here is still a
+            // call, so the type checker can say where aggregates belong.
+            Some(Tok::Word(w))
+                if matches!(w.as_str(), "COUNT" | "SUM" | "MIN" | "MAX")
+                    && self.peek_at(1) == Some(&Tok::LParen) =>
+            {
+                let name = w.clone();
+                self.bump();
+                self.bump();
+                ScalarExprKind::Call(name, self.call_args()?)
+            }
             _ => {
                 let name = self.ident("a scalar expression")?;
                 if self.eat(&Tok::LParen) {
