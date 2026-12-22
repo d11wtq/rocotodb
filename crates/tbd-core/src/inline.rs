@@ -242,11 +242,20 @@ impl Inliner<'_> {
     }
 
     /// The node for a call of anything but a user-defined operator.
-    fn call_node(&self, span: Span, name: &str, args: Vec<ScalarExpr>) -> Result<ScalarExprKind> {
+    fn call_node(
+        &mut self,
+        span: Span,
+        name: &str,
+        args: Vec<ScalarExpr>,
+    ) -> Result<ScalarExprKind> {
         if operators::builtin(name).is_some() {
             return Ok(ScalarExprKind::Call(name.to_string(), args));
         }
         if let Some(t) = self.cat.user_type(name) {
+            // The component names come from the catalog, not the source:
+            // charge them like any other copied text.
+            let names: usize = t.components.iter().map(|(c, _)| c.len()).sum();
+            self.charge(names, span)?;
             let fields = t.components.into_iter().map(|(c, _)| c).zip(args);
             return Ok(ScalarExprKind::Possrep(fields.collect()));
         }
@@ -370,6 +379,7 @@ fn err<T>(span: Span, message: String) -> Result<T> {
 mod tests {
     use super::*;
     use crate::ir::{BinOp, OperatorDef, RelvarDef};
+    use crate::types::UserType;
     use std::collections::HashMap;
 
     struct Ops(HashMap<String, OperatorDef>);
@@ -543,6 +553,29 @@ mod tests {
         let ops = Ops(defs);
         assert!(inline(&call("B3", vec![]), &ops).is_ok());
         too_much(inline(&call("B5", vec![]), &ops).unwrap_err());
+    }
+
+    #[test]
+    fn selector_component_names_are_charged() {
+        // T has one component with a 64 KiB name; each T(1) copies it.
+        struct Types;
+        impl Catalog for Types {
+            fn relvar(&self, _: &str) -> Option<RelvarDef> {
+                None
+            }
+            fn user_type(&self, name: &str) -> Option<UserType> {
+                (name == "T").then(|| UserType {
+                    name: "T".into(),
+                    components: vec![("x".repeat(1 << 16), ScalarType::Integer)],
+                })
+            }
+        }
+        let bin = |op, l, r| sc(ScalarExprKind::Binary(op, Box::new(l), Box::new(r)));
+        let same = || bin(BinOp::Eq, call("T", vec![int(1)]), call("T", vec![int(1)]));
+        let ands = |n: usize| (1..n).fold(same(), |acc, _| bin(BinOp::And, acc, same()));
+        assert!(inline(&ands(4), &Types).is_ok());
+        let e = inline(&ands(16), &Types).unwrap_err();
+        assert!(e.message.contains("copies more than"), "{}", e.message);
     }
 
     #[test]

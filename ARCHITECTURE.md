@@ -93,7 +93,11 @@ DataFusion eliminates the common subexpression.
 
 A type has one possible representation (possrep): named components, each of
 a built-in or user-defined type. Types are stored in the catalog (system
-relvar 3).
+relvar 3). A type's selector shares the operators' namespace, so declaring
+a type or an operator also writes a claim on its name (system relvar 4):
+two transactions that take the same name conflict at commit. A type may
+hold at most 1024 components counted through nested types, since each
+type carries its components' definitions.
 
 ```
 TYPE POINT POSSREP { X INTEGER, Y INTEGER };
@@ -166,7 +170,7 @@ value = 0x00 (tombstone) | 0x01 ++ encoded tuple
 ```
 
 The catalog is stored in the same layout, as system relvars: 0 holds
-relvars, 1 constraints, 2 operators and 3 types. So DDL is transactional and visible to later
+relvars, 1 constraints, 2 operators, 3 types and 4 operator-name claims. So DDL is transactional and visible to later
 statements in the same transaction.
 
 - **Isolation:** snapshot isolation. `begin` takes `read_ts = last_committed`.

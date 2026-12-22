@@ -203,6 +203,10 @@ async fn type_errors() {
             "names starting with THE_",
         ),
         (
+            "TYPE THE_X POSSREP { V INTEGER };",
+            "names starting with THE_",
+        ),
+        (
             "Shapes WHERE at = POINT(1)",
             "POINT takes 2 arguments, but 1 were given",
         ),
@@ -229,4 +233,17 @@ async fn type_errors() {
         let e = error(&mut s, src).await;
         assert!(e.contains(want), "{src}: {e}");
     }
+}
+
+#[tokio::test]
+async fn nesting_is_bounded() {
+    // T0 has one component; each Tn has two of T(n-1), doubling in size.
+    let (_db, mut s) = shapes().await;
+    run(&mut s, "TYPE T0 POSSREP { A INTEGER };").await.unwrap();
+    for n in 1..=8 {
+        let src = format!("TYPE T{n} POSSREP {{ A T{p}, B T{p} }};", p = n - 1);
+        run(&mut s, &src).await.unwrap();
+    }
+    let e = error(&mut s, "TYPE T9 POSSREP { A T8, B T8 };").await;
+    assert!(e.contains("nests more than 1024 components"), "{e}");
 }

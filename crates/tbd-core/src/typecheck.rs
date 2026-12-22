@@ -33,6 +33,12 @@ pub trait Catalog {
     }
 }
 
+/// The most components, counted through nested types, that one type may
+/// hold. A type carries its components' definitions (see
+/// [`crate::types`]), so without a limit each declaration with two
+/// components of the previous type would double what is stored.
+pub const MAX_TYPE_SIZE: usize = 1024;
+
 /// Resolves a declared type.
 pub fn resolve_type(t: &TypeName, span: Span, cat: &dyn Catalog) -> Result<ScalarType> {
     match t {
@@ -90,16 +96,28 @@ pub fn resolve_user_type(
     {
         return err(span, format!("type `{name}` already exists"));
     }
+    if name.starts_with("THE_") {
+        return err(span, "names starting with THE_ are for possrep components");
+    }
     if operators::resolve(name, cat).is_some() {
         return err(span, format!("operator `{name}` already exists"));
     }
     if components.is_empty() {
         return err(span, "a possrep needs at least one component");
     }
-    Ok(UserType {
+    let t = UserType {
         name: name.to_string(),
         components: resolve_attrs(components, "component", span, cat)?,
-    })
+    };
+    // Every stored type is within the limit, so resolving the components
+    // above loaded at most that much per component.
+    if t.size() > MAX_TYPE_SIZE {
+        return err(
+            span,
+            format!("type `{name}` nests more than {MAX_TYPE_SIZE} components in all"),
+        );
+    }
+    Ok(t)
 }
 
 /// Resolves and checks a new operator (see [`check_operator`]).

@@ -21,7 +21,14 @@ const SYS_RELVARS: u64 = 0;
 const SYS_CONSTRAINTS: u64 = 1;
 /// System relvar holding user-defined operator definitions, keyed by name.
 const SYS_OPERATORS: u64 = 2;
+/// System relvar holding user-defined type definitions, keyed by name.
 const SYS_TYPES: u64 = 3;
+/// System relvar claiming the names of user-defined operators and types,
+/// which share a namespace (a type's selector is an operator named after
+/// it). Declaring either writes the claim, so two transactions that
+/// declare the same name conflict at commit even if one declares a type
+/// and the other an operator.
+const SYS_OPERATOR_NAMES: u64 = 4;
 /// Ids below this are reserved for system relvars.
 const FIRST_USER_RELVAR: u64 = 16;
 
@@ -504,6 +511,10 @@ impl Transaction {
         if self.get_raw(&key)?.is_some() {
             return Err(StorageError::OperatorExists(def.name));
         }
+        if self.user_type(&def.name)?.is_some() {
+            return Err(StorageError::TypeExists(def.name));
+        }
+        self.claim_operator_name(&def.name)?;
         let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
         self.write(key, Some(bytes))
     }
@@ -519,8 +530,17 @@ impl Transaction {
         if self.get_raw(&key)?.is_some() {
             return Err(StorageError::TypeExists(t.name));
         }
+        if self.operator(&t.name)?.is_some() {
+            return Err(StorageError::OperatorExists(t.name));
+        }
+        self.claim_operator_name(&t.name)?;
         let bytes = serde_json::to_vec(&t).map_err(corrupt)?;
         self.write(key, Some(bytes))
+    }
+
+    /// See [`SYS_OPERATOR_NAMES`].
+    fn claim_operator_name(&mut self, name: &str) -> Result<()> {
+        self.write(name_key(SYS_OPERATOR_NAMES, name), Some(Vec::new()))
     }
 
     // ---- tuples --------------------------------------------------------
@@ -706,6 +726,43 @@ mod tests {
         commit(&e, a).await.unwrap();
         assert!(matches!(commit(&e, b).await, Err(StorageError::Conflict)));
         assert_eq!(e.begin().scan(&def).unwrap(), vec![user(1, "alice")]);
+    }
+
+    #[tokio::test]
+    async fn a_type_and_an_operator_cannot_both_take_a_name() {
+        use tbd_core::Span;
+        use tbd_core::ir::{ScalarExpr, ScalarExprKind};
+
+        let (_d, e, _) = setup().await;
+        let point = || UserType {
+            name: "P".into(),
+            components: vec![("X".into(), ScalarType::Integer)],
+        };
+        let op = || OperatorDef {
+            name: "P".into(),
+            params: vec![],
+            returns: ScalarType::Integer,
+            body: ScalarExpr {
+                kind: ScalarExprKind::Literal(Value::Integer(1)),
+                span: Span { start: 0, end: 0 },
+            },
+        };
+
+        // Concurrently: the second to commit conflicts.
+        let mut a = e.begin();
+        let mut b = e.begin();
+        a.create_type(point()).unwrap();
+        b.create_operator(op()).unwrap();
+        commit(&e, a).await.unwrap();
+        assert!(matches!(commit(&e, b).await, Err(StorageError::Conflict)));
+        assert!(e.begin().operator("P").unwrap().is_none());
+
+        // In turn: the second is refused outright.
+        let mut t = e.begin();
+        assert!(matches!(
+            t.create_operator(op()),
+            Err(StorageError::TypeExists(_))
+        ));
     }
 
     #[tokio::test]

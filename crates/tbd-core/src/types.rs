@@ -49,6 +49,17 @@ impl UserType {
             .find(|(c, _)| c == name)
             .map(|(_, t)| t)
     }
+
+    /// How many components it holds, counted through nested types.
+    pub fn size(&self) -> usize {
+        self.components
+            .iter()
+            .map(|(_, t)| match t {
+                ScalarType::User(u) => 1 + u.size(),
+                _ => 1,
+            })
+            .sum()
+    }
 }
 
 impl fmt::Display for ScalarType {
