@@ -5,6 +5,9 @@
 //! relvars visible to the current transaction. It runs *before* the IR is
 //! handed to the execution engine, so users only ever see errors phrased in
 //! relational terms, never errors from the engine underneath.
+//!
+//! Declarations name their types; [`resolve_type`] and its kin turn the
+//! names into [`ScalarType`]s, and the executor stores what they return.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +16,7 @@ use thiserror::Error;
 use crate::Span;
 use crate::ir::*;
 use crate::operators;
-use crate::types::{Heading, ScalarType};
+use crate::types::{Heading, ScalarType, UserType};
 
 /// Read access to relvar definitions, as of some transaction's snapshot.
 pub trait Catalog {
@@ -23,6 +26,92 @@ pub trait Catalog {
     fn operator(&self, _name: &str) -> Option<OperatorDef> {
         None
     }
+
+    /// A user-defined type.
+    fn user_type(&self, _name: &str) -> Option<UserType> {
+        None
+    }
+}
+
+/// Resolves a declared type.
+pub fn resolve_type(t: &TypeName, span: Span, cat: &dyn Catalog) -> Result<ScalarType> {
+    match t {
+        TypeName::Builtin(t) => Ok(t.clone()),
+        TypeName::Named(name) => match cat.user_type(name) {
+            Some(t) => Ok(ScalarType::User(Box::new(t))),
+            None => err(span, format!("no type named `{name}`")),
+        },
+    }
+}
+
+/// Resolves declared attributes, parameters or components: `what` names
+/// them in errors.
+fn resolve_attrs(
+    attrs: &[(String, TypeName)],
+    what: &str,
+    span: Span,
+    cat: &dyn Catalog,
+) -> Result<Vec<(String, ScalarType)>> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(attrs.len());
+    for (name, t) in attrs {
+        if !seen.insert(name) {
+            return err(span, format!("{what} `{name}` is declared twice"));
+        }
+        out.push((name.clone(), resolve_type(t, span, cat)?));
+    }
+    Ok(out)
+}
+
+/// Resolves a relvar's declared heading.
+pub fn resolve_heading(
+    attrs: &[(String, TypeName)],
+    span: Span,
+    cat: &dyn Catalog,
+) -> Result<Heading> {
+    Ok(resolve_attrs(attrs, "attribute", span, cat)?
+        .into_iter()
+        .collect())
+}
+
+/// Resolves a new type. Its selector is an operator named after it, so the
+/// name must be free as an operator too.
+pub fn resolve_user_type(
+    name: &str,
+    components: &[(String, TypeName)],
+    span: Span,
+    cat: &dyn Catalog,
+) -> Result<UserType> {
+    if cat.user_type(name).is_some()
+        || matches!(
+            name,
+            "INTEGER" | "INT" | "CHAR" | "CHARACTER" | "BOOLEAN" | "BOOL"
+        )
+    {
+        return err(span, format!("type `{name}` already exists"));
+    }
+    if operators::resolve(name, cat).is_some() {
+        return err(span, format!("operator `{name}` already exists"));
+    }
+    if components.is_empty() {
+        return err(span, "a possrep needs at least one component");
+    }
+    Ok(UserType {
+        name: name.to_string(),
+        components: resolve_attrs(components, "component", span, cat)?,
+    })
+}
+
+/// Resolves and checks a new operator (see [`check_operator`]).
+pub fn resolve_operator(decl: &OperatorDecl, span: Span, cat: &dyn Catalog) -> Result<OperatorDef> {
+    let def = OperatorDef {
+        name: decl.name.clone(),
+        params: resolve_attrs(&decl.params, "parameter", span, cat)?,
+        returns: resolve_type(&decl.returns, span, cat)?,
+        body: decl.body.clone(),
+    };
+    check_operator(&def, span, cat)?;
+    Ok(def)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -49,12 +138,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             if cat.relvar(name).is_some() {
                 return err(stmt.span, format!("relvar `{name}` already exists"));
             }
-            let mut h = Heading::new();
-            for (attr, ty) in heading {
-                if !h.insert(attr.clone(), *ty) {
-                    return err(stmt.span, format!("attribute `{attr}` is declared twice"));
-                }
-            }
+            let h = resolve_heading(heading, stmt.span, cat)?;
             if key.is_empty() {
                 return err(stmt.span, "a relvar needs a non-empty KEY in this version");
             }
@@ -72,8 +156,12 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             }
             Ok(None)
         }
-        StatementKind::CreateOperator(def) => {
-            check_operator(def, stmt.span, cat)?;
+        StatementKind::CreateOperator(decl) => {
+            resolve_operator(decl, stmt.span, cat)?;
+            Ok(None)
+        }
+        StatementKind::CreateType { name, components } => {
+            resolve_user_type(name, components, stmt.span, cat)?;
             Ok(None)
         }
         StatementKind::CreateConstraint { expr, .. } => {
@@ -118,7 +206,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
                 if !seen.insert(attr) {
                     return err(expr.span, format!("attribute `{attr}` is assigned twice"));
                 }
-                expect_type(expr, &def.heading, ty, cat)?;
+                expect_type(expr, &def.heading, ty.clone(), cat)?;
             }
             Ok(None)
         }
@@ -136,12 +224,10 @@ fn check_operator(def: &OperatorDef, span: Span, cat: &dyn Catalog) -> Result<()
     if operators::resolve(name, cat).is_some() {
         return err(span, format!("operator `{name}` already exists"));
     }
-    let mut params = Heading::new();
-    for (p, ty) in &def.params {
-        if !params.insert(p.clone(), *ty) {
-            return err(span, format!("parameter `{p}` is declared twice"));
-        }
+    if name.starts_with("THE_") {
+        return err(span, "names starting with THE_ are for possrep components");
     }
+    let params: Heading = def.params.iter().cloned().collect();
     let got = check_scalar(&def.body, &params, cat)?;
     if got != def.returns {
         return err(
@@ -220,12 +306,12 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
             Ok(if *all_but {
                 h.iter()
                     .filter(|(n, _)| !attrs.iter().any(|a| a == n))
-                    .map(|(n, t)| (n.to_string(), t))
+                    .map(|(n, t)| (n.to_string(), t.clone()))
                     .collect()
             } else {
                 h.iter()
                     .filter(|(n, _)| attrs.iter().any(|a| a == n))
-                    .map(|(n, t)| (n.to_string(), t))
+                    .map(|(n, t)| (n.to_string(), t.clone()))
                     .collect()
             })
         }
@@ -239,7 +325,7 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
                 }
             }
             for (from, to) in pairs {
-                let ty = h.get(from).expect("checked above");
+                let ty = h.get(from).expect("checked above").clone();
                 if !out.insert(to.clone(), ty) {
                     return err(
                         span,
@@ -275,7 +361,7 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
                         format!("cannot summarize by `{a}`: not in heading {h}"),
                     );
                 };
-                out.insert(a.clone(), ty);
+                out.insert(a.clone(), ty.clone());
             }
             for (name, agg) in aggs {
                 let ty = check_aggregate(agg, &h)?;
@@ -316,7 +402,7 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
                             }
                             Some(_) => {}
                             None => {
-                                out.insert(name, ty);
+                                out.insert(name, ty.clone());
                             }
                         }
                     }
@@ -343,7 +429,8 @@ fn check_aggregate(agg: &Aggregate, h: &Heading) -> Result<ScalarType> {
         (AggFunc::Sum, Some(t)) => {
             err(agg.span, format!("SUM needs an INTEGER attribute, not {t}"))
         }
-        (AggFunc::Min | AggFunc::Max, Some(t)) => Ok(t),
+        (AggFunc::Min | AggFunc::Max, Some(t @ ScalarType::User(_))) => err(agg.span, unordered(t)),
+        (AggFunc::Min | AggFunc::Max, Some(t)) => Ok(t.clone()),
     }
 }
 
@@ -359,10 +446,16 @@ fn expect_type(e: &ScalarExpr, h: &Heading, want: ScalarType, cat: &dyn Catalog)
 pub fn check_scalar(e: &ScalarExpr, h: &Heading, cat: &dyn Catalog) -> Result<ScalarType> {
     match &e.kind {
         ScalarExprKind::Attr(name) => match h.get(name) {
-            Some(t) => Ok(t),
+            Some(t) => Ok(t.clone()),
             None => err(e.span, format!("no attribute `{name}` in heading {h}")),
         },
-        ScalarExprKind::Literal(v) => Ok(v.scalar_type()),
+        ScalarExprKind::Literal(v) => match v.literal_type() {
+            Some(t) => Ok(t),
+            None => err(e.span, "a value of a user-defined type is not a literal"),
+        },
+        ScalarExprKind::Possrep(_) | ScalarExprKind::Component(..) => {
+            err(e.span, "possrep nodes come only from inlining")
+        }
         ScalarExprKind::Not(inner) => {
             expect_type(inner, h, ScalarType::Boolean, cat)?;
             Ok(ScalarType::Boolean)
@@ -395,6 +488,9 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading, cat: &dyn Catalog) -> Result<Sc
                     if lt != rt {
                         return err(e.span, format!("cannot compare {lt} with {rt}"));
                     }
+                    if matches!(lt, ScalarType::User(_)) && !matches!(op, Eq | Ne) {
+                        return err(e.span, unordered(&lt));
+                    }
                     Ok(ScalarType::Boolean)
                 }
             }
@@ -411,6 +507,9 @@ fn check_call(
     cat: &dyn Catalog,
 ) -> Result<ScalarType> {
     let Some(op) = operators::resolve(name, cat) else {
+        if let Some(component) = name.strip_prefix("THE_") {
+            return check_the(span, name, component, args, h, cat);
+        }
         if matches!(name, "COUNT" | "SUM" | "MIN" | "MAX") {
             return err(span, format!("{name} is an aggregate: use it in SUMMARIZE"));
         }
@@ -438,6 +537,42 @@ fn check_call(
         }
     }
     Ok(sig.returns)
+}
+
+/// `THE_C(v)`: component `C` of `v`, whose type must have one.
+///
+/// PoC shortcut: `THE_` operators are resolved here by argument type,
+/// rather than by overloading, which does not exist yet.
+fn check_the(
+    span: Span,
+    name: &str,
+    component: &str,
+    args: &[ScalarExpr],
+    h: &Heading,
+    cat: &dyn Catalog,
+) -> Result<ScalarType> {
+    let [arg] = args else {
+        return err(
+            span,
+            format!("{name} takes 1 argument, but {} were given", args.len()),
+        );
+    };
+    match check_scalar(arg, h, cat)? {
+        ScalarType::User(t) => match t.component(component) {
+            Some(c) => Ok(c.clone()),
+            None => err(
+                arg.span,
+                format!("{} has no component `{component}`", t.name),
+            ),
+        },
+        t => err(arg.span, format!("{t} has no components")),
+    }
+}
+
+/// PoC shortcut: values of user-defined types can be compared only for
+/// equality. Ordering would need a user-defined `<`.
+fn unordered(t: &ScalarType) -> String {
+    format!("values of {t} have no order")
 }
 
 #[cfg(test)]

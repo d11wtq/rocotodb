@@ -13,7 +13,7 @@ use datafusion::arrow::datatypes::DataType;
 use datafusion::catalog::TableProvider;
 use datafusion::common::{Column, JoinType};
 use datafusion::datasource::provider_as_source;
-use datafusion::functions::expr_fn::coalesce;
+use datafusion::functions::expr_fn::{coalesce, get_field, named_struct};
 use datafusion::functions_aggregate::expr_fn::{count, max, min, sum};
 use datafusion::logical_expr::{
     Expr, LogicalPlan, LogicalPlanBuilder, Operator, binary_expr, cast, lit,
@@ -269,6 +269,7 @@ fn scalar(e: &ScalarExpr) -> Expr {
             Value::Integer(i) => lit(*i),
             Value::Char(s) => lit(s.clone()),
             Value::Boolean(b) => lit(*b),
+            Value::Possrep(_) => unreachable!("the type checker rejects possrep literals"),
         },
         ScalarExprKind::Not(inner) => !scalar(inner),
         ScalarExprKind::Neg(inner) => Expr::Negative(Box::new(scalar(inner))),
@@ -291,6 +292,14 @@ fn scalar(e: &ScalarExpr) -> Expr {
             }
         }
         ScalarExprKind::Call(name, args) => call(name, args.iter().map(scalar).collect()),
+        // A possrep is an Arrow struct whose fields are its components.
+        ScalarExprKind::Possrep(fields) => named_struct(
+            fields
+                .iter()
+                .flat_map(|(c, e)| [lit(c.clone()), scalar(e)])
+                .collect(),
+        ),
+        ScalarExprKind::Component(e, c) => get_field(scalar(e), c.clone()),
     }
 }
 

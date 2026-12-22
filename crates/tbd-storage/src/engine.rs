@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
 use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef};
 use tbd_core::typecheck::Catalog;
+use tbd_core::types::UserType;
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
 use crate::StorageError;
@@ -20,6 +21,7 @@ const SYS_RELVARS: u64 = 0;
 const SYS_CONSTRAINTS: u64 = 1;
 /// System relvar holding user-defined operator definitions, keyed by name.
 const SYS_OPERATORS: u64 = 2;
+const SYS_TYPES: u64 = 3;
 /// Ids below this are reserved for system relvars.
 const FIRST_USER_RELVAR: u64 = 16;
 
@@ -328,7 +330,7 @@ impl Iterator for TupleScan {
             Ok(entry) => entry,
             Err(e) => return Some(Err(e)),
         };
-        Some(decode_tuple(self.types.iter().copied(), &bytes))
+        Some(decode_tuple(&self.types, &bytes))
     }
 }
 
@@ -363,7 +365,7 @@ impl Snapshot {
                 self.writes.clone(),
                 &relvar_prefix(def.id),
             ),
-            types: def.heading.iter().map(|(_, t)| t).collect(),
+            types: def.heading.iter().map(|(_, t)| t.clone()).collect(),
         }
     }
 }
@@ -506,6 +508,21 @@ impl Transaction {
         self.write(key, Some(bytes))
     }
 
+    pub fn user_type(&self, name: &str) -> Result<Option<UserType>> {
+        self.get_raw(&name_key(SYS_TYPES, name))?
+            .map(|bytes| decode(&bytes))
+            .transpose()
+    }
+
+    pub fn create_type(&mut self, t: UserType) -> Result<()> {
+        let key = name_key(SYS_TYPES, &t.name);
+        if self.get_raw(&key)?.is_some() {
+            return Err(StorageError::TypeExists(t.name));
+        }
+        let bytes = serde_json::to_vec(&t).map_err(corrupt)?;
+        self.write(key, Some(bytes))
+    }
+
     // ---- tuples --------------------------------------------------------
 
     /// Every tuple of `def`, in key order.
@@ -605,6 +622,10 @@ impl Catalog for Transaction {
 
     fn operator(&self, name: &str) -> Option<OperatorDef> {
         Transaction::operator(self, name).ok().flatten()
+    }
+
+    fn user_type(&self, name: &str) -> Option<UserType> {
+        Transaction::user_type(self, name).ok().flatten()
     }
 }
 

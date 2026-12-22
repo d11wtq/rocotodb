@@ -57,6 +57,7 @@ const KEYWORDS: &[&str] = &[
     "NOT",
     "OPERATOR",
     "OR",
+    "POSSREP",
     "REAL",
     "RELATION",
     "RENAME",
@@ -68,6 +69,7 @@ const KEYWORDS: &[&str] = &[
     "TRANSACTION",
     "TRUE",
     "TUPLE",
+    "TYPE",
     "UNION",
     "UPDATE",
     "VAR",
@@ -147,7 +149,14 @@ fn rel_depth(e: &RelExpr) -> usize {
 fn scalar_depth(e: &ScalarExpr) -> usize {
     1 + match &e.kind {
         ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
-        ScalarExprKind::Not(inner) | ScalarExprKind::Neg(inner) => scalar_depth(inner),
+        ScalarExprKind::Not(inner)
+        | ScalarExprKind::Neg(inner)
+        | ScalarExprKind::Component(inner, _) => scalar_depth(inner),
+        ScalarExprKind::Possrep(fields) => fields
+            .iter()
+            .map(|(_, e)| scalar_depth(e))
+            .max()
+            .unwrap_or(0),
         ScalarExprKind::Binary(_, l, r) => scalar_depth(l).max(scalar_depth(r)),
         ScalarExprKind::Call(_, args) => args.iter().map(scalar_depth).max().unwrap_or(0),
     }
@@ -303,6 +312,15 @@ impl Parser {
             }
         } else if self.eat_kw("OPERATOR") {
             self.create_operator()?
+        } else if self.eat_kw("TYPE") {
+            // TYPE name POSSREP { component type, ... }
+            let name = self.ident("a type name")?;
+            self.expect_kw("POSSREP")?;
+            let components = self.braced_list(|p| {
+                let c = p.ident("a component name")?;
+                Ok((c, p.type_name()?))
+            })?;
+            StatementKind::CreateType { name, components }
         } else if self.eat_kw("INSERT") {
             // INSERT name rel
             let relvar = self.ident("a relvar name")?;
@@ -349,7 +367,7 @@ impl Parser {
         self.expect_kw("RELATION")?;
         let heading = self.braced_list(|p| {
             let attr = p.ident("an attribute name")?;
-            let ty = p.scalar_type()?;
+            let ty = p.type_name()?;
             Ok((attr, ty))
         })?;
         self.expect_kw("KEY")?;
@@ -367,7 +385,7 @@ impl Parser {
         if !self.eat(&Tok::RParen) {
             loop {
                 let param = self.ident("a parameter name")?;
-                params.push((param, self.scalar_type()?));
+                params.push((param, self.type_name()?));
                 if self.eat(&Tok::RParen) {
                     break;
                 }
@@ -375,7 +393,7 @@ impl Parser {
             }
         }
         self.expect_kw("RETURNS")?;
-        let returns = self.scalar_type()?;
+        let returns = self.type_name()?;
         self.expect(&Tok::Semi)?;
         // PoC shortcut: the body is a single RETURN. Tutorial D allows a
         // sequence of statements, with variables, IF and loops.
@@ -384,7 +402,7 @@ impl Parser {
         self.expect(&Tok::Semi)?;
         self.expect_kw("END")?;
         self.expect_kw("OPERATOR")?;
-        Ok(StatementKind::CreateOperator(OperatorDef {
+        Ok(StatementKind::CreateOperator(OperatorDecl {
             name,
             params,
             returns,
@@ -392,18 +410,24 @@ impl Parser {
         }))
     }
 
-    fn scalar_type(&mut self) -> Result<ScalarType> {
-        let ty = match self.peek() {
+    /// A built-in type, or the name of a user-defined one.
+    fn type_name(&mut self) -> Result<TypeName> {
+        let builtin = match self.peek() {
             Some(Tok::Word(w)) => match w.as_str() {
-                "INTEGER" | "INT" => ScalarType::Integer,
-                "CHAR" | "CHARACTER" => ScalarType::Char,
-                "BOOLEAN" | "BOOL" => ScalarType::Boolean,
-                _ => return self.error("a type (INTEGER, CHAR or BOOLEAN)"),
+                "INTEGER" | "INT" => Some(ScalarType::Integer),
+                "CHAR" | "CHARACTER" => Some(ScalarType::Char),
+                "BOOLEAN" | "BOOL" => Some(ScalarType::Boolean),
+                _ => None,
             },
-            _ => return self.error("a type (INTEGER, CHAR or BOOLEAN)"),
+            _ => None,
         };
-        self.pos += 1;
-        Ok(ty)
+        match builtin {
+            Some(t) => {
+                self.pos += 1;
+                Ok(TypeName::Builtin(t))
+            }
+            None => Ok(TypeName::Named(self.ident("a type")?)),
+        }
     }
 
     fn opt_where(&mut self) -> Result<Option<ScalarExpr>> {
@@ -796,8 +820,8 @@ mod tests {
             StatementKind::CreateRelvar {
                 name: "Users".into(),
                 heading: vec![
-                    ("user_id".into(), ScalarType::Integer),
-                    ("name".into(), ScalarType::Char)
+                    ("user_id".into(), TypeName::Builtin(ScalarType::Integer)),
+                    ("name".into(), TypeName::Builtin(ScalarType::Char))
                 ],
                 key: vec!["user_id".into()],
             }
@@ -888,11 +912,11 @@ mod tests {
         assert_eq!(
             def.params,
             [
-                ("F".into(), ScalarType::Char),
-                ("L".into(), ScalarType::Char)
+                ("F".into(), TypeName::Builtin(ScalarType::Char)),
+                ("L".into(), TypeName::Builtin(ScalarType::Char))
             ]
         );
-        assert_eq!(def.returns, ScalarType::Char);
+        assert_eq!(def.returns, TypeName::Builtin(ScalarType::Char));
         assert!(matches!(
             def.body.kind,
             ScalarExprKind::Binary(BinOp::Concat, ..)
@@ -901,6 +925,22 @@ mod tests {
         let stmts =
             parse("OPERATOR ANSWER () RETURNS INTEGER; RETURN 42; END OPERATOR; R").unwrap();
         assert_eq!(stmts.len(), 2);
+    }
+
+    #[test]
+    fn type_definition() {
+        assert_eq!(
+            one("TYPE POINT POSSREP { X INTEGER, LABEL NAME };"),
+            StatementKind::CreateType {
+                name: "POINT".into(),
+                components: vec![
+                    ("X".into(), TypeName::Builtin(ScalarType::Integer)),
+                    ("LABEL".into(), TypeName::Named("NAME".into())),
+                ],
+            }
+        );
+        let e = parse("TYPE POINT { X INTEGER };").unwrap_err();
+        assert!(e.message.contains("POSSREP"), "{}", e.message);
     }
 
     #[test]

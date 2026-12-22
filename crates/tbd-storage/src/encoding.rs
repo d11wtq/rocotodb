@@ -7,6 +7,9 @@
 //! - INTEGER: 8 bytes big-endian with the sign bit flipped.
 //! - CHAR: UTF-8 bytes with `00` escaped as `00 FF`, terminated by `00 00`.
 //! - BOOLEAN: one byte, `00` or `01`.
+//! - A user-defined type: its components in declaration order, each
+//!   encoded by its own type. A concatenation of prefix-free encodings of
+//!   a fixed sequence of types is prefix-free too.
 //!
 //! Tuple *values* (the non-key payload) use the same encoding; it is not
 //! the most compact choice, but one codec is simpler while we iterate.
@@ -28,6 +31,7 @@ pub fn encode_value(v: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&[0, 0]);
         }
         Value::Boolean(b) => out.push(*b as u8),
+        Value::Possrep(vs) => encode_values(vs, out),
     }
 }
 
@@ -38,7 +42,7 @@ pub fn encode_values<'a>(vals: impl IntoIterator<Item = &'a Value>, out: &mut Ve
 }
 
 /// Decodes one value of type `ty` from the front of `buf`, advancing it.
-pub fn decode_value(ty: ScalarType, buf: &mut &[u8]) -> Result<Value, StorageError> {
+pub fn decode_value(ty: &ScalarType, buf: &mut &[u8]) -> Result<Value, StorageError> {
     let corrupt = || StorageError::Corrupt(format!("truncated {ty} value"));
     match ty {
         ScalarType::Integer => {
@@ -75,15 +79,18 @@ pub fn decode_value(ty: ScalarType, buf: &mut &[u8]) -> Result<Value, StorageErr
                 .map(Value::Char)
                 .map_err(|_| StorageError::Corrupt("invalid UTF-8 in CHAR".into()))
         }
+        ScalarType::User(t) => t
+            .components
+            .iter()
+            .map(|(_, ty)| decode_value(ty, buf))
+            .collect::<Result<_, _>>()
+            .map(Value::Possrep),
     }
 }
 
-pub fn decode_tuple(
-    types: impl IntoIterator<Item = ScalarType>,
-    mut buf: &[u8],
-) -> Result<Tuple, StorageError> {
+pub fn decode_tuple(types: &[ScalarType], mut buf: &[u8]) -> Result<Tuple, StorageError> {
     let vals = types
-        .into_iter()
+        .iter()
         .map(|t| decode_value(t, &mut buf))
         .collect::<Result<_, _>>()?;
     Ok(Tuple(vals))
@@ -131,6 +138,25 @@ mod tests {
         let mut buf = Vec::new();
         encode_values(&t.0, &mut buf);
         let types = [ScalarType::Integer, ScalarType::Char, ScalarType::Boolean];
-        assert_eq!(decode_tuple(types, &buf).unwrap(), t);
+        assert_eq!(decode_tuple(&types, &buf).unwrap(), t);
+    }
+
+    #[test]
+    fn possreps_round_trip_and_sort_by_components() {
+        let point = ScalarType::User(Box::new(tbd_core::types::UserType {
+            name: "POINT".into(),
+            components: vec![
+                ("X".into(), ScalarType::Char),
+                ("Y".into(), ScalarType::Integer),
+            ],
+        }));
+        let p = |x: &str, y| Value::Possrep(vec![Value::Char(x.into()), Value::Integer(y)]);
+        let vals = [p("", 5), p("a", -1), p("a", 0), p("ab", -9)];
+        let encoded: Vec<_> = vals.iter().map(enc).collect();
+        assert!(encoded.windows(2).all(|w| w[0] < w[1]), "{encoded:?}");
+        for (v, e) in vals.iter().zip(&encoded) {
+            let t = decode_tuple(std::slice::from_ref(&point), e).unwrap();
+            assert_eq!(&t.0[0], v);
+        }
     }
 }

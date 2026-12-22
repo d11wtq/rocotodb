@@ -57,6 +57,8 @@ pub enum StorageError {
     ConstraintExists(String),
     #[error("operator `{0}` already exists")]
     OperatorExists(String),
+    #[error("type `{0}` already exists")]
+    TypeExists(String),
     #[error("corrupt data: {0}")]
     Corrupt(String),
 }
