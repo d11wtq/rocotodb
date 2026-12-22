@@ -376,6 +376,27 @@ async fn moderately_deep_queries_execute() {
 }
 
 #[tokio::test]
+async fn queries_at_the_depth_limit_execute() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    // As deep as the parser allows, in each of the shapes that recurse
+    // hardest in the engine. This needs DataFusion's stack protection in a
+    // debug build, where frames are large. The projections count towards
+    // the depth, and so do EXTEND and the attribute at the bottom of the sum.
+    let joins = format!(
+        "Users {{ user_id }}{}",
+        " JOIN Users { user_id }".repeat(tbd_lang::MAX_DEPTH - 2)
+    );
+    assert_eq!(rows(&mut s, &joins).await.len(), 3);
+    let sum = format!(
+        "EXTEND RELATION {{ TUPLE {{ i 0 }} }} : {{ p := i{} }} {{ p }}",
+        " + 1".repeat(tbd_lang::MAX_DEPTH - 3)
+    );
+    assert_eq!(rows(&mut s, &sum).await, ["| 61 |"]);
+}
+
+#[tokio::test]
 async fn built_in_operators() {
     let db = db();
     let mut s = Session::new(db.engine.clone());

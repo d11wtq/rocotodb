@@ -175,7 +175,10 @@ to loopback by default.
 
 Hostile input is bounded where it could crash the server. Expressions
 deeper than `tbd_lang::MAX_DEPTH` are rejected at parse time, and keys
-longer than fjall's 64 KiB limit are rejected at write time.
+longer than fjall's 64 KiB limit are rejected at write time. DataFusion's
+`recursive_protection` grows the stack when its planner and optimizer
+recurse, since even trees within the limit overflow a debug build's
+default stack without it.
 
 ## Not yet decided / future
 

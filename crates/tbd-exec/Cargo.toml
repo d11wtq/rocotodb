@@ -9,8 +9,15 @@ publish.workspace = true
 [dependencies]
 tbd-core.workspace = true
 tbd-storage.workspace = true
-# Kernels for the built-in operators (see `lower::call`).
-datafusion = { workspace = true, features = ["string_expressions", "unicode_expressions", "math_expressions"] }
+# Kernels for the built-in operators (see `lower::call`), and stack growth
+# for deep plans and expressions (`recursive_protection`), which debug builds
+# need even within the parser's depth limit.
+datafusion = { workspace = true, features = [
+    "string_expressions",
+    "unicode_expressions",
+    "math_expressions",
+    "recursive_protection",
+] }
 thiserror.workspace = true
 async-trait.workspace = true
 futures.workspace = true
