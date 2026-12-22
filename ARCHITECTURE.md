@@ -44,6 +44,27 @@ All type errors come from `tbd-core::typecheck`, before DataFusion sees
 anything, so users see errors phrased in relational terms, with source
 spans.
 
+### Operators
+
+Scalar operators called by name, such as `LENGTH(name)`, are `Call` nodes in
+the IR. The type checker resolves the name in `tbd-core::operators`, then
+checks the arguments against the operator's signature. Built-ins are a
+closed enum, so `tbd-exec` has to lower every one of them (to DataFusion's
+own functions) or it won't compile. Today's built-ins are `LENGTH`, `UPPER`,
+`LOWER` and `ABS`, plus the infix `||` for concatenation.
+
+User-defined operators will resolve through the same registry, from the
+catalog. The plan, roughly in order: expression-only operators inlined into
+the IR (no runtime at all), user-defined types whose selectors and `THE_`
+operators are inlined the same way, then a spike on running procedural code
+as WASM over Arrow batches.
+
+**PoC shortcut:** no overloading: one name, one signature. Infix operators
+(`=`, `+`, `||`...) still have their own IR nodes; they move into the
+registry once overloading exists, so a user-defined type can define its own
+`=` and `<`. Run-time errors such as overflow in `ABS` pass DataFusion's
+message through, inside our own "evaluation failed" error.
+
 ## Execution (DataFusion)
 
 DataFusion is used as a physical engine only (no SQL frontend; built with
@@ -136,6 +157,6 @@ longer than fjall's 64 KiB limit are rejected at write time.
 - Serializable isolation (SSI) and explicit locking.
 - Replication (Raft, single-primary) and the eventually consistent multi-writer option.
 - QUIC transport. Flight is gRPC over HTTP/2 (TCP) today.
-- User-defined types and operators (Arrow UDFs, or a WASM runtime).
+- User-defined types and operators (see [Operators](#operators)).
 - More of Tutorial D: `PER`, `WRAP`/`UNWRAP`, `GROUP`/`UNGROUP`, relation-valued
   attributes, multiple assignment, virtual relvars, `RATIONAL`.

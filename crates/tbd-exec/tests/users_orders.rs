@@ -374,3 +374,59 @@ async fn moderately_deep_queries_execute() {
     );
     assert_eq!(rows(&mut s, &q).await.len(), 3);
 }
+
+#[tokio::test]
+async fn built_in_operators() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND Users WHERE LENGTH(name) = 5 : \
+             { tag := UPPER(name) || \"/\" || LOWER(name), n := ABS(0 - user_id) } \
+             { tag, n }"
+        )
+        .await,
+        ["| 1 | ALICE/alice |", "| 3 | CAROL/carol |"]
+    );
+    // LENGTH counts characters, not bytes.
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND RELATION { TUPLE { s \"héllo\" } } : { n := LENGTH(s) } { n }"
+        )
+        .await,
+        ["| 5 |"]
+    );
+}
+
+#[tokio::test]
+async fn operator_errors_point_at_the_argument() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    let src = "Users WHERE LENGTH(user_id) > 1";
+    let stmt = tbd_lang::parse(src).unwrap().remove(0);
+    let err = s.execute(&stmt).await.unwrap_err();
+    let span = err.span().unwrap();
+    assert_eq!(&src[span.start..span.end], "user_id");
+    assert_eq!(
+        err.to_string(),
+        "argument 1 of LENGTH must be CHAR, found INTEGER"
+    );
+}
+
+#[tokio::test]
+async fn abs_overflow_is_an_evaluation_error() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    let err = run(
+        &mut s,
+        "EXTEND RELATION { TUPLE { i -9223372036854775808 } } : { a := ABS(i) }",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, ExecError::Evaluation(_)), "{err:?}");
+    assert!(err.to_string().contains("overflow"), "{err}");
+}

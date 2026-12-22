@@ -5,12 +5,14 @@
 //!
 //! - [`types`]: scalar types, values, headings and tuples.
 //! - [`ir`]: the relational algebra IR that every language frontend lowers to.
+//! - [`operators`]: the registry that scalar operator calls resolve against.
 //! - [`typecheck`]: static checking of IR against a catalog, producing headings.
 //!
 //! Errors produced here carry a [`Span`] into the original source so that the
 //! frontend can render diagnostics in its own terms.
 
 pub mod ir;
+pub mod operators;
 pub mod typecheck;
 pub mod types;
 

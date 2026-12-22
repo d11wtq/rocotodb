@@ -141,6 +141,7 @@ fn scalar_depth(e: &ScalarExpr) -> usize {
         ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
         ScalarExprKind::Not(inner) | ScalarExprKind::Neg(inner) => scalar_depth(inner),
         ScalarExprKind::Binary(_, l, r) => scalar_depth(l).max(scalar_depth(r)),
+        ScalarExprKind::Call(_, args) => args.iter().map(scalar_depth).max().unwrap_or(0),
     }
 }
 
@@ -660,6 +661,7 @@ impl Parser {
             Tok::Ge => (BinOp::Ge, 4, 5),
             Tok::Plus => (BinOp::Add, 5, 6),
             Tok::Minus => (BinOp::Sub, 5, 6),
+            Tok::Concat => (BinOp::Concat, 5, 6),
             Tok::Star => (BinOp::Mul, 6, 7),
             Tok::Slash => (BinOp::Div, 6, 7),
             _ => return None,
@@ -682,12 +684,34 @@ impl Parser {
             Some(Tok::Word(w)) if w == "TRUE" || w == "FALSE" => {
                 ScalarExprKind::Literal(self.literal()?)
             }
-            _ => ScalarExprKind::Attr(self.ident("a scalar expression")?),
+            _ => {
+                let name = self.ident("a scalar expression")?;
+                if self.eat(&Tok::LParen) {
+                    ScalarExprKind::Call(name, self.call_args()?)
+                } else {
+                    ScalarExprKind::Attr(name)
+                }
+            }
         };
         Ok(ScalarExpr {
             kind,
             span: start.to(self.prev_span()),
         })
+    }
+
+    /// `arg, ... )`, after the opening parenthesis of an operator call.
+    fn call_args(&mut self) -> Result<Vec<ScalarExpr>> {
+        let mut args = Vec::new();
+        if self.eat(&Tok::RParen) {
+            return Ok(args);
+        }
+        loop {
+            args.push(self.scalar_expr(0)?);
+            if self.eat(&Tok::RParen) {
+                return Ok(args);
+            }
+            self.expect(&Tok::Comma)?;
+        }
     }
 }
 
@@ -772,6 +796,32 @@ mod tests {
     }
 
     #[test]
+    fn operator_calls_and_concatenation() {
+        let RelExprKind::Restrict(_, p) = query("R WHERE LENGTH(a || \"x\") > ABS(-1)") else {
+            panic!()
+        };
+        let ScalarExprKind::Binary(BinOp::Gt, l, r) = p.kind else {
+            panic!()
+        };
+        let ScalarExprKind::Call(name, args) = l.kind else {
+            panic!()
+        };
+        assert_eq!(name, "LENGTH");
+        assert!(matches!(
+            args[..],
+            [ScalarExpr {
+                kind: ScalarExprKind::Binary(BinOp::Concat, ..),
+                ..
+            }]
+        ));
+        assert!(matches!(r.kind, ScalarExprKind::Call(_, ref a) if a.len() == 1));
+        assert!(matches!(
+            query("R WHERE F() = G(a, b, c)"),
+            RelExprKind::Restrict(..)
+        ));
+    }
+
+    #[test]
     fn summarize_and_update() {
         assert!(matches!(
             query("SUMMARIZE Orders BY { user_id } : { n := COUNT(), s := SUM(total) }"),
@@ -801,6 +851,7 @@ mod tests {
             format!("R WHERE {}a{}", "(".repeat(n), ")".repeat(n)),
             format!("R WHERE a{}", " + 1".repeat(n)),
             format!("R WHERE {}1", "- ".repeat(n)),
+            format!("R WHERE {}a{}", "F(".repeat(n), ")".repeat(n)),
         ];
         for src in cases {
             let e = parse(&src).unwrap_err();

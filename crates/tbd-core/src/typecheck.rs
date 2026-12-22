@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::Span;
 use crate::ir::*;
+use crate::operators;
 use crate::types::{Heading, ScalarType};
 
 /// Read access to relvar definitions, as of some transaction's snapshot.
@@ -348,6 +349,11 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading) -> Result<ScalarType> {
                     expect_type(r, h, ScalarType::Integer)?;
                     Ok(ScalarType::Integer)
                 }
+                Concat => {
+                    expect_type(l, h, ScalarType::Char)?;
+                    expect_type(r, h, ScalarType::Char)?;
+                    Ok(ScalarType::Char)
+                }
                 Eq | Ne | Lt | Le | Gt | Ge => {
                     let lt = check_scalar(l, h)?;
                     let rt = check_scalar(r, h)?;
@@ -358,7 +364,39 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading) -> Result<ScalarType> {
                 }
             }
         }
+        ScalarExprKind::Call(name, args) => check_call(e.span, name, args, h),
     }
+}
+
+fn check_call(span: Span, name: &str, args: &[ScalarExpr], h: &Heading) -> Result<ScalarType> {
+    let Some(op) = operators::resolve(name) else {
+        if matches!(name, "COUNT" | "SUM" | "MIN" | "MAX") {
+            return err(span, format!("{name} is an aggregate: use it in SUMMARIZE"));
+        }
+        return err(span, format!("no operator named `{name}`"));
+    };
+    let sig = op.signature();
+    if args.len() != sig.params.len() {
+        let n = sig.params.len();
+        let s = if n == 1 { "" } else { "s" };
+        return err(
+            span,
+            format!(
+                "{name} takes {n} argument{s}, but {} were given",
+                args.len()
+            ),
+        );
+    }
+    for (i, (arg, want)) in args.iter().zip(&sig.params).enumerate() {
+        let got = check_scalar(arg, h)?;
+        if got != *want {
+            return err(
+                arg.span,
+                format!("argument {} of {name} must be {want}, found {got}", i + 1),
+            );
+        }
+    }
+    Ok(sig.returns)
 }
 
 #[cfg(test)]
@@ -521,6 +559,50 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains("already exists")
+        );
+    }
+
+    fn call(name: &str, args: Vec<ScalarExpr>) -> ScalarExpr {
+        sc(ScalarExprKind::Call(name.into(), args))
+    }
+    fn attr(name: &str) -> ScalarExpr {
+        sc(ScalarExprKind::Attr(name.into()))
+    }
+
+    #[test]
+    fn operator_calls_are_checked_against_their_signatures() {
+        let users = cat().relvar("Users").unwrap().heading;
+        let check = |e: ScalarExpr| check_scalar(&e, &users).map_err(|e| e.message);
+
+        assert_eq!(
+            check(call("LENGTH", vec![attr("name")])),
+            Ok(ScalarType::Integer)
+        );
+        assert_eq!(
+            check(call("UPPER", vec![call("LOWER", vec![attr("name")])])),
+            Ok(ScalarType::Char)
+        );
+        assert_eq!(
+            check(call("LENGTH", vec![attr("user_id")])).unwrap_err(),
+            "argument 1 of LENGTH must be CHAR, found INTEGER"
+        );
+        assert_eq!(
+            check(call("ABS", vec![])).unwrap_err(),
+            "ABS takes 1 argument, but 0 were given"
+        );
+        assert_eq!(
+            check(call("FROB", vec![])).unwrap_err(),
+            "no operator named `FROB`"
+        );
+        assert_eq!(
+            check(call("COUNT", vec![])).unwrap_err(),
+            "COUNT is an aggregate: use it in SUMMARIZE"
+        );
+        // Arguments are checked too, even when the operator is known.
+        assert!(
+            check(call("LENGTH", vec![attr("nope")]))
+                .unwrap_err()
+                .contains("no attribute `nope`")
         );
     }
 }

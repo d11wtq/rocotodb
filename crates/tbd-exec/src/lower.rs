@@ -9,13 +9,17 @@
 
 use std::sync::Arc;
 
+use datafusion::arrow::datatypes::DataType;
 use datafusion::catalog::{MemTable, TableProvider};
 use datafusion::common::{Column, JoinType};
 use datafusion::datasource::provider_as_source;
 use datafusion::functions::expr_fn::coalesce;
 use datafusion::functions_aggregate::expr_fn::{count, max, min, sum};
-use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder, lit};
+use datafusion::logical_expr::{
+    Expr, LogicalPlan, LogicalPlanBuilder, Operator, binary_expr, cast, lit,
+};
 use tbd_core::ir::*;
+use tbd_core::operators::{self, Builtin};
 use tbd_core::{Heading, Tuple, Value};
 use tbd_storage::Transaction;
 
@@ -278,7 +282,25 @@ pub fn scalar(e: &ScalarExpr) -> Expr {
                 BinOp::Sub => l - r,
                 BinOp::Mul => l * r,
                 BinOp::Div => l / r,
+                BinOp::Concat => binary_expr(l, Operator::StringConcat, r),
             }
         }
+        ScalarExprKind::Call(name, args) => call(name, args.iter().map(scalar).collect()),
+    }
+}
+
+/// Lowers a call of an operator that the type checker has resolved.
+fn call(name: &str, mut args: Vec<Expr>) -> Expr {
+    use datafusion::functions::expr_fn::{abs, character_length, lower, upper};
+    let Some(operators::Operator::Builtin(op)) = operators::resolve(name) else {
+        unreachable!("the type checker resolved `{name}`")
+    };
+    let mut arg = || args.remove(0);
+    match op {
+        // DataFusion counts characters as Int32; INTEGER is Int64.
+        Builtin::Length => cast(character_length(arg()), DataType::Int64),
+        Builtin::Upper => upper(arg()),
+        Builtin::Lower => lower(arg()),
+        Builtin::Abs => abs(arg()),
     }
 }

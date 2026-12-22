@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 tbd-core.workspace = true
 tbd-storage.workspace = true
-datafusion.workspace = true
+# Kernels for the built-in operators (see `lower::call`).
+datafusion = { workspace = true, features = ["string_expressions", "unicode_expressions", "math_expressions"] }
 thiserror.workspace = true
 async-trait.workspace = true
 futures.workspace = true
