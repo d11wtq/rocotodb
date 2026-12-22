@@ -27,3 +27,50 @@ SUMMARIZE (Users JOIN Orders) BY { name } : { orders := COUNT(), spent := SUM(to
 
 // Users who have never ordered.
 (Users NOT MATCHING Orders) { name };
+
+// ---- Operators -----------------------------------------------------------
+
+// Built-in operators.
+EXTEND Users : { shout := UPPER(name), email_length := LENGTH(email) } { shout, email_length };
+
+// A user-defined operator. Calls are inlined, so the engine only ever sees
+// built-ins and can optimise straight through them.
+OPERATOR WITH_TAX (CENTS INTEGER) RETURNS INTEGER;
+  RETURN CENTS + CENTS / 10;
+END OPERATOR;
+
+EXTEND Orders : { with_tax := WITH_TAX(total) } { order_id, total, with_tax };
+
+// Relation literals hold expressions, not just values.
+RELATION { TUPLE { answer 6 * 7, greeting UPPER("hello"), taxed WITH_TAX(100) } };
+
+// ---- Types ---------------------------------------------------------------
+
+// A user-defined type with one possible representation (possrep) and a
+// constraint. The type's name is its selector, and every selector call
+// checks the constraint.
+TYPE ADDRESS POSSREP { STREET CHAR, POSTCODE CHAR CONSTRAINT LENGTH(POSTCODE) = 4 };
+
+VAR Addresses REAL RELATION { user_id INTEGER, address ADDRESS } KEY { user_id };
+
+INSERT Addresses RELATION {
+  TUPLE { user_id 1, address ADDRESS("1 Main St", "2000") },
+  TUPLE { user_id 3, address ADDRESS("9 High St", "3000") }
+};
+
+// This one would fail the type's constraint, and insert nothing. Try it in
+// the shell:
+//   INSERT Addresses RELATION { TUPLE { user_id 3, address ADDRESS("4 Elm St", "123") } };
+
+// THE_ operators read a value's components.
+EXTEND (Users JOIN Addresses) : { postcode := THE_POSTCODE(address) } { name, postcode };
+
+// Whole values compare for equality.
+(Users JOIN Addresses WHERE address = ADDRESS("9 High St", "3000")) { name };
+
+// User-defined operators work over user-defined types too.
+OPERATOR ONE_LINE (A ADDRESS) RETURNS CHAR;
+  RETURN THE_STREET(A) || ", " || THE_POSTCODE(A);
+END OPERATOR;
+
+EXTEND (Users JOIN Addresses) : { line := ONE_LINE(address) } { name, line };

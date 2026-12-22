@@ -91,10 +91,19 @@ pub struct Session {
 
 impl Session {
     pub fn new(engine: Arc<Engine>) -> Self {
+        let ctx = SessionContext::new();
+        // These rules push struct field access (THE_X) towards the scans,
+        // for sources that can read one field of a struct column. Ours
+        // read whole tuples, so they gain nothing, and in DataFusion 56
+        // they push field access through the projection that renames a
+        // join's columns, leaving references to a column that is
+        // ambiguous below it.
+        ctx.remove_optimizer_rule("extract_leaf_expressions");
+        ctx.remove_optimizer_rule("push_down_leaf_projections");
         Session {
             engine,
             txn: None,
-            ctx: SessionContext::new(),
+            ctx,
         }
     }
 

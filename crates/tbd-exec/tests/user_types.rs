@@ -372,3 +372,24 @@ async fn type_constraint_errors() {
         assert!(e.contains(want), "{src}: {e}");
     }
 }
+#[tokio::test]
+async fn components_read_after_a_join() {
+    // DataFusion's optimizer pushes field access towards the scans; it
+    // must not do so through the projection that renames a join's columns.
+    let (_db, mut s) = shapes().await;
+    run(
+        &mut s,
+        r#"VAR Names REAL RELATION { id INTEGER, name CHAR } KEY { id };
+           INSERT Names RELATION { TUPLE { id 1, name "one" } };"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND (Names JOIN Shapes) : { x := THE_X(at) } { name, x }"
+        )
+        .await,
+        ["| one | 1 |"]
+    );
+}
