@@ -188,7 +188,15 @@ statements in the same transaction.
 
 **PoC shortcuts:** no GC of old versions; there is one global commit lock;
 every constraint is re-evaluated in full at every statement and commit; there
-are no secondary indexes; each relvar has only one key.
+are no secondary indexes; each relvar has only one key. Stores carry no
+format version, so nothing stops an older build opening a newer store, or
+handles a store written by an older build. Two known cases: an older build
+can declare an operator under an existing type's name, which then shadows
+its selector; and an operator named `THE_X` from before user types shadows
+the `THE_X` component operator. New reserved words (`TYPE`, `POSSREP`) can
+also make an existing relvar of that name unreachable, as there are no
+quoted identifiers. On main: a format version that older builds refuse,
+migrations on upgrade, and quoted identifiers.
 
 ## Constraints
 
