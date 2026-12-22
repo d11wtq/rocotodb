@@ -136,6 +136,16 @@ async fn wasm_operator_errors() {
     assert!(e.contains("`run` must take 4 i32s"), "{e}");
     let e = error(&mut s, &wasm_operator("F () RETURNS INTEGER", "(module")).await;
     assert!(e.starts_with("invalid WASM operator"), "{e}");
+    let big = r#"(module (memory (export "memory") 4097)
+        (func (export "alloc") (param i32) (result i32) (i32.const 0))
+        (func (export "run") (param i32 i32)))"#;
+    let e = error(&mut s, &wasm_operator("BIG () RETURNS INTEGER", big)).await;
+    assert!(e.contains("cannot be instantiated"), "{e}");
+    assert!(
+        error(&mut s, "RELATION { TUPLE { b BIG() } };")
+            .await
+            .contains("no operator")
+    );
 
     // A trap at run time fails the statement, in our words.
     let boom = r#"(module (memory (export "memory") 1)

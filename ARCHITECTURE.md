@@ -155,7 +155,11 @@ compile procedural Tutorial D to WASM on the server.
 modules are hand-written in the WASM text format, and stored as text; fuel
 rather than epochs; the cache of compiled modules never shrinks; operators
 stored before WASM bodies existed are read by hand-written compatibility
-(`StoredOperator`), for want of a store format version.
+(`StoredOperator`), for want of a store format version. Fuel is per batch,
+not per statement: a constraint that calls a WASM operator runs it on every
+write, inside commit validation, so a slow one can delay every writer for
+up to its fuel times its batches. Main needs a budget per statement (which
+queries want too), or to keep WASM operators out of constraints.
 Nothing checks that a module's result for a row depends only on that row
 (the contract that lets DataFusion treat it as immutable): code compiled
 from Tutorial D would meet it by construction, and an uploaded module
