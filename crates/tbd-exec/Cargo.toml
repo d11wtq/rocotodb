@@ -22,6 +22,8 @@ thiserror.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["sync", "rt"] }
+# The WASM spike: operators whose bodies run in a sandbox (see `wasm`).
+wasmtime.workspace = true
 
 [dev-dependencies]
 tbd-lang.workspace = true

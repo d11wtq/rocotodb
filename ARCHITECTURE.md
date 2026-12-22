@@ -78,7 +78,43 @@ nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size
 limits count only what expansion adds, and are charged before each copy.
 
-Next: a spike on running procedural code as WASM over Arrow batches.
+### WASM (spike)
+
+A body that inlining cannot express, with loops or local state, can run as
+a WASM module in wasmtime (`tbd-exec/src/wasm.rs`), wrapped as a DataFusion
+function. The module is called once per Arrow batch, not once per row: the
+host copies each argument's buffers into the module's memory (an INTEGER as
+`n` i64s, a CHAR as Arrow's offsets and UTF-8 data), calls `run`, and reads
+`n` results back. Each batch gets a fresh instance, with fuel (a step
+budget) and a memory cap, so nothing leaks between batches and an endless
+loop stops with an error. Nothing calls it from Tutorial D yet.
+
+What it costs, from `cargo run --release -p tbd-exec --example wasm_bench`
+(Apple M1 Pro, nanoseconds per row, 2^20 rows in batches of 8192):
+
+| | native | per batch | reused instance | no fuel | epochs | per row |
+|---|---|---|---|---|---|---|
+| TWICE (2 * N + 1) | 1.7 | 9.6 | 5.7 | 1.9 | 2.5 | 18.5 |
+| STEPS (Collatz loop) | 131 | 188 | 183 | 187 | 186 | 197 |
+
+- **Per batch, not per row:** a call into WASM costs ~17 ns, so per-row
+  calls cost more than the work in cheap functions. Per batch it is
+  spread over 8192 rows.
+- **Real work runs at ~1.4x native** (STEPS), whatever the limit.
+- **A fresh instance per batch costs ~12 µs** (~1.5 ns a row at this batch
+  size). Reusing instances (a pool) would save it, at the cost of state
+  surviving between batches.
+- **Fuel is expensive in tight loops** (~3.8 ns a row on TWICE). Epoch
+  interruption, a timer that the code checks at loop heads, costs a sixth
+  as much, but limits time rather than steps, so it is not deterministic.
+
+So the per-batch interface is cheap enough. Next: call such operators from
+Tutorial D, as `OPERATOR ... WASM FOREIGN "..." END OPERATOR` (Rel's form
+for foreign operators), and then, if that holds up, compile procedural
+Tutorial D to WASM on the server.
+
+**PoC shortcuts:** INTEGER and CHAR arguments, INTEGER results only; the
+modules are hand-written in the WASM text format; fuel rather than epochs.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the

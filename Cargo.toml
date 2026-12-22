@@ -32,6 +32,9 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
+# Only the compiler, the runtime and the text format: no WASI, component
+# model, async or caching.
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
 
 # Dependencies are large (DataFusion); full debug info for them bloats link
 # times and trips macOS linker warnings. Keep it for our own crates only.
