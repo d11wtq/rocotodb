@@ -20,7 +20,7 @@ async fn users_and_orders_over_flight() {
 
     let (responses, err) = c.execute(SCHEMA).await;
     assert!(err.is_none(), "{err:?}");
-    assert_eq!(responses.len(), 19);
+    assert_eq!(responses.len(), 22);
     let Response::Relation { heading, batches } = &responses[5] else {
         panic!("expected a relation")
     };

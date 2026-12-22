@@ -238,6 +238,36 @@ order, so keys stay order-preserving and prefix-free.
 - **Display:** the shell shows values in Arrow's struct format,
   `{X: 1, Y: 2}`, not as selector calls.
 
+### Views
+
+A view (virtual relvar) is a named relational expression:
+
+```text
+VAR BigOrders VIRTUAL (Orders WHERE total > 1000);
+```
+
+It shares the relvar namespace and the catalog entry (`RelvarDef.view`,
+holding the expression), and is expanded in place wherever it is named:
+lowering replaces it with its expression, so it always reflects the
+statement's snapshot, a transaction's own writes included, and DataFusion
+optimises through it. Constraints can use views.
+
+A view refers only to relvars that existed before it, and nothing can be
+dropped, so expansion always ends. But it can be deep or large (`V2 = V1
+JOIN V1`, `V3 = V2 JOIN V2`, ...), so each view stores its expanded `Shape`
+(depth and node count, scalars included), computed from the shapes of the
+views it names when it is created. The type checker refuses any statement,
+or new view, whose expansion exceeds `MAX_DEPTH` or `MAX_EXPANDED_SIZE`,
+without expanding anything.
+
+Views will carry row- and attribute-level security: grant a view, not the
+relvar under it, and evaluate the view with its owner's rights.
+
+**PoC shortcuts:** views are read-only (Tutorial D allows updates that can
+be translated into updates of the relvars underneath); a view's key is its
+whole heading, not inferred from its expression; no privileges yet, so no
+owner's rights either.
+
 ## Execution (DataFusion)
 
 DataFusion is used as a physical engine only (no SQL frontend; built with
@@ -248,7 +278,11 @@ DataFusion is used as a physical engine only (no SQL frontend; built with
 - projection and union add `DISTINCT` (relations are sets);
 - natural join, `MATCHING` and `NOT MATCHING` are inner, semi and anti joins
   on all common attributes; set operators align columns by name;
-- schemas are non-nullable, and a null in any result is an internal error.
+- schemas are non-nullable, and a null in any result is an internal error;
+- consecutive restrictions, through views too, become one filter whose
+  conjunction is a balanced tree: DataFusion's `push_down_filter` merges
+  stacked filters by recursing once per filter, without stack protection,
+  and a few dozen overflow a debug build's stack.
 
 Relvars are scanned by `RelvarTable`, a streaming `TableProvider`
 (`tbd-exec/src/table.rs`). It reads from a storage `Snapshot` taken when the
@@ -276,8 +310,16 @@ value = 0x00 (tombstone) | 0x01 ++ encoded tuple
 ```
 
 The catalog is stored in the same layout, as system relvars: 0 holds
-relvars, 1 constraints, 2 operators, 3 types and 4 operator-name claims. So DDL is transactional and visible to later
-statements in the same transaction.
+relvars (views included), 1 constraints, 2 operators, 3 types and 4
+operator-name claims. So DDL is transactional and visible to later
+statements in the same transaction. Each entry is keyed by name, and its
+value is the definition serialized with serde.
+
+**PoC shortcut:** catalog values are JSON. Definitions hold trees
+(expressions, nested types), which the tuple encoding cannot, so serialized
+structs are a reasonable production choice too, in a compact format such as
+bincode. Queryable catalog relvars would be views computed from the decoded
+definitions, so the format never shows.
 
 - **Isolation:** snapshot isolation. `begin` takes `read_ts = last_committed`.
   Writes are buffered in the transaction, and reads overlay them on the snapshot.
@@ -343,4 +385,4 @@ default stack without it.
 - QUIC transport. Flight is gRPC over HTTP/2 (TCP) today.
 - User-defined types and operators (see [Operators](#operators)).
 - More of Tutorial D: `PER`, `WRAP`/`UNWRAP`, `GROUP`/`UNGROUP`, relation-valued
-  attributes, multiple assignment, virtual relvars, `RATIONAL`.
+  attributes, multiple assignment, `RATIONAL`.

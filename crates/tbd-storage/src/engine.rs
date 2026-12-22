@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
-use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef, TypeDef};
+use tbd_core::ir::{ConstraintDef, OperatorDef, RelvarDef, TypeDef, View};
 use tbd_core::typecheck::Catalog;
 use tbd_core::{Heading, ScalarType, Tuple, Value};
 
@@ -476,6 +476,23 @@ impl Transaction {
         heading: Heading,
         key: Vec<String>,
     ) -> Result<RelvarDef> {
+        self.create(name, heading, key, None)
+    }
+
+    /// A view: a relvar whose tuples are its expression's. Its key is its
+    /// whole heading (see `tbd_core::typecheck::resolve_view`).
+    pub fn create_view(&mut self, name: &str, heading: Heading, view: View) -> Result<RelvarDef> {
+        let key = heading.names().map(String::from).collect();
+        self.create(name, heading, key, Some(view))
+    }
+
+    fn create(
+        &mut self,
+        name: &str,
+        heading: Heading,
+        key: Vec<String>,
+        view: Option<View>,
+    ) -> Result<RelvarDef> {
         if self.relvar(name)?.is_some() {
             return Err(StorageError::RelvarExists(name.to_string()));
         }
@@ -484,6 +501,7 @@ impl Transaction {
             id: self.engine.next_relvar_id.fetch_add(1, Ordering::AcqRel),
             heading,
             key,
+            view,
         };
         let bytes = serde_json::to_vec(&def).map_err(corrupt)?;
         self.write(name_key(SYS_RELVARS, name), Some(bytes))?;
