@@ -115,6 +115,10 @@ Tutorial D to WASM on the server.
 
 **PoC shortcuts:** INTEGER and CHAR arguments, INTEGER results only; the
 modules are hand-written in the WASM text format; fuel rather than epochs.
+Nothing checks that a module's result for a row depends only on that row
+(the contract that lets DataFusion treat it as immutable): code compiled
+from Tutorial D would meet it by construction, and an uploaded module
+would be trusted to.
 
 **PoC shortcut:** no overloading: one name, one signature. Infix operators
 (`=`, `+`, `||`...) still have their own IR nodes; they move into the

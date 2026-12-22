@@ -25,7 +25,12 @@
 //! - it exports `run`, whose parameters are, in order: for each argument,
 //!   one pointer for an INTEGER (`n` little-endian i64s) or two for a CHAR
 //!   (Arrow's `n + 1` i32 offsets, then the UTF-8 data they index); then
-//!   `n`; then a pointer to room for `n` i64 results.
+//!   `n`; then a pointer to room for `n` i64 results;
+//! - result `i` depends only on row `i` of the arguments, not on `n` or on
+//!   other rows, so batch boundaries never change an answer (DataFusion
+//!   treats the function as immutable). The host cannot check this: a
+//!   module compiled from Tutorial D would meet it by construction, and an
+//!   uploaded one would be trusted to.
 //!
 //! Each batch runs in a fresh instance, so no state leaks between batches
 //! or queries, with its own fuel (a step budget: an endless loop stops) and
@@ -57,6 +62,8 @@ use wasmtime::{
 pub const FUEL_PER_BATCH: u64 = 1 << 32;
 /// The most memory one instance may have.
 pub const MAX_MEMORY: usize = 256 << 20;
+/// The most table entries (function references) one instance may have.
+pub const MAX_TABLE_ELEMENTS: usize = 10_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WasmError {
@@ -157,6 +164,27 @@ impl WasmOperator {
 
     /// Runs the operator over one batch: `args` hold `n` rows each.
     pub fn call(&self, args: &[ArrayRef], n: usize) -> Result<Int64Array, WasmError> {
+        // The host's side of the contract, checked so a bad call is an
+        // error rather than a panic or a read past the input.
+        if args.len() != self.params.len() {
+            return Err(self.trap(format!(
+                "given {} arguments, expected {}",
+                args.len(),
+                self.params.len()
+            )));
+        }
+        for (arg, t) in args.iter().zip(&self.params) {
+            if arg.len() != n {
+                return Err(self.trap(format!("an argument has {} rows, not {n}", arg.len())));
+            }
+            if arg.null_count() > 0 {
+                return Err(self.trap("an argument has nulls".into()));
+            }
+            if *t == ScalarType::Integer && arg.data_type() != &DataType::Int64 {
+                return Err(self.trap(format!("an INTEGER argument is {}", arg.data_type())));
+            }
+        }
+
         // Arguments as byte buffers, in `run`'s parameter order.
         let mut buffers: Vec<Vec<u8>> = Vec::new();
         for (arg, t) in args.iter().zip(&self.params) {
@@ -183,7 +211,14 @@ impl WasmOperator {
 
         let mut store = Store::new(
             engine(),
-            StoreLimitsBuilder::new().memory_size(MAX_MEMORY).build(),
+            // Each limit is per memory or table, so their number is capped too.
+            StoreLimitsBuilder::new()
+                .memory_size(MAX_MEMORY)
+                .memories(1)
+                .table_elements(MAX_TABLE_ELEMENTS)
+                .tables(1)
+                .instances(1)
+                .build(),
         );
         store.limiter(|limits| limits);
         store.set_fuel(self.fuel).expect("fuel is enabled");
@@ -410,6 +445,40 @@ mod tests {
         assert!(e.contains("no exported function `alloc`"), "{e}");
         let e = compile(vec![], "(module (func $f (param i32)) (export \"oops");
         assert!(e.starts_with("invalid WASM operator"), "{e}");
+    }
+
+    #[test]
+    fn instances_are_bounded() {
+        let instantiate = |src: &str| {
+            WasmOperator::compile("BIG", vec![], src.as_bytes())
+                .unwrap()
+                .call(&[], 0)
+                .unwrap_err()
+                .to_string()
+        };
+        let exports = r#"(func (export "alloc") (param i32) (result i32) (i32.const 0))
+            (func (export "run") (param i32 i32))"#;
+        // Two memories, each under the cap but over it together.
+        let e = instantiate(&format!(
+            r#"(module (memory (export "memory") 1) (memory 4096) {exports})"#
+        ));
+        assert!(e.starts_with("operator `BIG` failed:"), "{e}");
+        // A table too large to allocate.
+        let e = instantiate(&format!(
+            r#"(module (memory (export "memory") 1) (table 100000000 funcref) {exports})"#
+        ));
+        assert!(e.starts_with("operator `BIG` failed:"), "{e}");
+    }
+
+    #[test]
+    fn bad_arguments_are_errors() {
+        let call = |args: &[ArrayRef], n| collatz().call(args, n).unwrap_err().to_string();
+        assert!(call(&[], 1).contains("given 0 arguments, expected 1"));
+        assert!(call(&[ints(&[1, 2])], 3).contains("2 rows, not 3"));
+        let nulls: ArrayRef = Arc::new(Int64Array::from(vec![Some(1), None]));
+        assert!(call(&[nulls], 2).contains("nulls"));
+        let wrong: ArrayRef = Arc::new(StringArray::from(vec!["1"]));
+        assert!(call(&[wrong], 1).contains("INTEGER argument is Utf8"));
     }
 
     #[tokio::test]
