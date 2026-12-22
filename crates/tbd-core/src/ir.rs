@@ -217,7 +217,23 @@ pub struct OperatorDecl {
     pub name: String,
     pub params: Vec<(String, TypeName)>,
     pub returns: TypeName,
-    pub body: ScalarExpr,
+    pub body: OperatorBody,
+}
+
+/// What an operator computes its result with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum OperatorBody {
+    /// A single expression over the parameters, which refers to them as
+    /// attributes, by name. Calls are inlined.
+    Expr(ScalarExpr),
+    /// A WebAssembly module, in the WASM text format, that meets the
+    /// contract in `tbd_exec::wasm`: called once per batch of rows, in a
+    /// sandbox.
+    ///
+    /// PoC shortcut: the text format only, written by hand. The end state
+    /// is a module compiled from a procedural Tutorial D body on the
+    /// server, or an uploaded binary.
+    Wasm(String),
 }
 
 /// The stored definition of a user-defined type.
@@ -230,16 +246,64 @@ pub struct TypeDef {
     pub constraint: Option<ScalarExpr>,
 }
 
-/// The stored definition of a user-defined, read-only operator whose body
-/// is a single expression over its parameters.
+/// The stored definition of a user-defined, read-only operator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "StoredOperator", into = "StoredOperator")]
 pub struct OperatorDef {
     pub name: String,
     /// Parameters in declaration order; calls pass arguments positionally.
     pub params: Vec<(String, ScalarType)>,
     pub returns: ScalarType,
-    /// Refers to parameters as attributes, by name.
-    pub body: ScalarExpr,
+    pub body: OperatorBody,
+}
+
+/// How an [`OperatorDef`] is stored: an expression body where it always
+/// was, so that operators stored before WASM bodies existed still load.
+///
+/// PoC shortcut: compatibility by hand, for want of a store format version.
+#[derive(Serialize, Deserialize)]
+struct StoredOperator {
+    name: String,
+    params: Vec<(String, ScalarType)>,
+    returns: ScalarType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<ScalarExpr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wasm: Option<String>,
+}
+
+impl TryFrom<StoredOperator> for OperatorDef {
+    type Error = &'static str;
+
+    fn try_from(s: StoredOperator) -> Result<Self, Self::Error> {
+        let body = match (s.body, s.wasm) {
+            (Some(e), None) => OperatorBody::Expr(e),
+            (None, Some(w)) => OperatorBody::Wasm(w),
+            _ => return Err("an operator needs exactly one of `body` and `wasm`"),
+        };
+        Ok(OperatorDef {
+            name: s.name,
+            params: s.params,
+            returns: s.returns,
+            body,
+        })
+    }
+}
+
+impl From<OperatorDef> for StoredOperator {
+    fn from(d: OperatorDef) -> Self {
+        let (body, wasm) = match d.body {
+            OperatorBody::Expr(e) => (Some(e), None),
+            OperatorBody::Wasm(w) => (None, Some(w)),
+        };
+        StoredOperator {
+            name: d.name,
+            params: d.params,
+            returns: d.returns,
+            body,
+            wasm,
+        }
+    }
 }
 
 /// A statement: the unit a frontend hands to the executor.

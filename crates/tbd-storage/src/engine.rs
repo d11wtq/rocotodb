@@ -652,6 +652,7 @@ impl Catalog for Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tbd_core::ir::OperatorBody;
 
     fn users_heading() -> Heading {
         [
@@ -745,10 +746,10 @@ mod tests {
             name: "P".into(),
             params: vec![],
             returns: ScalarType::Integer,
-            body: ScalarExpr {
+            body: OperatorBody::Expr(ScalarExpr {
                 kind: ScalarExprKind::Literal(Value::Integer(1)),
                 span: Span { start: 0, end: 0 },
-            },
+            }),
         };
 
         // Concurrently: the second to commit conflicts.
@@ -766,6 +767,27 @@ mod tests {
             t.create_operator(op()),
             Err(StorageError::TypeExists(_))
         ));
+    }
+
+    #[test]
+    fn operators_stored_before_wasm_bodies_still_load() {
+        // As an expression-bodied operator was stored before WASM bodies.
+        let old = br#"{"name":"ONE","params":[],"returns":"Integer",
+            "body":{"kind":{"Literal":{"Integer":1}},"span":{"start":0,"end":0}}}"#;
+        let def: OperatorDef = serde_json::from_slice(old).unwrap();
+        assert!(matches!(def.body, OperatorBody::Expr(_)));
+        // And each kind of body round-trips.
+        let wasm = OperatorDef {
+            body: OperatorBody::Wasm("(module)".into()),
+            ..def.clone()
+        };
+        for d in [def, wasm] {
+            let back: OperatorDef =
+                serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap();
+            assert_eq!(back, d);
+        }
+        let neither = br#"{"name":"ONE","params":[],"returns":"Integer"}"#;
+        assert!(serde_json::from_slice::<OperatorDef>(neither).is_err());
     }
 
     #[tokio::test]

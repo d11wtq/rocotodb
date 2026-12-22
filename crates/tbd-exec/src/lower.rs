@@ -7,6 +7,7 @@
 //!
 //! The IR must already be type checked; lowering does not re-validate it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::DataType;
@@ -16,7 +17,7 @@ use datafusion::datasource::provider_as_source;
 use datafusion::functions::expr_fn::{coalesce, get_field, named_struct};
 use datafusion::functions_aggregate::expr_fn::{count, max, min, sum};
 use datafusion::logical_expr::{
-    Expr, LogicalPlan, LogicalPlanBuilder, Operator, binary_expr, cast, lit,
+    Expr, LogicalPlan, LogicalPlanBuilder, Operator, ScalarUDF, binary_expr, cast, lit,
 };
 use tbd_core::ir::*;
 use tbd_core::operators::{self, Builtin};
@@ -57,9 +58,31 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Lowers a type-checked scalar expression, inlining any calls of
-    /// user-defined operators first.
+    /// user-defined operators first. Calls of WASM operators remain, and
+    /// become calls of their compiled modules.
     pub fn scalar(&self, e: &ScalarExpr) -> Result<Expr> {
-        Ok(scalar(&tbd_core::inline::inline(e, self.txn)?))
+        let e = tbd_core::inline::inline(e, self.txn)?;
+        let mut foreign = Foreign::new();
+        self.compile(&e, &mut foreign)?;
+        Ok(scalar(&e, &foreign))
+    }
+
+    /// The compiled WASM operators that `e` calls.
+    fn compile(&self, e: &ScalarExpr, foreign: &mut Foreign) -> Result<()> {
+        if let ScalarExprKind::Call(name, _) = &e.kind
+            && operators::builtin(name).is_none()
+            && !foreign.contains_key(name)
+        {
+            let def = self
+                .txn
+                .operator(name)?
+                .ok_or_else(|| ExecError::Internal(format!("no operator `{name}`")))?;
+            let op = crate::wasm::operator(&def)?;
+            foreign.insert(name.clone(), crate::wasm::udf(op));
+        }
+        e.children()
+            .into_iter()
+            .try_for_each(|c| self.compile(c, foreign))
     }
 
     fn alias(&mut self) -> String {
@@ -260,9 +283,14 @@ fn align(plan: LogicalPlan, order: &[String]) -> Result<LogicalPlan> {
         .build()?)
 }
 
-/// Lowers a scalar expression that calls only built-in operators (see
-/// [`Lowerer::scalar`]). Attribute references are unqualified.
-fn scalar(e: &ScalarExpr) -> Expr {
+/// The DataFusion functions for the WASM operators an expression calls.
+type Foreign = HashMap<String, ScalarUDF>;
+
+/// Lowers an inlined scalar expression, which calls only built-in and WASM
+/// operators (see [`Lowerer::scalar`]). Attribute references are
+/// unqualified.
+fn scalar(e: &ScalarExpr, foreign: &Foreign) -> Expr {
+    let scalar = |e: &ScalarExpr| scalar(e, foreign);
     match &e.kind {
         ScalarExprKind::Attr(n) => attr(n),
         ScalarExprKind::Literal(v) => match v {
@@ -291,7 +319,13 @@ fn scalar(e: &ScalarExpr) -> Expr {
                 BinOp::Concat => binary_expr(l, Operator::StringConcat, r),
             }
         }
-        ScalarExprKind::Call(name, args) => call(name, args.iter().map(scalar).collect()),
+        ScalarExprKind::Call(name, args) => {
+            let args = args.iter().map(scalar).collect();
+            match foreign.get(name) {
+                Some(udf) => udf.call(args),
+                None => call(name, args),
+            }
+        }
         // A possrep is an Arrow struct whose fields are its components.
         ScalarExprKind::Possrep(fields) => named_struct(
             fields

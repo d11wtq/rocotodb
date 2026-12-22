@@ -36,12 +36,16 @@
 //! or queries, with its own fuel (a step budget: an endless loop stops) and
 //! a cap on memory. A trap fails the statement.
 //!
+//! An operator declared `WASM FOREIGN "..."` is stored in the catalog with
+//! its module's source, and compiled on first use by [`operator`], which
+//! keeps it for the life of the process.
+//!
 //! PoC shortcuts: results are INTEGER only; arguments are INTEGER or CHAR;
 //! the module is written by hand in the WASM text format, where the end
-//! state would be compiled from Tutorial D (or uploaded) and kept in the
-//! catalog.
+//! state would be compiled from Tutorial D (or uploaded).
 
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use datafusion::arrow::array::{ArrayRef, AsArray, Int64Array};
 use datafusion::arrow::compute::cast;
@@ -52,6 +56,7 @@ use datafusion::logical_expr::{
     Volatility,
 };
 use tbd_core::ScalarType;
+use tbd_core::ir::{OperatorBody, OperatorDef};
 use wasmtime::{
     Config, Engine, Instance, InstancePre, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
     Trap, Val, ValType,
@@ -65,7 +70,7 @@ pub const MAX_MEMORY: usize = 256 << 20;
 /// The most table entries (function references) one instance may have.
 pub const MAX_TABLE_ELEMENTS: usize = 10_000;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum WasmError {
     #[error("invalid WASM operator: {0}")]
     Invalid(String),
@@ -148,12 +153,43 @@ impl WasmOperator {
         {
             return Err(WasmError::Invalid("no exported `memory`".into()));
         }
-        Ok(WasmOperator {
+        let op = WasmOperator {
             name: name.to_string(),
             params,
             pre,
             fuel: FUEL_PER_BATCH,
-        })
+        };
+        // Instantiated once now, under the limits a call has, so that a
+        // module too large to ever run (or whose start function fails) is
+        // refused here rather than at every call.
+        op.instantiate().map_err(|e| {
+            let e = match e {
+                WasmError::Trap { message, .. } => message,
+                e => e.to_string(),
+            };
+            WasmError::Invalid(format!("the module cannot be instantiated: {e}"))
+        })?;
+        Ok(op)
+    }
+
+    /// A fresh instance, with its own fuel and limits.
+    fn instantiate(&self) -> Result<(Store<StoreLimits>, Instance), WasmError> {
+        let mut store = Store::new(
+            engine(),
+            // Each limit is per memory or table, so their number is capped too.
+            StoreLimitsBuilder::new()
+                .memory_size(MAX_MEMORY)
+                .memories(1)
+                .table_elements(MAX_TABLE_ELEMENTS)
+                .tables(1)
+                .instances(1)
+                .build(),
+        );
+        store.limiter(|limits| limits);
+        // Set before instantiating: a start function runs then.
+        store.set_fuel(self.fuel).expect("fuel is enabled");
+        let instance = self.pre.instantiate(&mut store).map_err(|e| self.fail(e))?;
+        Ok((store, instance))
     }
 
     /// The same operator with a different step budget per batch.
@@ -214,20 +250,7 @@ impl WasmOperator {
             }
         }
 
-        let mut store = Store::new(
-            engine(),
-            // Each limit is per memory or table, so their number is capped too.
-            StoreLimitsBuilder::new()
-                .memory_size(MAX_MEMORY)
-                .memories(1)
-                .table_elements(MAX_TABLE_ELEMENTS)
-                .tables(1)
-                .instances(1)
-                .build(),
-        );
-        store.limiter(|limits| limits);
-        store.set_fuel(self.fuel).expect("fuel is enabled");
-        let instance: Instance = self.pre.instantiate(&mut store).map_err(|e| self.fail(e))?;
+        let (mut store, instance) = self.instantiate()?;
         let memory = instance
             .get_memory(&mut store, "memory")
             .expect("checked at compile");
@@ -281,6 +304,40 @@ impl WasmOperator {
             None => self.trap(format!("{e:#}")),
         }
     }
+}
+
+/// A cache key: everything that the compiled operator depends on.
+type Key = (String, Vec<ScalarType>, String);
+
+/// The compiled operator for a WASM operator's definition. Each definition
+/// is normally compiled once per process: compiling takes milliseconds, a
+/// call microseconds. (Two first uses at the same moment may both compile
+/// it; one result is kept, and both callers share it.)
+///
+/// PoC shortcut: the cache never shrinks. Operators cannot be dropped, so
+/// it holds one entry per operator, plus any whose creation was rolled back.
+pub fn operator(def: &OperatorDef) -> Result<Arc<WasmOperator>, WasmError> {
+    static CACHE: LazyLock<Mutex<HashMap<Key, Arc<WasmOperator>>>> =
+        LazyLock::new(Default::default);
+    let OperatorBody::Wasm(source) = &def.body else {
+        return Err(WasmError::Invalid(format!(
+            "`{}` has no WASM body",
+            def.name
+        )));
+    };
+    let params: Vec<ScalarType> = def.params.iter().map(|(_, t)| t.clone()).collect();
+    let key = (def.name.clone(), params, source.clone());
+    if let Some(op) = CACHE.lock().expect("not poisoned").get(&key) {
+        return Ok(op.clone());
+    }
+    // Compiled without the lock, so other operators' calls don't wait.
+    let op = Arc::new(WasmOperator::compile(
+        &key.0,
+        key.1.clone(),
+        source.as_bytes(),
+    )?);
+    let mut cache = CACHE.lock().expect("not poisoned");
+    Ok(cache.entry(key).or_insert(op).clone())
 }
 
 /// The operator as a DataFusion function.
@@ -456,13 +513,16 @@ mod tests {
     }
 
     #[test]
-    fn instances_are_bounded() {
+    fn modules_that_cannot_be_instantiated_are_refused() {
         let instantiate = |src: &str| {
-            WasmOperator::compile("BIG", vec![], src.as_bytes())
-                .unwrap()
-                .call(&[], 0)
+            let e = WasmOperator::compile("BIG", vec![], src.as_bytes())
                 .unwrap_err()
-                .to_string()
+                .to_string();
+            assert!(
+                e.starts_with("invalid WASM operator: the module cannot be instantiated"),
+                "{e}"
+            );
+            e
         };
         let exports = r#"(func (export "alloc") (param i32) (result i32) (i32.const 0))
             (func (export "run") (param i32 i32))"#;
@@ -470,12 +530,22 @@ mod tests {
         let e = instantiate(&format!(
             r#"(module (memory (export "memory") 1) (memory 4096) {exports})"#
         ));
-        assert!(e.starts_with("operator `BIG` failed:"), "{e}");
+        assert!(e.contains("memory count"), "{e}");
+        // One memory over the cap.
+        let e = instantiate(&format!(
+            r#"(module (memory (export "memory") 4097) {exports})"#
+        ));
+        assert!(e.contains("memory"), "{e}");
         // A table too large to allocate.
         let e = instantiate(&format!(
             r#"(module (memory (export "memory") 1) (table 100000000 funcref) {exports})"#
         ));
-        assert!(e.starts_with("operator `BIG` failed:"), "{e}");
+        assert!(e.contains("table"), "{e}");
+        // A start function that traps.
+        let e = instantiate(&format!(
+            r#"(module (memory (export "memory") 1) (start $s) (func $s unreachable) {exports})"#
+        ));
+        assert!(e.contains("unreachable"), "{e}");
     }
 
     #[test]

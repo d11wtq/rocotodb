@@ -7,6 +7,7 @@ use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::error::DataFusionError;
 
 use crate::check::TypeConstraintViolation;
+use crate::wasm::WasmError;
 use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
 use datafusion::prelude::SessionContext;
 use tbd_core::ir::*;
@@ -35,6 +36,9 @@ pub enum ExecError {
     Evaluation(String),
     #[error(transparent)]
     TypeConstraint(#[from] TypeConstraintViolation),
+    /// A WASM operator failed: a trap, or out of steps.
+    #[error(transparent)]
+    Wasm(#[from] WasmError),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -58,6 +62,11 @@ impl From<DataFusionError> for ExecError {
             && let Some(v) = e.downcast_ref::<TypeConstraintViolation>()
         {
             return TypeConstraintViolation(v.0.clone()).into();
+        }
+        if let DataFusionError::External(e) = root
+            && let Some(e) = e.downcast_ref::<WasmError>()
+        {
+            return ExecError::Wasm(e.clone());
         }
         ExecError::Evaluation(root.message().to_string())
     }
@@ -193,6 +202,14 @@ impl Session {
 
             StatementKind::CreateOperator(decl) => {
                 let def = typecheck::resolve_operator(decl, span, &*txn)?;
+                if let OperatorBody::Wasm(_) = def.body {
+                    // Compiled now, so that a module that doesn't meet the
+                    // contract is refused here rather than at its first call.
+                    crate::wasm::operator(&def).map_err(|e| TypeError {
+                        message: e.to_string(),
+                        span,
+                    })?;
+                }
                 txn.create_operator(def)?;
                 format!("operator {} created", decl.name)
             }

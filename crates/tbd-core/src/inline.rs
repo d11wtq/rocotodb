@@ -36,7 +36,7 @@
 //! subexpression.
 
 use crate::Span;
-use crate::ir::{OperatorDef, ScalarExpr, ScalarExprKind};
+use crate::ir::{OperatorBody, OperatorDef, ScalarExpr, ScalarExprKind};
 use crate::operators;
 use crate::typecheck::{Catalog, TypeError};
 use crate::types::{ScalarType, Value};
@@ -264,8 +264,13 @@ impl Inliner<'_> {
     ) -> Result<Built> {
         // Built-ins, selectors and THE_ become nodes of their own;
         // a user-defined operator's body replaces its call.
+        // A WASM operator's calls stay calls, like a built-in's.
         let def = match operators::resolve(name, self.cat) {
-            Some(operators::Operator::User(def)) => Some(def),
+            Some(operators::Operator::User(OperatorDef {
+                params,
+                body: OperatorBody::Expr(body),
+                ..
+            })) => Some((params, body)),
             _ => None,
         };
         let call_arg = if def.is_some() { at.arg() } else { at.child() };
@@ -274,7 +279,7 @@ impl Inliner<'_> {
             .map(|a| self.expr(a, frame, call_arg))
             .collect::<Result<Vec<_>>>()?;
         match def {
-            Some(def) => self.user_call(span, &def, args, at),
+            Some((params, body)) => self.user_call(span, &params, &body, args, at),
             None => self.other_call(span, name, args, frame, at),
         }
     }
@@ -328,7 +333,8 @@ impl Inliner<'_> {
     fn user_call(
         &mut self,
         span: Span,
-        def: &OperatorDef,
+        params: &[(String, ScalarType)],
+        body: &ScalarExpr,
         args: Vec<Built>,
         at: At,
     ) -> Result<Built> {
@@ -336,12 +342,11 @@ impl Inliner<'_> {
         // Arguments the body never uses are evaluated all the same,
         // for their errors (a selector's constraint, say). Those
         // that cannot fail are dropped.
-        let unused: Vec<Built> = def
-            .params
+        let unused: Vec<Built> = params
             .iter()
             .zip(&args)
             .filter(|((p, _), a)| {
-                !mentions(&def.body, p)
+                !mentions(body, p)
                     && !matches!(
                         a.expr.kind,
                         ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_)
@@ -350,13 +355,13 @@ impl Inliner<'_> {
             .map(|(_, a)| a.clone())
             .collect();
         let frame = Frame {
-            params: &def.params,
+            params,
             args: &args,
             span,
         };
         // The body replaces the call: no node of its own, unless
         // some arguments go unused.
-        let body = self.expr(&def.body, Some(&frame), at.body())?;
+        let body = self.expr(body, Some(&frame), at.body())?;
         if unused.is_empty() {
             return Ok(body);
         }
@@ -375,7 +380,9 @@ impl Inliner<'_> {
         name: &str,
         args: Vec<ScalarExpr>,
     ) -> Result<ScalarExprKind> {
-        if operators::builtin(name).is_some() {
+        // A built-in, or a WASM operator: user-defined operators with
+        // expression bodies never get this far.
+        if operators::builtin(name).is_some() || self.cat.operator(name).is_some() {
             return Ok(ScalarExprKind::Call(name.to_string(), args));
         }
         if let Some(t) = self.cat.user_type(name) {
@@ -542,7 +549,7 @@ mod tests {
             name: name.into(),
             params: vec![("X".into(), ScalarType::Integer)],
             returns: ScalarType::Integer,
-            body,
+            body: OperatorBody::Expr(body),
         };
         (name.into(), def)
     }
@@ -567,6 +574,24 @@ mod tests {
             "ABS",
             vec![add(add(add(attr("a"), int(2)), int(1)), int(1))],
         );
+        assert_eq!(shape(&inline(&e, &ops).unwrap()), shape(&want));
+    }
+
+    #[test]
+    fn wasm_calls_stay_calls() {
+        // INC(STEPS(X + 1)), STEPS a WASM operator: its call is kept, its
+        // argument inlined, and INC's body wraps it.
+        let (name, mut steps) = op("STEPS", int(0));
+        steps.body = OperatorBody::Wasm("(module)".into());
+        let ops = Ops(HashMap::from([
+            (name, steps),
+            op("INC", add(attr("X"), int(1))),
+        ]));
+        let e = call(
+            "INC",
+            vec![call("STEPS", vec![call("INC", vec![attr("a")])])],
+        );
+        let want = add(call("STEPS", vec![add(attr("a"), int(1))]), int(1));
         assert_eq!(shape(&inline(&e, &ops).unwrap()), shape(&want));
     }
 

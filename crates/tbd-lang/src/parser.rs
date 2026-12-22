@@ -364,6 +364,14 @@ impl Parser {
     /// OPERATOR name ( param type, ... ) RETURNS type ;
     ///   RETURN scalar ;
     /// END OPERATOR
+    ///
+    /// or, with a body in WebAssembly (after Rel's form for foreign
+    /// operators; WASM and FOREIGN are not reserved, as nothing else can
+    /// follow the result type):
+    ///
+    /// OPERATOR name ( param type, ... ) RETURNS type
+    ///   WASM FOREIGN "module"
+    /// END OPERATOR
     fn create_operator(&mut self) -> Result<StatementKind> {
         let name = self.ident("an operator name")?;
         self.expect(&Tok::LParen)?;
@@ -380,12 +388,25 @@ impl Parser {
         }
         self.expect_kw("RETURNS")?;
         let returns = self.type_name()?;
-        self.expect(&Tok::Semi)?;
-        // PoC shortcut: the body is a single RETURN. Tutorial D allows a
-        // sequence of statements, with variables, IF and loops.
-        self.expect_kw("RETURN")?;
-        let body = self.scalar_expr(0)?;
-        self.expect(&Tok::Semi)?;
+        let body = if self.eat_kw("WASM") {
+            self.expect_kw("FOREIGN")?;
+            match self.peek() {
+                Some(Tok::Str(s)) => {
+                    let s = s.clone();
+                    self.pos += 1;
+                    OperatorBody::Wasm(s)
+                }
+                _ => return self.error("a WASM module, as a string"),
+            }
+        } else {
+            self.expect(&Tok::Semi)?;
+            // PoC shortcut: the body is a single RETURN. Tutorial D allows
+            // a sequence of statements, with variables, IF and loops.
+            self.expect_kw("RETURN")?;
+            let body = self.scalar_expr(0)?;
+            self.expect(&Tok::Semi)?;
+            OperatorBody::Expr(body)
+        };
         self.expect_kw("END")?;
         self.expect_kw("OPERATOR")?;
         Ok(StatementKind::CreateOperator(OperatorDecl {
@@ -930,14 +951,40 @@ mod tests {
             ]
         );
         assert_eq!(def.returns, TypeName::Builtin(ScalarType::Char));
+        let OperatorBody::Expr(body) = def.body else {
+            panic!()
+        };
         assert!(matches!(
-            def.body.kind,
+            body.kind,
             ScalarExprKind::Binary(BinOp::Concat, ..)
         ));
         // No parameters; and the statement's own `;`s don't end it early.
         let stmts =
             parse("OPERATOR ANSWER () RETURNS INTEGER; RETURN 42; END OPERATOR; R").unwrap();
         assert_eq!(stmts.len(), 2);
+    }
+
+    #[test]
+    fn wasm_operator_definition() {
+        let src = r#"OPERATOR STEPS (N INTEGER) RETURNS INTEGER
+            WASM FOREIGN "(module (memory (export \"memory\") 1))"
+        END OPERATOR;"#;
+        let StatementKind::CreateOperator(def) = one(src) else {
+            panic!()
+        };
+        assert_eq!(def.returns, TypeName::Builtin(ScalarType::Integer));
+        assert_eq!(
+            def.body,
+            OperatorBody::Wasm(r#"(module (memory (export "memory") 1))"#.into())
+        );
+        // WASM and FOREIGN are not reserved.
+        assert!(parse("VAR WASM REAL RELATION { FOREIGN INTEGER } KEY { FOREIGN };").is_ok());
+        let e = parse("OPERATOR F () RETURNS INTEGER WASM FOREIGN 1 END OPERATOR;").unwrap_err();
+        assert!(
+            e.message.contains("a WASM module, as a string"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]
