@@ -108,6 +108,31 @@ What it costs, from `cargo run --release -p tbd-exec --example wasm_bench`
   interruption, a timer that the code checks at loop heads, costs a sixth
   as much, but limits time rather than steps, so it is not deterministic.
 
+Getting a fresh instance for each batch, four ways (µs for a one-row
+batch, where the fixed cost shows; at 8192 rows they differ by under
+1 ns a row):
+
+|                                   | on demand | pooled | background | both |
+|-----------------------------------|-----------|--------|------------|------|
+| back to back                      | 11.6      | 7.0    | 13.3       | 5.0  |
+| 200 µs apart                      | 13.0      | 9.0    | 5.6        | 6.5  |
+
+"Pooled" is wasmtime's pooling allocator, which reserves memory and table
+slots up front and wipes a slot when its instance is dropped. "Background"
+builds instances ahead on one thread and drops used ones on another. A
+one-row batch splits into instantiate 3.5 µs (pooled 1.2), use 3.1 µs
+(mostly `alloc` growing memory) and drop 5.0 µs (pooled 2.8), so:
+
+- **The pooling allocator halves the fixed cost** with no threads and the
+  same isolation, but caps how many instances can exist at once and
+  reserves address space for each slot, so it needs sizing per server.
+- **Background threads take instantiate and drop off the batch's path**,
+  leaving only the use, but only when the thread has had time to work
+  ahead. Back to back, or on a busy server, the batch waits for it anyway.
+  The total work is the same; it moves to other cores.
+- These are macOS numbers. On Linux wasmtime resets pooled memory with
+  copy-on-write mappings, which should be cheaper again.
+
 So the per-batch interface is cheap enough. Next: call such operators from
 Tutorial D, as `OPERATOR ... WASM FOREIGN "..." END OPERATOR` (Rel's form
 for foreign operators), and then, if that holds up, compile procedural
