@@ -101,6 +101,9 @@ pub enum ScalarExprKind {
     Not(Box<ScalarExpr>),
     Neg(Box<ScalarExpr>),
     Binary(BinOp, Box<ScalarExpr>, Box<ScalarExpr>),
+    /// A call of a read-only operator by name, e.g. `LENGTH(name)`.
+    /// Resolved by the type checker; see [`crate::operators`].
+    Call(String, Vec<ScalarExpr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +120,8 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    /// `||`, string concatenation.
+    Concat,
 }
 
 /// A database constraint: a named boolean condition that must hold after

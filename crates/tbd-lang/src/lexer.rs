@@ -58,6 +58,8 @@ pub enum Tok {
     Star,
     #[token("/")]
     Slash,
+    #[token("||")]
+    Concat,
 }
 
 impl Tok {
@@ -87,6 +89,7 @@ impl Tok {
                     Tok::Minus => "-",
                     Tok::Star => "*",
                     Tok::Slash => "/",
+                    Tok::Concat => "||",
                     _ => unreachable!(),
                 };
                 format!("`{s}`")
