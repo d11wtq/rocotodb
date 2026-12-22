@@ -147,22 +147,12 @@ fn rel_depth(e: &RelExpr) -> usize {
 }
 
 fn scalar_depth(e: &ScalarExpr) -> usize {
-    1 + match &e.kind {
-        ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => 0,
-        ScalarExprKind::Not(inner)
-        | ScalarExprKind::Neg(inner)
-        | ScalarExprKind::Component(inner, _) => scalar_depth(inner),
-        ScalarExprKind::Checked {
-            value, condition, ..
-        } => scalar_depth(value).max(scalar_depth(condition)),
-        ScalarExprKind::Possrep(fields) => fields
-            .iter()
-            .map(|(_, e)| scalar_depth(e))
-            .max()
-            .unwrap_or(0),
-        ScalarExprKind::Binary(_, l, r) => scalar_depth(l).max(scalar_depth(r)),
-        ScalarExprKind::Call(_, args) => args.iter().map(scalar_depth).max().unwrap_or(0),
-    }
+    1 + e
+        .children()
+        .into_iter()
+        .map(scalar_depth)
+        .max()
+        .unwrap_or(0)
 }
 
 impl Parser {

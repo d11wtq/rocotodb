@@ -129,6 +129,34 @@ pub enum ScalarExprKind {
         condition: Box<ScalarExpr>,
         type_name: String,
     },
+    /// `value`, once `first` have been evaluated for their errors alone.
+    /// Only [`crate::inline`] produces this, from the arguments of a call
+    /// that its operator's body never uses: a call evaluates them all.
+    After {
+        first: Vec<ScalarExpr>,
+        value: Box<ScalarExpr>,
+    },
+}
+
+impl ScalarExpr {
+    /// The expressions directly inside this one.
+    pub fn children(&self) -> Vec<&ScalarExpr> {
+        match &self.kind {
+            ScalarExprKind::Attr(_) | ScalarExprKind::Literal(_) => vec![],
+            ScalarExprKind::Not(e) | ScalarExprKind::Neg(e) | ScalarExprKind::Component(e, _) => {
+                vec![e]
+            }
+            ScalarExprKind::Binary(_, l, r) => vec![l, r],
+            ScalarExprKind::Call(_, args) => args.iter().collect(),
+            ScalarExprKind::Possrep(fields) => fields.iter().map(|(_, e)| e).collect(),
+            ScalarExprKind::Checked {
+                value, condition, ..
+            } => vec![value, condition],
+            ScalarExprKind::After { first, value } => {
+                first.iter().chain(std::iter::once(&**value)).collect()
+            }
+        }
+    }
 }
 
 /// A type as a declaration names it. The type checker resolves it.

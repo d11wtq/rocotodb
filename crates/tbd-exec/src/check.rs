@@ -12,6 +12,10 @@
 //! false fails the whole statement with [`TypeConstraintViolation`], which
 //! the session turns into a user-facing error.
 //!
+//! [`after`] does the same job for arguments that an inlined operator's
+//! body never uses: the engine evaluates them, and so finds any errors in
+//! them, but discards their values.
+//!
 //! PoC shortcut: the value is built even for rows that fail, and its
 //! arguments are computed again for the condition unless the engine notices
 //! the common subexpression (as with user-defined operators).
@@ -79,5 +83,44 @@ impl ScalarUDFImpl for Check {
             return Err(DataFusionError::External(Box::new(e)));
         }
         Ok(args.args[1].clone())
+    }
+}
+
+/// `value`, once `first` have been evaluated: the engine evaluates every
+/// argument of a function, so their errors surface even though their values
+/// are discarded.
+pub fn after(first: Vec<Expr>, value: Expr) -> Expr {
+    let mut args = vec![value];
+    args.extend(first);
+    ScalarUDF::new_from_impl(After {
+        signature: Signature::variadic_any(Volatility::Immutable),
+    })
+    .call(args)
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct After {
+    signature: Signature,
+}
+
+impl ScalarUDFImpl for After {
+    fn name(&self) -> &str {
+        "tbd_after"
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        Ok(args[0].clone())
+    }
+
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef> {
+        Ok(args.arg_fields[0].clone())
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        Ok(args.args[0].clone())
     }
 }

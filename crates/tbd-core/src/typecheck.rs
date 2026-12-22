@@ -496,7 +496,8 @@ pub fn check_scalar(e: &ScalarExpr, h: &Heading, cat: &dyn Catalog) -> Result<Sc
         },
         ScalarExprKind::Possrep(_)
         | ScalarExprKind::Component(..)
-        | ScalarExprKind::Checked { .. } => err(e.span, "possrep nodes come only from inlining"),
+        | ScalarExprKind::Checked { .. }
+        | ScalarExprKind::After { .. } => err(e.span, "these nodes come only from inlining"),
         ScalarExprKind::Not(inner) => {
             expect_type(inner, h, ScalarType::Boolean, cat)?;
             Ok(ScalarType::Boolean)

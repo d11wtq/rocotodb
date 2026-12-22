@@ -393,3 +393,41 @@ async fn components_read_after_a_join() {
         ["| one | 1 |"]
     );
 }
+
+#[tokio::test]
+async fn unused_arguments_are_still_checked() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, RANGES).await.unwrap();
+    run(
+        &mut s,
+        "OPERATOR ONE (X RANGE) RETURNS INTEGER; RETURN 1; END OPERATOR;
+         OPERATOR FIRST (A INTEGER, X RANGE) RETURNS INTEGER; RETURN A; END OPERATOR;",
+    )
+    .await
+    .unwrap();
+    violates(
+        run(&mut s, "EXTEND Ranges : { n := ONE(RANGE(5, 1)) }")
+            .await
+            .unwrap_err(),
+        "RANGE",
+    );
+    // Nested: the unused argument is itself a call whose argument fails.
+    violates(
+        run(
+            &mut s,
+            "EXTEND Ranges : { n := FIRST(2, RANGE(THE_HI(r), 0)) }",
+        )
+        .await
+        .unwrap_err(),
+        "RANGE",
+    );
+    assert_eq!(
+        rows(
+            &mut s,
+            "EXTEND Ranges : { n := FIRST(THE_LO(r), RANGE(0, 1)) } { n }"
+        )
+        .await,
+        ["| 1 |", "| 10 |"]
+    );
+}

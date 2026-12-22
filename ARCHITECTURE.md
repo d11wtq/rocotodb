@@ -69,6 +69,10 @@ body, the parameters replaced by the arguments, before lowering. DataFusion
 only ever sees built-ins, so it optimises straight through user-defined
 operators. A body can call only operators that already exist, and
 operators cannot be redefined, so calls between them never form a cycle.
+An argument that the body never uses is still evaluated, as a real call
+would evaluate it, so its errors (such as a failed type constraint) still
+surface: inlining keeps it in an `After` node, which lowers to a function
+that evaluates its arguments and returns only the body's value.
 Inlining has limits on nesting, tree depth, its own recursion, and the
 nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size

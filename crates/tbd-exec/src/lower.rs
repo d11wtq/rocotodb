@@ -305,6 +305,9 @@ fn scalar(e: &ScalarExpr) -> Expr {
             condition,
             type_name,
         } => crate::check::checked(type_name, scalar(condition), scalar(value)),
+        ScalarExprKind::After { first, value } => {
+            crate::check::after(first.iter().map(scalar).collect(), scalar(value))
+        }
     }
 }
 
