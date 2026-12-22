@@ -175,19 +175,19 @@ pub fn check_rel(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
             let Some(first) = tuples.first() else {
                 return err(span, "empty relation literals are not supported yet");
             };
-            let mut heading = Heading::new();
-            for (attr, v) in first {
-                if !heading.insert(attr.clone(), v.scalar_type()) {
-                    return err(span, format!("attribute `{attr}` appears twice in a tuple"));
-                }
-            }
-            for t in &tuples[1..] {
+            // The expressions see no attributes: a literal has no input.
+            let tuple_heading = |t: &[(String, ScalarExpr)]| -> Result<Heading> {
                 let mut h = Heading::new();
-                for (attr, v) in t {
-                    if !h.insert(attr.clone(), v.scalar_type()) {
+                for (attr, e) in t {
+                    if !h.insert(attr.clone(), check_scalar(e, &Heading::new(), cat)?) {
                         return err(span, format!("attribute `{attr}` appears twice in a tuple"));
                     }
                 }
+                Ok(h)
+            };
+            let heading = tuple_heading(first)?;
+            for t in &tuples[1..] {
+                let h = tuple_heading(t)?;
                 if h != heading {
                     return err(
                         span,

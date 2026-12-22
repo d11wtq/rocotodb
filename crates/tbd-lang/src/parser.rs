@@ -125,7 +125,13 @@ fn too_deep<T>(span: Span) -> Result<T> {
 /// recursion is bounded.
 fn rel_depth(e: &RelExpr) -> usize {
     1 + match &e.kind {
-        RelExprKind::Relvar(_) | RelExprKind::Literal(_) => 0,
+        RelExprKind::Relvar(_) => 0,
+        RelExprKind::Literal(tuples) => tuples
+            .iter()
+            .flatten()
+            .map(|(_, e)| scalar_depth(e))
+            .max()
+            .unwrap_or(0),
         RelExprKind::Restrict(input, p) => rel_depth(input).max(scalar_depth(p)),
         RelExprKind::Project { input, .. }
         | RelExprKind::Rename(input, _)
@@ -560,13 +566,13 @@ impl Parser {
         })
     }
 
-    /// TUPLE { attr literal, ... }
-    fn tuple_literal(&mut self) -> Result<Vec<(String, Value)>> {
+    /// TUPLE { attr expr, ... }
+    fn tuple_literal(&mut self) -> Result<Vec<(String, ScalarExpr)>> {
         self.expect_kw("TUPLE")?;
         self.braced_list(|p| {
             let attr = p.ident("an attribute name")?;
-            let v = p.literal()?;
-            Ok((attr, v))
+            let e = p.scalar_expr(0)?;
+            Ok((attr, e))
         })
     }
 
@@ -952,7 +958,10 @@ mod tests {
         let RelExprKind::Literal(rows) = query(min) else {
             panic!()
         };
-        assert_eq!(rows[0][0].1, Value::Integer(i64::MIN));
+        assert_eq!(
+            rows[0][0].1.kind,
+            ScalarExprKind::Literal(Value::Integer(i64::MIN))
+        );
         let RelExprKind::Restrict(_, p) = query("R WHERE n = -9223372036854775808") else {
             panic!()
         };
