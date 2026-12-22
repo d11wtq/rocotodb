@@ -256,7 +256,8 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
 }
 
 /// Checks a new operator: its name is free, its parameters are distinct,
-/// and its body has the declared type given only the parameters.
+/// and its body has the declared type given only the parameters. A WASM
+/// body is opaque here: the executor checks it against its signature.
 ///
 /// The body can call only operators that already exist, and an operator
 /// cannot be redefined, so calls between operators can never form a cycle.
@@ -268,11 +269,25 @@ fn check_operator(def: &OperatorDef, span: Span, cat: &dyn Catalog) -> Result<()
     if name.starts_with("THE_") {
         return err(span, "names starting with THE_ are for possrep components");
     }
+    let body = match &def.body {
+        OperatorBody::Expr(body) => body,
+        OperatorBody::Wasm(_) => {
+            // PoC shortcut: the types that the WASM contract can carry.
+            let carried = |t: &ScalarType| matches!(t, ScalarType::Integer | ScalarType::Char);
+            if !def.params.iter().all(|(_, t)| carried(t)) || def.returns != ScalarType::Integer {
+                return err(
+                    span,
+                    "a WASM operator takes INTEGER and CHAR parameters and returns INTEGER",
+                );
+            }
+            return Ok(());
+        }
+    };
     let params: Heading = def.params.iter().cloned().collect();
-    let got = check_scalar(&def.body, &params, cat)?;
+    let got = check_scalar(body, &params, cat)?;
     if got != def.returns {
         return err(
-            def.body.span,
+            body.span,
             format!("`{name}` returns {}, but its body is {got}", def.returns),
         );
     }

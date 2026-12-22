@@ -78,7 +78,7 @@ nodes and text it copies, so a hostile definition cannot exhaust memory or
 the stack. Depth is checked while descending as well as on return. Size
 limits count only what expansion adds, and are charged before each copy.
 
-### WASM (spike)
+### WASM operators
 
 A body that inlining cannot express, with loops or local state, can run as
 a WASM module in wasmtime (`tbd-exec/src/wasm.rs`), wrapped as a DataFusion
@@ -87,7 +87,22 @@ host copies each argument's buffers into the module's memory (an INTEGER as
 `n` i64s, a CHAR as Arrow's offsets and UTF-8 data), calls `run`, and reads
 `n` results back. Each batch gets a fresh instance, with fuel (a step
 budget) and a memory cap, so nothing leaks between batches and an endless
-loop stops with an error. Nothing calls it from Tutorial D yet.
+loop stops with an error.
+
+Tutorial D declares one with Rel's form for foreign operators
+(`examples/wasm.td`):
+
+```text
+OPERATOR STEPS (N INTEGER) RETURNS INTEGER WASM FOREIGN "(module ...)" END OPERATOR;
+```
+
+The catalog stores the module's source as the operator's body
+(`OperatorBody::Wasm`), and the session compiles it at declaration, so a
+module that misses the contract is refused there, with a span. The inliner
+leaves calls of WASM operators in place, as it does built-ins'. Lowering
+compiles each called operator once per process (`wasm::operator`, cached
+by name, signature and source) and calls it as a DataFusion function. A
+trap or running out of fuel fails the statement as `ExecError::Wasm`.
 
 What it costs, from `cargo run --release -p tbd-exec --example wasm_bench`
 (Apple M1 Pro, nanoseconds per row, 2^20 rows in batches of 8192):
@@ -133,13 +148,14 @@ one-row batch splits into instantiate 3.5 µs (pooled 1.2), use 3.1 µs
 - These are macOS numbers. On Linux wasmtime resets pooled memory with
   copy-on-write mappings, which should be cheaper again.
 
-So the per-batch interface is cheap enough. Next: call such operators from
-Tutorial D, as `OPERATOR ... WASM FOREIGN "..." END OPERATOR` (Rel's form
-for foreign operators), and then, if that holds up, compile procedural
-Tutorial D to WASM on the server.
+So the per-batch interface is cheap enough. Next, if this holds up:
+compile procedural Tutorial D to WASM on the server.
 
 **PoC shortcuts:** INTEGER and CHAR arguments, INTEGER results only; the
-modules are hand-written in the WASM text format; fuel rather than epochs.
+modules are hand-written in the WASM text format, and stored as text; fuel
+rather than epochs; the cache of compiled modules never shrinks; operators
+stored before WASM bodies existed are read by hand-written compatibility
+(`StoredOperator`), for want of a store format version.
 Nothing checks that a module's result for a row depends only on that row
 (the contract that lets DataFusion treat it as immutable): code compiled
 from Tutorial D would meet it by construction, and an uploaded module

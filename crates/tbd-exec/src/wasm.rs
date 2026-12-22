@@ -36,12 +36,16 @@
 //! or queries, with its own fuel (a step budget: an endless loop stops) and
 //! a cap on memory. A trap fails the statement.
 //!
+//! An operator declared `WASM FOREIGN "..."` is stored in the catalog with
+//! its module's source, and compiled on first use by [`operator`], which
+//! keeps it for the life of the process.
+//!
 //! PoC shortcuts: results are INTEGER only; arguments are INTEGER or CHAR;
 //! the module is written by hand in the WASM text format, where the end
-//! state would be compiled from Tutorial D (or uploaded) and kept in the
-//! catalog.
+//! state would be compiled from Tutorial D (or uploaded).
 
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use datafusion::arrow::array::{ArrayRef, AsArray, Int64Array};
 use datafusion::arrow::compute::cast;
@@ -52,6 +56,7 @@ use datafusion::logical_expr::{
     Volatility,
 };
 use tbd_core::ScalarType;
+use tbd_core::ir::{OperatorBody, OperatorDef};
 use wasmtime::{
     Config, Engine, Instance, InstancePre, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
     Trap, Val, ValType,
@@ -65,7 +70,7 @@ pub const MAX_MEMORY: usize = 256 << 20;
 /// The most table entries (function references) one instance may have.
 pub const MAX_TABLE_ELEMENTS: usize = 10_000;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum WasmError {
     #[error("invalid WASM operator: {0}")]
     Invalid(String),
@@ -281,6 +286,39 @@ impl WasmOperator {
             None => self.trap(format!("{e:#}")),
         }
     }
+}
+
+/// A cache key: everything that the compiled operator depends on.
+type Key = (String, Vec<ScalarType>, String);
+
+/// The compiled operator for a WASM operator's definition. Each definition
+/// is compiled once per process: compiling takes milliseconds, a call
+/// microseconds.
+///
+/// PoC shortcut: the cache never shrinks. Operators cannot be dropped, so
+/// it holds one entry per operator, plus any whose creation was rolled back.
+pub fn operator(def: &OperatorDef) -> Result<Arc<WasmOperator>, WasmError> {
+    static CACHE: LazyLock<Mutex<HashMap<Key, Arc<WasmOperator>>>> =
+        LazyLock::new(Default::default);
+    let OperatorBody::Wasm(source) = &def.body else {
+        return Err(WasmError::Invalid(format!(
+            "`{}` has no WASM body",
+            def.name
+        )));
+    };
+    let params: Vec<ScalarType> = def.params.iter().map(|(_, t)| t.clone()).collect();
+    let key = (def.name.clone(), params, source.clone());
+    if let Some(op) = CACHE.lock().expect("not poisoned").get(&key) {
+        return Ok(op.clone());
+    }
+    // Compiled without the lock, so other operators' calls don't wait.
+    let op = Arc::new(WasmOperator::compile(
+        &key.0,
+        key.1.clone(),
+        source.as_bytes(),
+    )?);
+    let mut cache = CACHE.lock().expect("not poisoned");
+    Ok(cache.entry(key).or_insert(op).clone())
 }
 
 /// The operator as a DataFusion function.
