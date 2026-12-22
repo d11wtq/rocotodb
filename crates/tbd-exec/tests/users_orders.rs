@@ -628,3 +628,51 @@ async fn deeply_inlined_operators_execute() {
         .unwrap_err();
     assert!(err.to_string().contains("nests more than 64 deep"), "{err}");
 }
+
+#[tokio::test]
+async fn relation_literals_hold_expressions() {
+    let db = db();
+    let mut s = Session::new(db.engine.clone());
+    run(&mut s, SCHEMA).await.unwrap();
+    run(
+        &mut s,
+        "OPERATOR TWICE (X INTEGER) RETURNS INTEGER; RETURN X * 2; END OPERATOR;",
+    )
+    .await
+    .unwrap();
+    // Two spellings of the same tuple, in different attribute orders.
+    let q = r#"RELATION {
+        TUPLE { n 1 + 2, s UPPER("a") },
+        TUPLE { s "A", n TWICE(1) + 1 },
+        TUPLE { n -4, s "b" || "c" }
+    }"#;
+    assert_eq!(rows(&mut s, q).await, ["| -4 | bc |", "| 3 | A |"]);
+    run(
+        &mut s,
+        r#"INSERT Users RELATION { TUPLE { user_id 2 + 2, name UPPER("dee"), email "dee@" || "example.com" } }"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rows(&mut s, "(Users WHERE user_id = 4) { name }").await,
+        ["| DEE |"]
+    );
+    // A literal has no input, so its expressions see no attributes.
+    let e = run(&mut s, "RELATION { TUPLE { n user_id } }")
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("no attribute `user_id`"), "{e}");
+    let e = run(&mut s, r#"RELATION { TUPLE { n 1 }, TUPLE { n "1" } }"#)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("must share a heading"), "{e}");
+    // TABLE_DEE: one tuple with no attributes.
+    let Outcome::Relation { batches, .. } = s
+        .execute(&tbd_lang::parse("RELATION { TUPLE { }, TUPLE { } }").unwrap()[0])
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
+}

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use datafusion::arrow::datatypes::DataType;
-use datafusion::catalog::{MemTable, TableProvider};
+use datafusion::catalog::TableProvider;
 use datafusion::common::{Column, JoinType};
 use datafusion::datasource::provider_as_source;
 use datafusion::functions::expr_fn::coalesce;
@@ -20,12 +20,11 @@ use datafusion::logical_expr::{
 };
 use tbd_core::ir::*;
 use tbd_core::operators::{self, Builtin};
-use tbd_core::{Heading, Tuple, Value};
+use tbd_core::{Heading, Value};
 use tbd_storage::Transaction;
 
 use crate::table::RelvarTable;
 
-use crate::convert::{schema_for, tuples_to_batch};
 use crate::session::ExecError;
 
 type Result<T> = std::result::Result<T, ExecError>;
@@ -77,14 +76,6 @@ impl<'a> Lowerer<'a> {
         Ok(plan)
     }
 
-    /// Scans a relation literal's tuples, held in memory. Literals come from
-    /// the query text, so they are small.
-    fn scan_tuples(&mut self, heading: &Heading, tuples: &[Tuple]) -> Result<LogicalPlan> {
-        let batch = tuples_to_batch(heading, tuples)?;
-        let table = MemTable::try_new(schema_for(heading), vec![vec![batch]])?;
-        self.scan(heading, Arc::new(table))
-    }
-
     pub fn rel(&mut self, e: &RelExpr) -> Result<LogicalPlan> {
         match &e.kind {
             RelExprKind::Relvar(name) => {
@@ -98,23 +89,30 @@ impl<'a> Lowerer<'a> {
             }
 
             RelExprKind::Literal(rows) => {
-                let heading: Heading = rows[0]
-                    .iter()
-                    .map(|(n, v)| (n.clone(), v.scalar_type()))
-                    .collect();
-                let tuples: Vec<Tuple> = rows
+                // VALUES names its columns `column1`, `column2`, ... in the
+                // order of the first tuple; the others follow that order.
+                let names: Vec<&String> = rows[0].iter().map(|(n, _)| n).collect();
+                if names.is_empty() {
+                    // VALUES needs a column; this is one tuple with none.
+                    return Ok(LogicalPlanBuilder::empty(true).build()?);
+                }
+                let values = rows
                     .iter()
                     .map(|row| {
-                        Tuple(
-                            heading
-                                .names()
-                                .map(|n| row.iter().find(|(a, _)| a == n).unwrap().1.clone())
-                                .collect(),
-                        )
+                        names
+                            .iter()
+                            .map(|n| self.scalar(&row.iter().find(|(a, _)| a == *n).unwrap().1))
+                            .collect::<Result<Vec<_>>>()
                     })
-                    .collect();
-                let plan = self.scan_tuples(&heading, &tuples)?;
-                Ok(LogicalPlanBuilder::from(plan).distinct()?.build()?)
+                    .collect::<Result<Vec<_>>>()?;
+                let columns = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| attr(&format!("column{}", i + 1)).alias(*n));
+                Ok(LogicalPlanBuilder::values(values)?
+                    .project(columns)?
+                    .distinct()?
+                    .build()?)
             }
 
             RelExprKind::Restrict(input, pred) => {

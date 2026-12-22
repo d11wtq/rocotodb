@@ -29,8 +29,9 @@ pub enum RelExprKind {
     /// A reference to a relvar by name.
     Relvar(String),
     /// A relation literal: `RELATION { TUPLE { ... }, ... }`. Every tuple is
-    /// a list of `(attribute, value)` pairs in source order.
-    Literal(Vec<Vec<(String, Value)>>),
+    /// a list of `(attribute, expression)` pairs in source order. The
+    /// expressions refer to no attributes.
+    Literal(Vec<Vec<(String, ScalarExpr)>>),
     /// `r WHERE p`
     Restrict(Box<RelExpr>, ScalarExpr),
     /// `r { a, b }` (or `r { ALL BUT c }` with `all_but` set).
