@@ -166,6 +166,10 @@ impl WasmOperator {
     pub fn call(&self, args: &[ArrayRef], n: usize) -> Result<Int64Array, WasmError> {
         // The host's side of the contract, checked so a bad call is an
         // error rather than a panic or a read past the input.
+        // `n` and the results' `n * 8` bytes must fit the guest's i32s.
+        if n > i32::MAX as usize / 8 {
+            return Err(self.trap(format!("a batch of {n} rows is too large")));
+        }
         if args.len() != self.params.len() {
             return Err(self.trap(format!(
                 "given {} arguments, expected {}",
@@ -177,7 +181,8 @@ impl WasmOperator {
             if arg.len() != n {
                 return Err(self.trap(format!("an argument has {} rows, not {n}", arg.len())));
             }
-            if arg.null_count() > 0 {
+            // Logical nulls, so a dictionary's null values count too.
+            if arg.logical_null_count() > 0 {
                 return Err(self.trap("an argument has nulls".into()));
             }
             if *t == ScalarType::Integer && arg.data_type() != &DataType::Int64 {
@@ -358,7 +363,10 @@ impl ScalarUDFImpl for WasmUdf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datafusion::arrow::array::{Int64Array, RecordBatch, StringArray};
+    use datafusion::arrow::array::{
+        DictionaryArray, Int32Array, Int64Array, RecordBatch, StringArray,
+    };
+    use datafusion::arrow::datatypes::Int32Type;
     use datafusion::prelude::{SessionContext, col};
 
     const COLLATZ: &str = include_str!("../wasm/collatz.wat");
@@ -479,6 +487,22 @@ mod tests {
         assert!(call(&[nulls], 2).contains("nulls"));
         let wrong: ArrayRef = Arc::new(StringArray::from(vec!["1"]));
         assert!(call(&[wrong], 1).contains("INTEGER argument is Utf8"));
+        // Too many rows to address, even with no arguments to check.
+        let none = r#"(module (memory (export "memory") 1)
+            (func (export "alloc") (param i32) (result i32) (i32.const 0))
+            (func (export "run") (param i32 i32)))"#;
+        let op = WasmOperator::compile("NONE", vec![], none.as_bytes()).unwrap();
+        let e = op.call(&[], 1 << 61).unwrap_err().to_string();
+        assert!(e.contains("too large"), "{e}");
+        // A dictionary whose keys are valid but whose value is null.
+        let vowels =
+            WasmOperator::compile("VOWELS", vec![ScalarType::Char], VOWELS.as_bytes()).unwrap();
+        let dict: ArrayRef = Arc::new(DictionaryArray::<Int32Type>::new(
+            Int32Array::from(vec![0, 1]),
+            Arc::new(StringArray::from(vec![Some("a"), None])),
+        ));
+        let e = vowels.call(&[dict], 2).unwrap_err().to_string();
+        assert!(e.contains("nulls"), "{e}");
     }
 
     #[tokio::test]
