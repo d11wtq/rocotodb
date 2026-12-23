@@ -19,6 +19,8 @@ first.
   Everything else speaks `tbd_core::ir`.
 - User-facing errors come from our type checker or our own error types, with
   spans where possible. Do not surface DataFusion/Arrow internals to users.
+  The one exception, in the PoC, is `EXPLAIN`, which prints DataFusion's
+  plans as a debugging aid.
 - Use DataFusion's re-exported `arrow` (`tbd_exec::arrow`) on the server side.
   `arrow-flight` must stay on the same arrow major version as DataFusion.
 - Storage keys must stay order-preserving and prefix-free (see `tbd-storage/src/encoding.rs`).

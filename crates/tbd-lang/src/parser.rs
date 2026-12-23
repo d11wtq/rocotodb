@@ -32,6 +32,7 @@ type Result<T> = std::result::Result<T, ParseError>;
 /// Words with special meaning; they cannot be used as names.
 const KEYWORDS: &[&str] = &[
     "ALL",
+    "ANALYZE",
     "AND",
     "AS",
     "BASE",
@@ -43,6 +44,7 @@ const KEYWORDS: &[&str] = &[
     "COUNT",
     "DELETE",
     "END",
+    "EXPLAIN",
     "EXTEND",
     "FALSE",
     "INSERT",
@@ -313,6 +315,11 @@ impl Parser {
             StatementKind::Commit
         } else if self.eat_kw("ROLLBACK") {
             StatementKind::Rollback
+        } else if self.eat_kw("EXPLAIN") {
+            // EXPLAIN [ANALYZE] rel
+            let analyze = self.eat_kw("ANALYZE");
+            let expr = self.rel_expr(0)?;
+            StatementKind::Explain { analyze, expr }
         } else {
             StatementKind::Query(self.rel_expr(0)?)
         };
@@ -948,6 +955,20 @@ mod tests {
         let stmts =
             parse("OPERATOR ANSWER () RETURNS INTEGER; RETURN 42; END OPERATOR; R").unwrap();
         assert_eq!(stmts.len(), 2);
+    }
+
+    #[test]
+    fn explain() {
+        let StatementKind::Explain { analyze, expr } = one("EXPLAIN Users WHERE id > 1;") else {
+            panic!("not an explain");
+        };
+        assert!(!analyze);
+        assert!(matches!(expr.kind, RelExprKind::Restrict(..)));
+        assert!(matches!(
+            one("EXPLAIN ANALYZE Users;"),
+            StatementKind::Explain { analyze: true, .. }
+        ));
+        assert!(parse("EXPLAIN;").is_err());
     }
 
     #[test]
