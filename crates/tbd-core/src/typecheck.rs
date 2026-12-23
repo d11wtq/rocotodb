@@ -171,6 +171,10 @@ pub type Result<T> = std::result::Result<T, TypeError>;
 pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Heading>> {
     match &stmt.kind {
         StatementKind::Query(expr) => check_query(expr, cat).map(Some),
+        StatementKind::Explain { expr, .. } => {
+            check_query(expr, cat)?;
+            Ok(None)
+        }
         StatementKind::CreateView { name, expr } => {
             resolve_view(name, expr, stmt.span, cat)?;
             Ok(None)

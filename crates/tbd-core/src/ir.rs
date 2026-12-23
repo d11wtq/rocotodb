@@ -418,6 +418,12 @@ pub struct Statement {
 pub enum StatementKind {
     /// Evaluate a relational expression and return the result.
     Query(RelExpr),
+    /// `EXPLAIN [ANALYZE] expr`: describe how a query would be evaluated,
+    /// or with ANALYZE evaluate it and describe how it went.
+    Explain {
+        analyze: bool,
+        expr: RelExpr,
+    },
     /// `VAR name REAL RELATION { ... } KEY { ... }`
     CreateRelvar {
         name: String,

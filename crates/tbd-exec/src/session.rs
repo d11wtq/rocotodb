@@ -9,7 +9,10 @@ use datafusion::error::DataFusionError;
 use crate::check::TypeConstraintViolation;
 use crate::wasm::WasmError;
 use datafusion::logical_expr::{Expr, LogicalPlan, LogicalPlanBuilder};
+use datafusion::physical_plan::display::DisplayableExecutionPlan;
+use datafusion::physical_plan::{displayable, execute_stream};
 use datafusion::prelude::SessionContext;
+use futures::StreamExt;
 use tbd_core::ir::*;
 use tbd_core::typecheck::{self, TypeError};
 use tbd_core::{Heading, Span};
@@ -200,6 +203,10 @@ impl Session {
                 format!("relvar {name} created")
             }
 
+            StatementKind::Explain { analyze, expr } => {
+                return Ok(Outcome::Done(self.explain(txn, expr, *analyze).await?));
+            }
+
             StatementKind::CreateView { name, expr } => {
                 let (heading, view) = typecheck::resolve_view(name, expr, span, &*txn)?;
                 txn.create_view(name, heading, view)?;
@@ -320,6 +327,46 @@ impl Session {
         // just at commit. Commit checks again against the latest state.
         check_constraints(&self.ctx, txn).await?;
         Ok(Outcome::Done(outcome))
+    }
+
+    /// The plans for `expr`, as DataFusion prints them: as lowered, as
+    /// optimised, and the physical plan, run first with `analyze` so that
+    /// it shows what each step did. The rows are thrown away.
+    ///
+    /// PoC shortcut: this is the one place DataFusion's internals reach
+    /// users, deliberately, as a debugging aid. Main should describe plans
+    /// in relational terms, from the plan trees and their metrics.
+    async fn explain(
+        &self,
+        txn: &Transaction,
+        expr: &RelExpr,
+        analyze: bool,
+    ) -> Result<String, ExecError> {
+        let plan = Lowerer::new(txn).rel(expr)?;
+        let state = self.ctx.state();
+        let optimized = state.optimize(&plan)?;
+        let physical = state
+            .query_planner()
+            .create_physical_plan(&optimized, &state)
+            .await?;
+        let physical = if analyze {
+            // Drain the rows without keeping them: only the metrics matter.
+            let mut rows = execute_stream(physical.clone(), self.ctx.task_ctx())?;
+            while let Some(batch) = rows.next().await {
+                batch?;
+            }
+            DisplayableExecutionPlan::with_metrics(physical.as_ref())
+                .indent(true)
+                .to_string()
+        } else {
+            displayable(physical.as_ref()).indent(true).to_string()
+        };
+        Ok(format!(
+            "logical plan:\n{}\n\noptimised logical plan:\n{}\n\nphysical plan:\n{}",
+            plan.display_indent(),
+            optimized.display_indent(),
+            physical.trim_end(),
+        ))
     }
 
     async fn collect(

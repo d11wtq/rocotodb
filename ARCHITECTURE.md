@@ -304,6 +304,29 @@ building unused columns: every attribute is still decoded, because the tuple
 encoding is sequential. Statement results are still collected in full
 (`Session` calls `collect`), and the server holds them until they are fetched.
 
+### EXPLAIN
+
+`EXPLAIN expr;` prints three plans for a query: the logical plan as lowering
+builds it (views expanded, `DISTINCT` added), the same plan after
+DataFusion's optimizer, and the physical plan. `EXPLAIN ANALYZE expr;` also
+runs the physical plan, throws the rows away, and prints it with each
+operator's metrics (rows, time, bytes). Queries only: a write is not
+explained. EXPLAIN and ANALYZE are reserved.
+
+```text
+EXPLAIN (BigOrders JOIN Users) { name };
+```
+
+shows, for example, that the join followed by a projection onto `Users`'
+attributes becomes a semi join, and that the view's filter sits directly on
+the `Orders` scan.
+
+**PoC shortcut:** the plans are DataFusion's own text, the one place its
+internals reach users. Main should describe plans in relational terms,
+walking DataFusion's plan trees (`LogicalPlan` is an enum; each
+`ExecutionPlan` node has `children()`, `metrics()` and a concrete type to
+downcast to) rather than printing them.
+
 ## Storage and MVCC
 
 fjall is used as a plain ordered KV store; we do not use its transactional
