@@ -308,13 +308,15 @@ pub fn check_constraint(expr: &ConstraintExpr, cat: &dyn Catalog) -> Result<()> 
 /// heading, and its size once the views it names are expanded.
 pub fn check_query(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
     let heading = check_rel(expr, cat)?;
-    expanded(expr, cat)?;
+    expanded(expr, 0, cat)?;
     Ok(heading)
 }
 
-/// The shape of `expr` with its views expanded, within the limits.
-fn expanded(expr: &RelExpr, cat: &dyn Catalog) -> Result<Shape> {
-    let shape = expr.shape(&|name| cat.relvar(name).and_then(|d| d.view).map(|v| v.shape));
+/// The shape of `expr` with its views expanded and `levels` more on top,
+/// within the limits.
+fn expanded(expr: &RelExpr, levels: usize, cat: &dyn Catalog) -> Result<Shape> {
+    let mut shape = expr.shape(&|name| cat.relvar(name).and_then(|d| d.view).map(|v| v.shape));
+    shape.depth = shape.depth.saturating_add(levels);
     if shape.depth > MAX_DEPTH {
         return err(
             expr.span,
@@ -350,7 +352,9 @@ pub fn resolve_view(
         return err(span, format!("relvar `{name}` already exists"));
     }
     let heading = check_rel(expr, cat)?;
-    let shape = expanded(expr, cat)?;
+    // The shape of a reference to the view, one level above its expression,
+    // so a view is only accepted if naming it stays within the limits.
+    let shape = expanded(expr, 1, cat)?;
     Ok((
         heading,
         View {

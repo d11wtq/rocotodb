@@ -21,6 +21,11 @@ pub const MAX_DEPTH: usize = 64;
 /// expanded. Each view refers only to relvars that existed before it, so
 /// expansion always ends, but views of views can double in size at each
 /// level: `V2 = V1 JOIN V1`, `V3 = V2 JOIN V2`, ...
+///
+/// This counts the calls of user-defined operators as written, not their
+/// inlined bodies, which [`crate::inline`] bounds one expression at a time.
+/// PoC shortcut: so a statement, with or without views, can still inline to
+/// more nodes in all than this; main should bound the whole statement.
 pub const MAX_EXPANDED_SIZE: usize = 10_000;
 
 /// A relation-valued expression.
@@ -199,6 +204,10 @@ impl RelExpr {
             })
         };
         let inner = match &self.kind {
+            // A view's stored shape is that of a reference to it, which
+            // counts one level more than its expression: lowering takes a
+            // step to follow it, so a chain of aliases (`V1 = V0`, ...) is
+            // bounded by the depth limit.
             RelExprKind::Relvar(name) => return view(name).unwrap_or(Shape { depth: 1, size: 1 }),
             RelExprKind::Literal(tuples) => scalars(&mut tuples.iter().flatten().map(|(_, e)| e)),
             RelExprKind::Restrict(input, p) => input

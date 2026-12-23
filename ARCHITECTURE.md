@@ -256,9 +256,11 @@ A view refers only to relvars that existed before it, and nothing can be
 dropped, so expansion always ends. But it can be deep or large (`V2 = V1
 JOIN V1`, `V3 = V2 JOIN V2`, ...), so each view stores its expanded `Shape`
 (depth and node count, scalars included), computed from the shapes of the
-views it names when it is created. The type checker refuses any statement,
-or new view, whose expansion exceeds `MAX_DEPTH` or `MAX_EXPANDED_SIZE`,
-without expanding anything.
+views it names when it is created. Each reference to a view counts one
+level, since lowering takes a step to follow it, so a chain of plain aliases
+(`V1 = V0`, `V2 = V1`, ...) is bounded too. The type checker refuses any
+statement, or new view, whose expansion exceeds `MAX_DEPTH` or
+`MAX_EXPANDED_SIZE`, without expanding anything.
 
 Views will carry row- and attribute-level security: grant a view, not the
 relvar under it, and evaluate the view with its owner's rights.
@@ -266,7 +268,10 @@ relvar under it, and evaluate the view with its owner's rights.
 **PoC shortcuts:** views are read-only (Tutorial D allows updates that can
 be translated into updates of the relvars underneath); a view's key is its
 whole heading, not inferred from its expression; no privileges yet, so no
-owner's rights either.
+owner's rights either. The size bound counts operator calls as written;
+their inlined bodies are bounded one expression at a time, not per
+statement. And like the rest of the catalog there is no format version, so
+an older binary would read a view as an empty base relvar.
 
 ## Execution (DataFusion)
 

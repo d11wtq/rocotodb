@@ -190,6 +190,28 @@ async fn expansion_is_bounded() {
         "{e}"
     );
 
+    // A chain of plain aliases adds nothing to the tree, but each link is a
+    // step to follow: refused at the depth limit rather than left to
+    // overflow the stack when queried.
+    let mut last = "Users".to_string();
+    let mut refused = None;
+    for i in 0..200 {
+        match run(&mut s, &format!("VAR A{i} VIRTUAL ({last});")).await {
+            Ok(_) => last = format!("A{i}"),
+            Err(e) => {
+                refused = Some((i, e.to_string()));
+                break;
+            }
+        }
+    }
+    let (i, e) = refused.expect("the alias chain is refused");
+    assert!(i < 100, "{i}");
+    assert!(
+        e.contains("nested too deeply once views are expanded"),
+        "{e}"
+    );
+    assert_eq!(rows(&mut s, &last).await.len(), 2);
+
     // Each view twice the size of the last: refused once the expanded size
     // passes the limit, long before the depth does.
     run(&mut s, "VAR S0 VIRTUAL (Users);").await.unwrap();
