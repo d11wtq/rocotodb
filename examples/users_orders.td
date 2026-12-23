@@ -74,3 +74,13 @@ OPERATOR ONE_LINE (A ADDRESS) RETURNS CHAR;
 END OPERATOR;
 
 EXTEND (Users JOIN Addresses) : { line := ONE_LINE(address) } { name, line };
+
+// ---- Views ---------------------------------------------------------------
+
+// A view (virtual relvar) is a named relational expression. It is queried
+// like any relvar, and always reflects the data it is defined over.
+VAR BigOrders VIRTUAL (Orders WHERE total > 1000);
+
+VAR BigSpenders VIRTUAL ((BigOrders JOIN Users) { name });
+
+BigSpenders;

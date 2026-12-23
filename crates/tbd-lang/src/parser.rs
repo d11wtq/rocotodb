@@ -122,37 +122,15 @@ fn too_deep<T>(span: Span) -> Result<T> {
     })
 }
 
-/// Depth of a relational expression tree. Only called on trees whose
-/// subtrees are already known to be within `MAX_DEPTH`, so its own
-/// recursion is bounded.
+/// Depth of a relational expression tree, as written (views are not
+/// expanded here). Only called on trees whose subtrees are already known
+/// to be within `MAX_DEPTH`, so its own recursion is bounded.
 fn rel_depth(e: &RelExpr) -> usize {
-    1 + match &e.kind {
-        RelExprKind::Relvar(_) => 0,
-        RelExprKind::Literal(tuples) => tuples
-            .iter()
-            .flatten()
-            .map(|(_, e)| scalar_depth(e))
-            .max()
-            .unwrap_or(0),
-        RelExprKind::Restrict(input, p) => rel_depth(input).max(scalar_depth(p)),
-        RelExprKind::Project { input, .. }
-        | RelExprKind::Rename(input, _)
-        | RelExprKind::Summarize { input, .. } => rel_depth(input),
-        RelExprKind::Extend(input, adds) => adds
-            .iter()
-            .map(|(_, e)| scalar_depth(e))
-            .fold(rel_depth(input), usize::max),
-        RelExprKind::Dyadic(_, l, r) => rel_depth(l).max(rel_depth(r)),
-    }
+    e.shape(&|_| None).depth
 }
 
 fn scalar_depth(e: &ScalarExpr) -> usize {
-    1 + e
-        .children()
-        .into_iter()
-        .map(scalar_depth)
-        .max()
-        .unwrap_or(0)
+    e.depth()
 }
 
 impl Parser {
@@ -345,10 +323,18 @@ impl Parser {
     }
 
     /// VAR name (REAL | BASE) RELATION { attr type, ... } KEY { attr, ... }
+    /// or VAR name VIRTUAL ( expr ), a view. VIRTUAL is not reserved, as
+    /// nothing else can follow a relvar's name.
     fn create_relvar(&mut self) -> Result<StatementKind> {
         let name = self.ident("a relvar name")?;
+        if self.eat_kw("VIRTUAL") {
+            self.expect(&Tok::LParen)?;
+            let expr = self.rel_expr(0)?;
+            self.expect(&Tok::RParen)?;
+            return Ok(StatementKind::CreateView { name, expr });
+        }
         if !(self.eat_kw("REAL") || self.eat_kw("BASE")) {
-            return self.error("`REAL` (only real relvars are supported)");
+            return self.error("`REAL` or `VIRTUAL`");
         }
         self.expect_kw("RELATION")?;
         let heading = self.braced_list(|p| {
@@ -962,6 +948,21 @@ mod tests {
         let stmts =
             parse("OPERATOR ANSWER () RETURNS INTEGER; RETURN 42; END OPERATOR; R").unwrap();
         assert_eq!(stmts.len(), 2);
+    }
+
+    #[test]
+    fn view_definition() {
+        let StatementKind::CreateView { name, expr } =
+            one("VAR Big VIRTUAL (Orders WHERE total > 1000);")
+        else {
+            panic!()
+        };
+        assert_eq!(name, "Big");
+        assert!(matches!(expr.kind, RelExprKind::Restrict(..)));
+        // VIRTUAL is not reserved.
+        assert!(parse("VAR VIRTUAL REAL RELATION { a INTEGER } KEY { a };").is_ok());
+        let e = parse("VAR V RELATION { a INTEGER } KEY { a };").unwrap_err();
+        assert!(e.message.contains("`REAL` or `VIRTUAL`"), "{}", e.message);
     }
 
     #[test]

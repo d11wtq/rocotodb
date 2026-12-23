@@ -394,6 +394,13 @@ async fn queries_at_the_depth_limit_execute() {
         " + 1".repeat(tbd_lang::MAX_DEPTH - 3)
     );
     assert_eq!(rows(&mut s, &sum).await, ["| 61 |"]);
+    // Stacked restrictions: DataFusion merges stacked filters by recursing
+    // once per filter, unprotected, so lowering merges them first.
+    let wheres = format!(
+        "Users{}",
+        " WHERE user_id > 0".repeat(tbd_lang::MAX_DEPTH - 2)
+    );
+    assert_eq!(rows(&mut s, &wheres).await.len(), 3);
 }
 
 #[tokio::test]

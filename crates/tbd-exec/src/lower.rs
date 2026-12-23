@@ -106,6 +106,11 @@ impl<'a> Lowerer<'a> {
                     .txn
                     .relvar(name)?
                     .ok_or_else(|| ExecError::Internal(format!("relvar `{name}` vanished")))?;
+                // A view is its expression, expanded in place: the type
+                // checker has bounded the expansion's depth and size.
+                if let Some(view) = def.view {
+                    return self.rel(&view.expr);
+                }
                 let heading = def.heading.clone();
                 let table = RelvarTable::new(self.txn.snapshot(), def);
                 self.scan(&heading, Arc::new(table))
@@ -138,10 +143,32 @@ impl<'a> Lowerer<'a> {
                     .build()?)
             }
 
-            RelExprKind::Restrict(input, pred) => {
-                let input = self.rel(input)?;
+            RelExprKind::Restrict(..) => {
+                // Consecutive restrictions, through views too, become one
+                // filter. DataFusion's `push_down_filter` merges stacked
+                // filters by recursing once per filter, without the stack
+                // protection it has elsewhere, and a few dozen overflow a
+                // debug build's stack.
+                let mut predicates = Vec::new();
+                let mut input = e.clone();
+                loop {
+                    match input.kind {
+                        RelExprKind::Restrict(inner, p) => {
+                            predicates.push(self.scalar(&p)?);
+                            input = *inner;
+                        }
+                        RelExprKind::Relvar(ref name) => match self.txn.relvar(name)? {
+                            Some(RelvarDef {
+                                view: Some(view), ..
+                            }) => input = view.expr,
+                            _ => break,
+                        },
+                        _ => break,
+                    }
+                }
+                let input = self.rel(&input)?;
                 Ok(LogicalPlanBuilder::from(input)
-                    .filter(self.scalar(pred)?)?
+                    .filter(all(predicates))?
                     .build()?)
             }
 
@@ -281,6 +308,16 @@ fn align(plan: LogicalPlan, order: &[String]) -> Result<LogicalPlan> {
     Ok(LogicalPlanBuilder::from(plan)
         .project(order.iter().map(|n| attr(n)))?
         .build()?)
+}
+
+/// The conjunction of `predicates` (at least one), as a balanced tree, so
+/// that its depth grows with the log of their number.
+fn all(mut predicates: Vec<Expr>) -> Expr {
+    if predicates.len() == 1 {
+        return predicates.pop().expect("one");
+    }
+    let right = predicates.split_off(predicates.len() / 2);
+    all(predicates).and(all(right))
 }
 
 /// The DataFusion functions for the WASM operators an expression calls.

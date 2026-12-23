@@ -170,7 +170,11 @@ pub type Result<T> = std::result::Result<T, TypeError>;
 /// Checks a statement. For queries, returns the heading of the result.
 pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Heading>> {
     match &stmt.kind {
-        StatementKind::Query(expr) => check_rel(expr, cat).map(Some),
+        StatementKind::Query(expr) => check_query(expr, cat).map(Some),
+        StatementKind::CreateView { name, expr } => {
+            resolve_view(name, expr, stmt.span, cat)?;
+            Ok(None)
+        }
         StatementKind::CreateRelvar { name, heading, key } => {
             if cat.relvar(name).is_some() {
                 return err(stmt.span, format!("relvar `{name}` already exists"));
@@ -210,8 +214,8 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             Ok(None)
         }
         StatementKind::Insert { relvar, source } => {
-            let def = lookup(relvar, stmt.span, cat)?;
-            let src = check_rel(source, cat)?;
+            let def = lookup_base(relvar, stmt.span, cat)?;
+            let src = check_query(source, cat)?;
             if src != def.heading {
                 return err(
                     source.span,
@@ -224,7 +228,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             Ok(None)
         }
         StatementKind::Delete { relvar, predicate } => {
-            let def = lookup(relvar, stmt.span, cat)?;
+            let def = lookup_base(relvar, stmt.span, cat)?;
             if let Some(p) = predicate {
                 expect_type(p, &def.heading, ScalarType::Boolean, cat)?;
             }
@@ -235,7 +239,7 @@ pub fn check_statement(stmt: &Statement, cat: &dyn Catalog) -> Result<Option<Hea
             predicate,
             assignments,
         } => {
-            let def = lookup(relvar, stmt.span, cat)?;
+            let def = lookup_base(relvar, stmt.span, cat)?;
             if let Some(p) = predicate {
                 expect_type(p, &def.heading, ScalarType::Boolean, cat)?;
             }
@@ -296,8 +300,68 @@ fn check_operator(def: &OperatorDef, span: Span, cat: &dyn Catalog) -> Result<()
 
 pub fn check_constraint(expr: &ConstraintExpr, cat: &dyn Catalog) -> Result<()> {
     match expr {
-        ConstraintExpr::IsEmpty(r) => check_rel(r, cat).map(|_| ()),
+        ConstraintExpr::IsEmpty(r) => check_query(r, cat).map(|_| ()),
     }
+}
+
+/// Checks a whole relational expression, as a statement holds it: its
+/// heading, and its size once the views it names are expanded.
+pub fn check_query(expr: &RelExpr, cat: &dyn Catalog) -> Result<Heading> {
+    let heading = check_rel(expr, cat)?;
+    expanded(expr, 0, cat)?;
+    Ok(heading)
+}
+
+/// The shape of `expr` with its views expanded and `levels` more on top,
+/// within the limits.
+fn expanded(expr: &RelExpr, levels: usize, cat: &dyn Catalog) -> Result<Shape> {
+    let mut shape = expr.shape(&|name| cat.relvar(name).and_then(|d| d.view).map(|v| v.shape));
+    shape.depth = shape.depth.saturating_add(levels);
+    if shape.depth > MAX_DEPTH {
+        return err(
+            expr.span,
+            format!(
+                "expression is nested too deeply once views are expanded (the limit is {MAX_DEPTH} levels)"
+            ),
+        );
+    }
+    if shape.size > MAX_EXPANDED_SIZE {
+        return err(
+            expr.span,
+            format!(
+                "expression is too large once views are expanded ({} nodes, the limit is {MAX_EXPANDED_SIZE})",
+                shape.size
+            ),
+        );
+    }
+    Ok(shape)
+}
+
+/// Resolves a new view: its name is free, and its expression checks.
+///
+/// PoC shortcut: a view's key is its whole heading, which is always a key
+/// of a relation. Tutorial D infers keys from the expression (a projection
+/// that keeps a key keeps it), or lets the definition declare them.
+pub fn resolve_view(
+    name: &str,
+    expr: &RelExpr,
+    span: Span,
+    cat: &dyn Catalog,
+) -> Result<(Heading, View)> {
+    if cat.relvar(name).is_some() {
+        return err(span, format!("relvar `{name}` already exists"));
+    }
+    let heading = check_rel(expr, cat)?;
+    // The shape of a reference to the view, one level above its expression,
+    // so a view is only accepted if naming it stays within the limits.
+    let shape = expanded(expr, 1, cat)?;
+    Ok((
+        heading,
+        View {
+            expr: expr.clone(),
+            shape,
+        },
+    ))
 }
 
 fn lookup(name: &str, span: Span, cat: &dyn Catalog) -> Result<RelvarDef> {
@@ -305,6 +369,23 @@ fn lookup(name: &str, span: Span, cat: &dyn Catalog) -> Result<RelvarDef> {
         Some(def) => Ok(def),
         None => err(span, format!("no relvar named `{name}`")),
     }
+}
+
+/// A relvar that can be updated: a base relvar, not a view.
+///
+/// PoC shortcut: views are read-only. Tutorial D lets a view be updated
+/// wherever the update can be translated into updates of the relvars it
+/// is defined over (insert into a restriction inserts into its input, if
+/// the tuple satisfies the condition).
+fn lookup_base(name: &str, span: Span, cat: &dyn Catalog) -> Result<RelvarDef> {
+    let def = lookup(name, span, cat)?;
+    if def.view.is_some() {
+        return err(
+            span,
+            format!("`{name}` is a view, and views cannot be updated yet"),
+        );
+    }
+    Ok(def)
 }
 
 /// Infers the heading of a relational expression.
@@ -667,6 +748,7 @@ mod tests {
                 id: 16,
                 heading: users,
                 key: vec!["user_id".into()],
+                view: None,
             },
         );
         m.insert(
@@ -676,6 +758,7 @@ mod tests {
                 id: 17,
                 heading: orders,
                 key: vec!["order_id".into()],
+                view: None,
             },
         );
         Cat(m)

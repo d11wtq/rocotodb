@@ -17,6 +17,17 @@ use crate::types::{Heading, ScalarType, UserType, Value};
 /// a debug build on a 2 MiB thread stack it overflows somewhere past 100.
 pub const MAX_DEPTH: usize = 64;
 
+/// The most nodes an expression may have once the views it refers to are
+/// expanded. Each view refers only to relvars that existed before it, so
+/// expansion always ends, but views of views can double in size at each
+/// level: `V2 = V1 JOIN V1`, `V3 = V2 JOIN V2`, ...
+///
+/// This counts the calls of user-defined operators as written, not their
+/// inlined bodies, which [`crate::inline`] bounds one expression at a time.
+/// PoC shortcut: so a statement, with or without views, can still inline to
+/// more nodes in all than this; main should bound the whole statement.
+pub const MAX_EXPANDED_SIZE: usize = 10_000;
+
 /// A relation-valued expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RelExpr {
@@ -139,6 +150,26 @@ pub enum ScalarExprKind {
 }
 
 impl ScalarExpr {
+    /// The depth of the tree. Only for trees already known to be within
+    /// [`MAX_DEPTH`], so that its own recursion is bounded.
+    pub fn depth(&self) -> usize {
+        1 + self
+            .children()
+            .into_iter()
+            .map(ScalarExpr::depth)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The number of nodes in the tree. As for [`Self::depth`].
+    pub fn size(&self) -> usize {
+        1 + self
+            .children()
+            .into_iter()
+            .map(ScalarExpr::size)
+            .sum::<usize>()
+    }
+
     /// The expressions directly inside this one.
     pub fn children(&self) -> Vec<&ScalarExpr> {
         match &self.kind {
@@ -155,6 +186,61 @@ impl ScalarExpr {
             ScalarExprKind::After { first, value } => {
                 first.iter().chain(std::iter::once(&**value)).collect()
             }
+        }
+    }
+}
+
+impl RelExpr {
+    /// The depth and size of the tree once views are expanded: `view` gives
+    /// the shape of each relvar that is a view. Scalar expressions inside
+    /// count too. Only for trees already known to be within [`MAX_DEPTH`].
+    pub fn shape(&self, view: &dyn Fn(&str) -> Option<Shape>) -> Shape {
+        let scalars = |es: &mut dyn Iterator<Item = &ScalarExpr>| {
+            es.fold(Shape { depth: 0, size: 0 }, |acc, e| {
+                acc.max_depth_sum_size(Shape {
+                    depth: e.depth(),
+                    size: e.size(),
+                })
+            })
+        };
+        let inner = match &self.kind {
+            // A view's stored shape is that of a reference to it, which
+            // counts one level more than its expression: lowering takes a
+            // step to follow it, so a chain of aliases (`V1 = V0`, ...) is
+            // bounded by the depth limit.
+            RelExprKind::Relvar(name) => return view(name).unwrap_or(Shape { depth: 1, size: 1 }),
+            RelExprKind::Literal(tuples) => scalars(&mut tuples.iter().flatten().map(|(_, e)| e)),
+            RelExprKind::Restrict(input, p) => input
+                .shape(view)
+                .max_depth_sum_size(scalars(&mut std::iter::once(p))),
+            RelExprKind::Project { input, .. }
+            | RelExprKind::Rename(input, _)
+            | RelExprKind::Summarize { input, .. } => input.shape(view),
+            RelExprKind::Extend(input, adds) => input
+                .shape(view)
+                .max_depth_sum_size(scalars(&mut adds.iter().map(|(_, e)| e))),
+            RelExprKind::Dyadic(_, l, r) => l.shape(view).max_depth_sum_size(r.shape(view)),
+        };
+        Shape {
+            depth: inner.depth.saturating_add(1),
+            size: inner.size.saturating_add(1),
+        }
+    }
+}
+
+/// How deep and how large an expression is with its views expanded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shape {
+    pub depth: usize,
+    pub size: usize,
+}
+
+impl Shape {
+    /// Two subtrees side by side: the deeper one's depth, both sizes.
+    fn max_depth_sum_size(self, other: Shape) -> Shape {
+        Shape {
+            depth: self.depth.max(other.depth),
+            size: self.size.saturating_add(other.size),
         }
     }
 }
@@ -194,15 +280,30 @@ pub enum ConstraintExpr {
     IsEmpty(RelExpr),
 }
 
-/// The stored definition of a base relvar.
+/// The stored definition of a relvar: a base (real) relvar, or a view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RelvarDef {
     pub name: String,
     /// Internal id used as the storage prefix. Assigned by the storage engine.
+    /// A view has one too, but stores nothing under it.
     pub id: u64,
     pub heading: Heading,
-    /// The (single, for now) candidate key. Always non-empty in the PoC.
+    /// The (single, for now) candidate key. Always non-empty in the PoC,
+    /// but for a view with an empty heading.
     pub key: Vec<String>,
+    /// For a virtual relvar (a view), what it is defined as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
+}
+
+/// A virtual relvar's definition: a relational expression over relvars
+/// that existed when it was created, evaluated wherever the view is named.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub expr: RelExpr,
+    /// `expr`'s shape with its own views expanded, so that expanding this
+    /// one costs nothing to measure.
+    pub shape: Shape,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,6 +423,11 @@ pub enum StatementKind {
         name: String,
         heading: Vec<(String, TypeName)>,
         key: Vec<String>,
+    },
+    /// `VAR name VIRTUAL ( expr )`: a view.
+    CreateView {
+        name: String,
+        expr: RelExpr,
     },
     /// `TYPE name POSSREP { component T, ... [CONSTRAINT expr] }`
     CreateType {

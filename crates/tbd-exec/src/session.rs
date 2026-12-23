@@ -200,6 +200,12 @@ impl Session {
                 format!("relvar {name} created")
             }
 
+            StatementKind::CreateView { name, expr } => {
+                let (heading, view) = typecheck::resolve_view(name, expr, span, &*txn)?;
+                txn.create_view(name, heading, view)?;
+                format!("view {name} created")
+            }
+
             StatementKind::CreateOperator(decl) => {
                 let def = typecheck::resolve_operator(decl, span, &*txn)?;
                 if let OperatorBody::Wasm(_) = def.body {
