@@ -45,9 +45,22 @@ async fn explain_shows_each_plan() {
     for section in ["logical plan:", "optimised logical plan:", "physical plan:"] {
         assert!(out.contains(section), "{out}");
     }
-    // The view is expanded: its filter shows, and nothing was run.
+    // The view is expanded: its filter shows.
     assert!(out.contains("Filter"), "{out}");
+}
+
+#[tokio::test]
+async fn only_analyze_runs_the_query() {
+    let (_dir, mut s) = setup().await;
+    // Plans fine, but fails when run: dividing by zero.
+    let q = "EXTEND Users : { x := id / 0 }";
+    let out = run(&mut s, &format!("EXPLAIN {q};")).await.unwrap();
     assert!(!out.contains("output_rows"), "{out}");
+    let e = run(&mut s, &format!("EXPLAIN ANALYZE {q};"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("zero"), "{e}");
 }
 
 #[tokio::test]

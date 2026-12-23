@@ -84,3 +84,24 @@ VAR BigOrders VIRTUAL (Orders WHERE total > 1000);
 VAR BigSpenders VIRTUAL ((BigOrders JOIN Users) { name });
 
 BigSpenders;
+
+// ---- Query plans ---------------------------------------------------------
+
+// EXPLAIN shows how a query would be evaluated, without running it: the
+// plan as built from the expression, the same plan after the optimizer,
+// and the physical plan. (The plans are the execution engine's own, shown
+// as a debugging aid.)
+//
+// Here the view is expanded in place: its filter ends up directly on the
+// scan of Orders, and the join followed by a projection onto Users'
+// attributes becomes a semi join.
+EXPLAIN BigSpenders;
+
+// Consecutive restrictions are merged into one filter.
+EXPLAIN Orders WHERE total > 100 WHERE user_id = 1;
+
+// EXPLAIN ANALYZE runs the query too, discarding its rows, and shows what
+// each step did: rows produced, time taken, and how selective each filter
+// was. The restriction, written after the join, is applied to Orders
+// before it.
+EXPLAIN ANALYZE (Users JOIN Orders) WHERE total > 1000;
