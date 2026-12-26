@@ -70,7 +70,7 @@ shape type constraint default desc asc as left full derives has
 | `str` | UTF-8 text. |
 | `bytes` | |
 | `date`, `time`, `timestamp`, `duration` | |
-| `uuid` | **Proposal.** Stored as 16 bytes, not as text. |
+| `uuid` | Stored as 16 bytes, not as text: Arrow's `FixedSizeBinary(16)`, with its canonical `arrow.uuid` extension type. Written `uuid("…")`, and ordered by its bytes. |
 
 `f128` is dropped, because Arrow has no 128-bit float.
 
