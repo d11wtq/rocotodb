@@ -45,7 +45,7 @@ regex and not a string.
 
 ```
 let fn if else match for while break continue return where is
-insert update delete drop alter and or not
+insert update delete drop alter and or not trait impl self
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
@@ -54,7 +54,7 @@ used as names:
 ```
 stored virtual key foreign in by of order limit group ungroup rename
 except join compose transaction begin commit rollback tuple relation
-shape type constraint default desc asc as
+shape type constraint default desc asc as left full derives
 ```
 
 ## 3. Types
@@ -123,7 +123,8 @@ is not `metres(1000)`. Use functions to convert between units.
 
 Types and enums can be generic (§3.5).
 
-**Open:** ordered and ordinal types (Tutorial D's `ORDERED` and `ORDINAL`).
+Tutorial D's `ORDERED` and `ORDINAL` types become traits: `ord` and
+`ordinal` (§3.6).
 
 ### 3.3 Tuple, relation and array types
 
@@ -201,18 +202,16 @@ nulls:
 - The type says whether a value can be missing, and the compiler makes every
   `match` handle `none`.
 
-**Proposal:** sugar to make options pleasant:
+Sugar:
 
 - `T?` as a type means `option<T>`. A `?` after a *name* is the predicate
   convention of §2, and is unrelated.
-- A value of type `T` is accepted where `option<T>` is expected, and becomes
-  `some(value)`. `none` needs no type annotation where the expected type is
-  known.
-- `a ?? b` gives `a`'s value if it is `some`, and otherwise `b`.
+- `a ?? b` gives the value inside `a` if it is `some`, and otherwise `b`.
+- **Proposal:** a value of type `T` is accepted where `option<T>` is
+  expected, and becomes `some(value)`. `none` needs no type annotation where
+  the expected type is known.
 
-**Open:** whether outer joins should exist, returning `option` attributes
-for the missing side. The relational model has no outer join, but `option`
-would make one well-typed.
+Options also make outer joins well-typed (§7.1).
 
 #### Generic functions and bounds
 
@@ -222,17 +221,9 @@ fn first_or<T>(a: T[], fallback: T) -> T { ... }
 fn largest<T: ord>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
-A bound says what a parameter must support. Every type has equality
-(§4), so equality needs no bound. **Proposal:** a small fixed set of
-built-in bounds for version 1:
-
-| Bound | Meaning |
-|---|---|
-| `shape` | The parameter is a shape, not a type. |
-| `ord` | Values have a total order, so `<`, `min` and `max` work. |
-| `num` | Arithmetic works: `+ - * /` and `sum`. |
-
-**Open:** user-defined bounds, which are Rust's traits.
+A bound says what a parameter must support: `shape`, or one or more traits
+(§3.6), as in `<T: ord + num>`. Every type has equality (§4), so equality
+needs no bound.
 
 #### Generic headings
 
@@ -261,6 +252,52 @@ Generic functions are type-checked once, where they are defined. Each call
 site then instantiates them with concrete types and headings. The engine
 only ever sees concrete types and schemas.
 
+### 3.6 Traits
+
+A trait names a set of operators that a type can support. Traits are how
+user-defined operators extend the built-in ones: `<` works on any type that
+implements `ord`, and `+` on any type that implements `num`.
+
+```
+trait ord {
+  fn cmp(a: self, b: self) -> ordering;    // ordering = enum { less, equal, greater }
+}
+
+trait ordinal: ord {
+  fn first() -> self;
+  fn last() -> self;
+  fn next(a: self) -> self?;
+  fn prior(a: self) -> self?;
+}
+
+stored type priority = enum { low, medium, high } derives { ordinal };
+
+impl ord for version {
+  fn cmp(a: self, b: self) -> ordering { ... }
+}
+```
+
+- `impl` gives a trait's operators for a type. `derives` asks for the
+  obvious implementation. For an enum, that orders variants as they are
+  declared. For a restricted type such as `qty`, it reuses the base type's.
+- A restricted type gets no operators from its base type unless it asks.
+  `qty` can derive `ord` and `num`, but a type such as `user_id = i64`
+  should not get arithmetic just because `i64` has it.
+- Trait operators are functions, so they are pure (§10) and can be used in
+  queries, views and constraints.
+- The built-in scalar types implement `ord`, and the numeric types also
+  implement `num`.
+
+| Built-in trait | Gives |
+|---|---|
+| `ord` | `< <= > >=`, `min`, `max`, `order by` |
+| `ordinal` | `first`, `last`, `next`, `prior`, on top of `ord` |
+| `num` | `+ - * /`, unary `-`, `sum`, `avg` |
+
+**Open:** whether `trait` is the right word, or `protocol`. Whether users
+can define their own traits in version 1, or only implement the built-in
+ones. Default implementations, and traits with type parameters.
+
 ## 4. Equality and ordering
 
 Relations are sets, so every type's `=` must be a true equivalence:
@@ -279,8 +316,8 @@ relations and in keys. Keys on floats remain a bad idea, because computed
 values rarely compare equal (`0.1 + 0.2 != 0.3`). **Proposal:** warn when a
 key includes a float attribute.
 
-**Open:** which types are ordered (`<` on scalars), and whether enums are
-ordered by the order their variants are declared.
+A type is ordered when it implements `ord` (§3.6). An enum is ordered only
+if it derives or implements `ord`.
 
 ## 5. Values
 
@@ -360,12 +397,20 @@ planned for version 1.
 | Exclusive union | `a ^ b` | Symmetric difference. |
 | Product | `a * b` | Headings must be disjoint. |
 | Natural join | `a join b`, `join { a, b, c }` | On all common attributes. |
+| Left outer join | `a left join b` | Every tuple of `a`. Each attribute only `b` has becomes optional: `T` becomes `T?`, and is `none` where nothing matched. |
+| Full outer join | `a full join b` | Both sides kept. The attributes only one side has become optional. |
 | Composition | `a compose b`, `compose { a, b, c }` | Join, then drop the common attributes. |
 | Matching (semi-join) | `a =~ b` | |
 | Not matching (anti-join) | `a !~ b` | |
 | Subset, superset | `a <= b`, `a < b`, `a >= b`, `a > b` | A partial order: `not (a < b)` does not imply `a >= b`. |
 | Disjoint union | `disjoint_union(a, b)` | An error if `a` and `b` share a tuple. |
 | Included difference | `included_minus(a, b)` | An error unless `b <= a`. |
+
+Outer joins are not part of the relational model, because the missing side
+would need nulls. Options make them well-typed instead. If an attribute is
+already optional, it becomes `T??`. That keeps "no matching tuple" (`none`)
+distinct from "a match whose value is `none`" (`some(none)`). There is no
+right join: write `b left join a`.
 
 `&` is kept strict on purpose. A join of relations with the same heading *is*
 their intersection, but with static types a heading mismatch should be an
@@ -602,4 +647,5 @@ a transaction open after it returns, so one of the two has to go.
 | `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `relation {} [{}]`, `relation {} []` |
 | read-only and update operators | `fn`, `fn name!` |
-| `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN ORDINAL` | open |
+| `ORDERED`, `ORDINAL` | the traits `ord` and `ordinal` |
+| `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN` | open |
