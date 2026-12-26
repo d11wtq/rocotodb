@@ -66,13 +66,44 @@ shape type constraint default desc asc as left full derives has
 | `bool` | |
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
 | `f32 f64` | NaN is excluded; see §4. |
-| `decimal(p, s)` | Exact decimals, for money. |
+| `decimal<p, s>` | Exact decimals, for money. See below. |
 | `str` | UTF-8 text. |
 | `bytes` | |
 | `date`, `time`, `timestamp`, `duration` | |
 | `uuid` | **Proposal.** Stored as 16 bytes, not as text. |
 
 `f128` is dropped, because Arrow has no 128-bit float.
+
+#### Decimals
+
+`decimal<p, s>` holds numbers of up to `p` digits, `s` of them after the
+point: `decimal<12, 2>` holds up to `9999999999.99`. `p` and `s` are const
+parameters (§3.5), so `decimal<10, 2>` and `decimal<12, 2>` are different
+types.
+
+- `p` is from 1 to 76, and `s` from 0 to `p`. Precision up to 38 is stored
+  as Arrow's `Decimal128`, and above that as `Decimal256`.
+- A literal such as `12.50` takes the expected type. It is an error if it
+  needs more digits than that type has.
+- Arithmetic gives a result type that holds the exact result, as in SQL:
+
+  | Operation | Result scale | Result precision |
+  |---|---|---|
+  | `a + b`, `a - b` | `max(s1, s2)` | `max(p1 - s1, p2 - s2) + max(s1, s2) + 1` |
+  | `a * b` | `s1 + s2` | `p1 + p2` |
+  | `sum` | `s` | `p + 10` |
+
+  The scale never shrinks, so no digits are lost silently. A precision
+  above 76 is capped at 76, and a result that does not fit is a run-time
+  error, as integer overflow is.
+- `x.round(2)` gives scale 2, rounding half away from zero. Its argument
+  must be a constant, because it decides the result type.
+- Widening, to a type with at least as many digits before and after the
+  point, is lossless, so it is one of the standard library's implicit
+  conversions (§3.6). `decimal<10, 2>` and `decimal<12, 4>` can then be
+  compared and added.
+- **Open:** division. The exact result usually has no end (`1 / 3`), so
+  `/` probably needs a scale to round to, as in `a.div(b, 4)`.
 
 **Open:** a `json` type. It is useful, but a large undertaking, and it is
 out of scope for version 1. Notes for when it comes up:
@@ -186,10 +217,29 @@ type shipment_tpl = tuple { ...shipment };
 ### 3.5 Generics
 
 Types, enums and functions take parameters in angle brackets. A parameter
-is either a type or a shape:
+is a type, a shape or a constant:
 
 - `<T>` stands for any type.
 - `<S: shape>` stands for a set of attributes (§3.4).
+- A const parameter is a value fixed at compile time, as in Rust's
+  `[T; N]`. `decimal<p, s>` (§3.1) has two. An argument must be a literal
+  or a `const` (§9), so `decimal<12, 2>` and `decimal<12, SCALE>` are both
+  allowed.
+
+#### Const parameters
+
+Users can supply const arguments, as in `type money = decimal<12, 2>;`, but
+not declare const parameters of their own.
+
+**Deferred:** user-declared const parameters, such as
+`type fixed<const S: u8> = decimal<38, S>`. Declaring them is cheap, since
+monomorphisation handles them as it handles type parameters. Arithmetic on
+them is not: a function over `decimal<p1, s1>` and `decimal<p2, s2>` would
+need result types such as `decimal<p1 + p2, s1 + s2>`, computed from its
+arguments. The built-in operators have these rules built in (§3.1). For
+user code, it needs type-level arithmetic and a way to decide when two
+computed types are equal, which Rust has left unstable for years
+(`generic_const_exprs`).
 
 #### Generic types
 
