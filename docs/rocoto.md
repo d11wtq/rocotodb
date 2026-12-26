@@ -54,7 +54,7 @@ used as names:
 ```
 stored virtual key foreign in by of order limit group ungroup rename
 except join compose transaction begin commit rollback tuple relation
-shape type constraint default desc asc as left full derives
+shape type constraint default desc asc as left full derives has
 ```
 
 ## 3. Types
