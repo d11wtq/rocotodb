@@ -121,8 +121,9 @@ possreps describe the *same* value (`DISTANCE(M := 1000)` equals
 `DISTANCE(KM := 1)`). Two enum variants are different values: `kilometres(1)`
 is not `metres(1000)`. Use functions to convert between units.
 
-**Open:** generic types, such as `type maybe<T> = enum { none, some(T) }`.
-Ordered and ordinal types (Tutorial D's `ORDERED` and `ORDINAL`).
+Types and enums can be generic (§3.5).
+
+**Open:** ordered and ordinal types (Tutorial D's `ORDERED` and `ORDINAL`).
 
 ### 3.3 Tuple, relation and array types
 
@@ -161,9 +162,81 @@ type shipment_tpl = tuple { ...shipment };
 - Naming a shape where a type is expected is an error, which suggests the fix:
   "`shipment` is a shape, not a type; did you mean `tuple shipment`?"
 
-### 3.5 Generic headings
+### 3.5 Generics
 
-Shape variables give row polymorphism: a type that says "at least these
+Types, enums and functions take parameters in angle brackets. A parameter
+is either a type or a shape:
+
+- `<T>` stands for any type.
+- `<S: shape>` stands for a set of attributes (§3.4).
+
+#### Generic types
+
+```
+type pair<T> = tuple { left: T, right: T };
+type tree<T> = enum { leaf(T), node { left: tree<T>, right: tree<T> } };
+```
+
+A stored relvar, constraint or view always uses concrete types, such as
+`relation { email: option<str> }`. A generic type is never stored without
+its arguments.
+
+#### Optional values
+
+`option<T>` is built in: `enum { none, some(T) }`. It is how Rocoto says
+"there may be no value", in place of SQL's `NULL`.
+
+```
+stored let users: relation { id: user_id, email: option<str> } key { id };
+
+users where email is some(e) and e = "a@example.com"
+users { ..., contact: match email { some(e) => e, none => "(none)" } }
+```
+
+Because `option<T>` is an ordinary value, it avoids SQL's problems with
+nulls:
+
+- `none = none` is `true`, so it works in sets, keys and joins. There is no
+  three-valued logic.
+- The type says whether a value can be missing, and the compiler makes every
+  `match` handle `none`.
+
+**Proposal:** sugar to make options pleasant:
+
+- `T?` as a type means `option<T>`. A `?` after a *name* is the predicate
+  convention of §2, and is unrelated.
+- A value of type `T` is accepted where `option<T>` is expected, and becomes
+  `some(value)`. `none` needs no type annotation where the expected type is
+  known.
+- `a ?? b` gives `a`'s value if it is `some`, and otherwise `b`.
+
+**Open:** whether outer joins should exist, returning `option` attributes
+for the missing side. The relational model has no outer join, but `option`
+would make one well-typed.
+
+#### Generic functions and bounds
+
+```
+fn first_or<T>(a: T[], fallback: T) -> T { ... }
+
+fn largest<T: ord>(r: relation { v: T, ... }) -> option<T> { ... }
+```
+
+A bound says what a parameter must support. Every type has equality
+(§4), so equality needs no bound. **Proposal:** a small fixed set of
+built-in bounds for version 1:
+
+| Bound | Meaning |
+|---|---|
+| `shape` | The parameter is a shape, not a type. |
+| `ord` | Values have a total order, so `<`, `min` and `max` work. |
+| `num` | Arithmetic works: `+ - * /` and `sum`. |
+
+**Open:** user-defined bounds, which are Rust's traits.
+
+#### Generic headings
+
+Shape parameters give row polymorphism: a type that says "at least these
 attributes".
 
 ```
@@ -182,9 +255,11 @@ fn big<S: shape>(r: relation { qty: qty, ...S }) -> relation { qty: qty, ...S } 
 - Joining two open headings (`...A` with `...B`) requires `A lacks B`. The
   general case, with shared attributes of equal types, is left out for now.
 
-**Implementation:** generic functions are type-checked once, where they are
-defined, and instantiated at each call site with concrete headings. The
-engine only ever sees concrete schemas.
+#### Implementation
+
+Generic functions are type-checked once, where they are defined. Each call
+site then instantiates them with concrete types and headings. The engine
+only ever sees concrete types and schemas.
 
 ## 4. Equality and ordering
 
