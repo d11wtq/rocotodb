@@ -252,12 +252,29 @@ fn big<S: shape>(r: relation { qty: qty, ...S }) -> relation { qty: qty, ...S } 
   subtype would lose the extra attributes.
 - A bare `...` is an anonymous rest, for when the result does not mention it:
   `relation { sno: sno, ... }`.
-- `where S lacks a, b` guarantees that `S` does not contain `a` or `b`, so a
-  function can add those attributes safely.
-- `...S except { a }` with a shape variable needs `S` to contain `a`.
-  **Open:** a `where S has a` bound to say so, the opposite of `lacks`.
-- Joining two open headings (`...A` with `...B`) requires `A lacks B`. The
-  general case, with shared attributes of equal types, is left out for now.
+- `where` constrains a shape variable with `has`, and `not` negates it.
+  Constraints are joined with `and`:
+
+  ```
+  fn retype<S: shape>(r: relation { ...S }) -> relation { ...S except { qty }, qty: u16 }
+    where S has { qty }
+
+  fn tag<S: shape>(r: relation { ...S }) -> relation { ...S, src: str }
+    where not (S has { src })
+  ```
+
+  - `S has { a, b }` means `S` contains both `a` and `b`. It is needed for
+    `...S except { a }` and for using `a` in the body.
+  - `not (S has { a })` means `S` does not contain `a`. It is needed to add
+    `a` safely.
+  - `not` takes one attribute at a time: write
+    `not (S has { a }) and not (S has { b })`. As a boolean,
+    `not (S has { a, b })` would mean "missing at least one", which tells the
+    checker nothing it can use, so it is an error.
+  - `or` is not allowed, for the same reason.
+- Joining two open headings (`...A` with `...B`) requires that they share no
+  attributes. The general case, with shared attributes of equal types, is
+  left out for now.
 
 #### Implementation
 
