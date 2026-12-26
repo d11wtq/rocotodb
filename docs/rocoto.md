@@ -85,12 +85,14 @@ types.
   as Arrow's `Decimal128`, and above that as `Decimal256`.
 - A literal such as `12.50` takes the expected type. It is an error if it
   needs more digits than that type has.
-- Arithmetic gives a result type that holds the exact result, as in SQL:
+- Addition, subtraction and multiplication give a result type that holds
+  the exact result, as in SQL:
 
   | Operation | Result scale | Result precision |
   |---|---|---|
   | `a + b`, `a - b` | `max(s1, s2)` | `max(p1 - s1, p2 - s2) + max(s1, s2) + 1` |
   | `a * b` | `s1 + s2` | `p1 + p2` |
+  | `a / b` | `max(s1, s2)` | `(p1 - s1) + s2 + max(s1, s2)` |
   | `sum` | `s` | `p + 10` |
 
   The scale never shrinks, so no digits are lost silently. A precision
@@ -102,8 +104,12 @@ types.
   point, is lossless, so it is one of the standard library's implicit
   conversions (§3.6). `decimal<10, 2>` and `decimal<12, 4>` can then be
   compared and added.
-- **Open:** division. The exact result usually has no end (`1 / 3`), so
-  `/` probably needs a scale to round to, as in `a.div(b, 4)`.
+- Division keeps the larger of the two scales and truncates toward zero, as
+  integer division does: `decimal<4, 2>` `1.00 / 3.00` is `0.33`. Integer
+  division is then the case where both scales are 0, so `1 / 3` is `0` and
+  `-7 / 2` is `-3`. The result is deterministic. For more digits, widen an
+  operand first, as in `decimal<12, 6>::from(a) / b`. `round` can only
+  remove digits, not recover them. Division by zero is an error.
 
 **Open:** a `json` type. It is useful, but a large undertaking, and it is
 out of scope for version 1. Notes for when it comes up:
@@ -527,7 +533,8 @@ so nothing is lost, and the parser needs to look only two tokens ahead.
 
 ## 6. Scalar expressions
 
-- **Arithmetic:** `+ - * /` and unary `-`.
+- **Arithmetic:** `+ - * /` and unary `-`. Integer `/` truncates toward
+  zero, as in Rust (§3.1).
 - **Comparison:** `= != < <= > >=`.
 - **Boolean:** `and or not`. **Open:** `xor`, and `equiv` (Tutorial D's name
   for boolean equality, which `=` already covers).
