@@ -536,8 +536,10 @@ so nothing is lost, and the parser needs to look only two tokens ahead.
 - **Arithmetic:** `+ - * /` and unary `-`. Integer `/` truncates toward
   zero, as in Rust (§3.1).
 - **Comparison:** `= != < <= > >=`.
-- **Boolean:** `and or not`. **Open:** `xor`, and `equiv` (Tutorial D's name
-  for boolean equality, which `=` already covers).
+- **Boolean:** `and or not`, and `^` for exclusive or. `^` is also
+  exclusive union of relations (§7.1), and on booleans it means the same
+  thing: true when exactly one side is. Tutorial D's `EQUIV` is just `=` on
+  booleans, so there is no separate operator.
 - **Attribute access:** `t.sno`, on tuples and on structured types (§3.2).
 - **Method calls:** `x.f(args)` means `f(x, args)`, for functions and trait
   operators (§3.6). `t.sno` reads a field and `t.sno()` calls a method, so
