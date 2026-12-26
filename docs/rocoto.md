@@ -244,7 +244,7 @@ fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
 A bound says what a parameter must support: `shape`, or one or more traits
-(§3.6), as in `<T: ordered + num>`. Every type has equality (§4), so equality
+(§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4), so equality
 needs no bound.
 
 #### Generic headings
@@ -297,7 +297,7 @@ only ever sees concrete types and schemas.
 
 A trait names a set of operators that a type can support. Traits are how
 user-defined operators extend the built-in ones: `<` works on any type that
-implements `ordered`, and `+` on any type that implements `num`.
+implements `ordered`, and `+` on any type that implements `numeric`.
 
 ```
 trait ordered {
@@ -325,24 +325,25 @@ impl ordered for version {
   obvious implementation. For an enum, that orders variants as they are
   declared. For a restricted type such as `qty`, it reuses the base type's.
 - A restricted type gets no operators from its base type unless it asks.
-  `qty` can derive `ordered` and `num`, but a type such as `user_id = i64`
+  `qty` can derive `ordered` and `numeric`, but a type such as `user_id = i64`
   should not get arithmetic just because `i64` has it.
 - Trait operators are functions, so they are pure (§10) and can be used in
   queries, views and constraints.
 - The built-in scalar types implement `ordered`, and the numeric types also
-  implement `num`.
+  implement `numeric`.
 
 | Built-in trait | Gives |
 |---|---|
 | `ordered` | `< <= > >=`, `min`, `max`, `order by` |
 | `discrete` | `first`, `last`, `next`, `prev`, on top of `ordered` |
-| `num` | `+ - * /`, unary `-`, `sum`, `avg` |
+| `numeric` | `+ - * /`, unary `-`, `sum`, `avg` |
 | `from<T>` | Conversion from `T`: `qty::from(5)`, or `implicit` (below) |
 
 `discrete` means every value but the last has a definite next one, and every
 value but the first a definite previous one. Integers, dates and enums are
 discrete; floats and strings are ordered but not discrete. The names avoid
-`ord` and `ordinal`, which read as one word and its prefix.
+`ord`, `ordinal` and `num`: the first two read as one word and its prefix,
+and whole words are clearer.
 
 #### Conversions
 
