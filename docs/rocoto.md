@@ -33,8 +33,11 @@ is not decided yet. **Proposal:** marks a suggestion that is not agreed yet.
 - **Strings** use double quotes. `"#{expr}"` interpolates a value.
 - **Comments** are written `// ...`.
 
-**Open:** the drafts use `#` comments in places. One style needs to be
-chosen.
+**Out of scope for now:** regex literals. A `/pattern/` form would make the
+lexer depend on context: after a value, `/` means division, and `//` would
+be both an empty pattern and the start of a comment. A prefixed string such
+as `re"pattern"` would have neither problem, and still marks the value as a
+regex and not a string.
 
 ### Keywords
 
