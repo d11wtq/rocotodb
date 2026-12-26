@@ -132,8 +132,8 @@ is not `metres(1000)`. Use functions to convert between units.
 
 Types and enums can be generic (§3.5).
 
-Tutorial D's `ORDERED` and `ORDINAL` types become traits: `ord` and
-`ordinal` (§3.6).
+Tutorial D's `ORDERED` and `ORDINAL` types become traits: `ordered` and
+`discrete` (§3.6).
 
 ### 3.3 Tuple, relation and array types
 
@@ -240,11 +240,11 @@ Options also make outer joins well-typed (§7.1).
 ```
 fn first_or<T>(a: T[], fallback: T) -> T { ... }
 
-fn largest<T: ord>(r: relation { v: T, ... }) -> option<T> { ... }
+fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
 A bound says what a parameter must support: `shape`, or one or more traits
-(§3.6), as in `<T: ord + num>`. Every type has equality (§4), so equality
+(§3.6), as in `<T: ordered + num>`. Every type has equality (§4), so equality
 needs no bound.
 
 #### Generic headings
@@ -297,26 +297,26 @@ only ever sees concrete types and schemas.
 
 A trait names a set of operators that a type can support. Traits are how
 user-defined operators extend the built-in ones: `<` works on any type that
-implements `ord`, and `+` on any type that implements `num`.
+implements `ordered`, and `+` on any type that implements `num`.
 
 ```
-trait ord {
+trait ordered {
   fn cmp(a: self, b: self) -> ordering;    // ordering = enum { less, equal, greater }
 
   // A default implementation: types that implement `cmp` get it free.
   fn lt(a: self, b: self) -> bool { a.cmp(b) = ordering::less }
 }
 
-trait ordinal: ord {
+trait discrete: ordered {
   fn first() -> self;
   fn last() -> self;
   fn next(a: self) -> self?;
-  fn prior(a: self) -> self?;
+  fn prev(a: self) -> self?;
 }
 
-stored type priority = enum { low, medium, high } derives { ordinal };
+stored type priority = enum { low, medium, high } derives { discrete };
 
-impl ord for version {
+impl ordered for version {
   fn cmp(a: self, b: self) -> ordering { ... }
 }
 ```
@@ -325,19 +325,24 @@ impl ord for version {
   obvious implementation. For an enum, that orders variants as they are
   declared. For a restricted type such as `qty`, it reuses the base type's.
 - A restricted type gets no operators from its base type unless it asks.
-  `qty` can derive `ord` and `num`, but a type such as `user_id = i64`
+  `qty` can derive `ordered` and `num`, but a type such as `user_id = i64`
   should not get arithmetic just because `i64` has it.
 - Trait operators are functions, so they are pure (§10) and can be used in
   queries, views and constraints.
-- The built-in scalar types implement `ord`, and the numeric types also
+- The built-in scalar types implement `ordered`, and the numeric types also
   implement `num`.
 
 | Built-in trait | Gives |
 |---|---|
-| `ord` | `< <= > >=`, `min`, `max`, `order by` |
-| `ordinal` | `first`, `last`, `next`, `prior`, on top of `ord` |
+| `ordered` | `< <= > >=`, `min`, `max`, `order by` |
+| `discrete` | `first`, `last`, `next`, `prev`, on top of `ordered` |
 | `num` | `+ - * /`, unary `-`, `sum`, `avg` |
 | `from<T>` | Conversion from `T`: `qty::from(5)`, or `implicit` (below) |
+
+`discrete` means every value but the last has a definite next one, and every
+value but the first a definite previous one. Integers, dates and enums are
+discrete; floats and strings are ordered but not discrete. The names avoid
+`ord` and `ordinal`, which read as one word and its prefix.
 
 #### Conversions
 
@@ -372,7 +377,7 @@ implicit impl from<i32> for i64 { ... }    // lossless widening
   catch.
 
 - A trait may give default implementations, which an `impl` can replace.
-  `ord` needs only `cmp`, and the rest of `<`, `<=`, `min` and `max` follow.
+  `ordered` needs only `cmp`, and the rest of `<`, `<=`, `min` and `max` follow.
 - Users can implement the built-in traits for their own types.
 - **Deferred:** user-defined traits. The mechanism is cheap, but the rules
   for who may implement which trait for which type are not (Rust's orphan
@@ -390,9 +395,9 @@ protocol.
 Both forms are allowed, as in Rust:
 
 ```
-a.cmp(b)        // method form: shorthand for the next line
-ord::cmp(a, b)  // qualified: the trait name is a namespace, as in Elixir
-cmp(a, b)       // bare, when only one trait in scope defines `cmp`
+a.cmp(b)            // method form: shorthand for the next line
+ordered::cmp(a, b)  // qualified: the trait name is a namespace, as in Elixir
+cmp(a, b)           // bare, when only one trait in scope defines `cmp`
 ```
 
 Where two traits in scope define the same name, the call must be qualified.
@@ -416,8 +421,8 @@ values rarely compare equal (`0.1 + 0.2 != 0.3`). So declaring a key that
 includes a float attribute is allowed but draws a warning. This includes a
 float inside a user type or a tuple-valued attribute.
 
-A type is ordered when it implements `ord` (§3.6). An enum is ordered only
-if it derives or implements `ord`.
+Ordering comes from the `ordered` trait (§3.6). An enum is ordered only if
+it derives or implements `ordered`.
 
 ## 5. Values
 
@@ -755,5 +760,5 @@ a transaction open after it returns, so one of the two has to go.
 | `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `relation {} [{}]`, `relation {} []` |
 | read-only and update operators | `fn`, `fn name!` |
-| `ORDERED`, `ORDINAL` | the traits `ord` and `ordinal` |
+| `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
 | `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN` | open |
