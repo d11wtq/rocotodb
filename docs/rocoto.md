@@ -1,0 +1,509 @@
+# Rocoto language: draft specification
+
+Status: **draft**. Rocoto is the query and programming language for tbd. It
+replaces the PoC's Tutorial D frontend. It follows the relational model as
+*The Third Manifesto* describes it, and borrows syntax from Rust where that
+helps. It is not a superset of Rust.
+
+Each section states the rules decided so far. **Open:** marks a question that
+is not decided yet. **Proposal:** marks a suggestion that is not agreed yet.
+
+## 1. Principles
+
+- **The relational model.** There are no nulls. Relations are sets of tuples.
+  Attributes are unordered and identified by name. Every relvar has at least
+  one key.
+- **Static types.** Every expression has a type known before it runs. The
+  types include algebraic data types (enums) and exhaustive pattern matching.
+- **One language.** Anything valid in a query is valid in the language, and
+  the reverse. A script, a function body and an interactive session use the
+  same syntax.
+- **Composition.** Relational operators take relations and return relations,
+  so queries nest freely. A query is an expression, not a special statement.
+- **Purity in queries.** Code that runs inside a query, a view or a
+  constraint cannot change the database (§10).
+
+## 2. Lexical structure
+
+- **Identifiers** are written in `snake_case`. A name may end in `?` by
+  convention for a predicate (`empty?`). A name ending in `!` marks a
+  procedure (§10), and that ending is enforced.
+- **Raw identifiers:** `r#type` names an attribute or variable `type`
+  despite the keyword.
+- **Strings** use double quotes. `"#{expr}"` interpolates a value.
+- **Comments** are written `// ...`.
+
+**Open:** the drafts use `#` comments in places. One style needs to be
+chosen.
+
+### Keywords
+
+**Reserved** words start statements or expressions:
+
+```
+let fn if else match for while break continue return where is
+insert update delete drop alter and or not
+```
+
+**Contextual** words are special only in one position. Elsewhere they can be
+used as names:
+
+```
+stored virtual key foreign in by of order limit group ungroup rename
+except join compose transaction begin commit rollback tuple relation
+shape type constraint default desc asc as
+```
+
+## 3. Types
+
+### 3.1 Built-in scalar types
+
+| Type | Notes |
+|---|---|
+| `bool` | |
+| `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
+| `f32 f64` | NaN is excluded; see §4. |
+| `decimal(p, s)` | **Proposal:** exact decimals, for money. |
+| `str` | UTF-8 text. |
+| `bytes` | **Proposal.** |
+| `date`, `time`, `timestamp`, `duration` | **Proposal.** |
+
+`f128` is dropped, because Arrow has no 128-bit float.
+
+### 3.2 User-defined types
+
+A type is a base type, optionally restricted by `where`, with an optional
+default. Inside `where`, `self` is the value.
+
+```
+stored type qty = i32 where self >= 0 default qty(0);
+```
+
+An enum is a sum type. A variant has no fields, positional fields
+`name(T, ...)`, or named fields `name { a: T, ... }`. A field can carry its
+own `where`, in which the field's own name refers to its value.
+
+```
+stored type weapon = enum {
+  crossbow(arrow),
+  rifle { caliber: f32 where caliber > 0.0, auto: bool },
+};
+
+stored type distance = enum {
+  kilometres(i32 where self >= 0),
+  metres(f64 where self >= 0.0 and self < 1000.0),
+} default distance::kilometres(0);
+```
+
+Enums replace Tutorial D's POSSREPs, but they mean something different. Two
+possreps describe the *same* value (`DISTANCE(M := 1000)` equals
+`DISTANCE(KM := 1)`). Two enum variants are different values: `kilometres(1)`
+is not `metres(1000)`. Use functions to convert between units.
+
+**Open:** generic types, such as `type maybe<T> = enum { none, some(T) }`.
+Ordered and ordinal types (Tutorial D's `ORDERED` and `ORDINAL`).
+
+### 3.3 Tuple, relation and array types
+
+```
+tuple { sno: sno, sname: name }       // a tuple type
+relation { sno: sno, sname: name }    // a relation type
+i32[]                                 // an array: ordered, repeats allowed
+tuple { n: i32 }[]
+```
+
+- A *heading* is a set of `name: type` pairs, and the order is irrelevant.
+  Tuple and relation types are structural: two with the same heading are the
+  same type.
+- An attribute can have any type, including tuple and relation types, which
+  gives nested relations.
+- `()` is `tuple {}`, the empty tuple.
+- `struct` is not needed: a tuple is already a struct with named, unordered
+  fields.
+- Rust-style positional tuples `(a, b)` are not included.
+
+### 3.4 Shapes
+
+A shape is a named heading. It is not a type: no value has the type
+`shipment`. It is used to build tuple and relation types.
+
+```
+shape shipment = { sno: sno, pno: pno, qty: qty };
+
+type shipment_rel = relation { ...shipment, created_at: timestamp };
+type shipment_tpl = tuple { ...shipment };
+```
+
+- `...s` spreads a shape into a heading.
+- Spreading an attribute name that is already present is an error. A heading
+  is a set, and silently replacing an attribute's type would be surprising.
+- Naming a shape where a type is expected is an error, which suggests the fix:
+  "`shipment` is a shape, not a type; did you mean `tuple shipment`?"
+
+### 3.5 Generic headings
+
+Shape variables give row polymorphism: a type that says "at least these
+attributes".
+
+```
+fn big<S: shape>(r: relation { qty: qty, ...S }) -> relation { qty: qty, ...S } {
+  r where qty > qty(1000)
+}
+```
+
+- `S` stands for whatever other attributes the argument has, and the result
+  type keeps them. This is why a variable is used and not subtyping: a
+  subtype would lose the extra attributes.
+- A bare `...` is an anonymous rest, for when the result does not mention it:
+  `relation { sno: sno, ... }`.
+- `where S lacks a, b` guarantees that `S` does not contain `a` or `b`, so a
+  function can add those attributes safely.
+- Joining two open headings (`...A` with `...B`) requires `A lacks B`. The
+  general case, with shared attributes of equal types, is left out for now.
+
+**Implementation:** generic functions are type-checked once, where they are
+defined, and instantiated at each call site with concrete headings. The
+engine only ever sees concrete schemas.
+
+## 4. Equality and ordering
+
+Relations are sets, so every type's `=` must be a true equivalence:
+reflexive, symmetric and transitive. This affects every attribute, not just
+keys, because removing duplicates compares whole tuples.
+
+**Floats:**
+
+- `f32` and `f64` cannot hold NaN. An operation that would produce NaN is an
+  error, as division by zero is.
+- `-0.0` is stored as `0.0`.
+- Infinities are allowed.
+
+With these rules IEEE equality is an equivalence, so floats can appear in
+relations and in keys. Keys on floats remain a bad idea, because computed
+values rarely compare equal (`0.1 + 0.2 != 0.3`). **Proposal:** warn when a
+key includes a float attribute.
+
+**Open:** which types are ordered (`<` on scalars), and whether enums are
+ordered by the order their variants are declared.
+
+## 5. Values
+
+```
+qty(250)                                  // a type's constructor
+weapon::crossbow(arrow::flint())          // an enum variant
+weapon::rifle { caliber: 7.62, auto: true }
+
+tuple { sno: sno("S1"), status: 20 }      // a tuple
+{ sno: sno("S1"), status: 20 }            // a tuple, `tuple` inferred
+
+relation [ { sno: sno(1) }, { sno: sno(2) } ]   // a relation
+relation { sno: sno } []                       // an empty relation
+[1, 2, 3]                                      // an array
+```
+
+- `[...]` is a relation when the expected type is a relation, as in
+  `insert s [...]` or a `let` with a relation type. Otherwise it is an array.
+- An empty relation needs its heading: `relation { sno: sno } []`.
+- `DEE` is `relation {} [{}]` and `DUM` is `relation {} []`. **Open:**
+  whether to provide names for them.
+- Inside braces, `{ sno, sname }` is shorthand for
+  `{ sno: sno, sname: sname }`, as in Rust and JavaScript.
+
+## 6. Scalar expressions
+
+- **Arithmetic:** `+ - * /` and unary `-`.
+- **Comparison:** `= != < <= > >=`.
+- **Boolean:** `and or not`. **Open:** `xor`, and `equiv` (Tutorial D's name
+  for boolean equality, which `=` already covers).
+- **Attribute access:** `t.sno`.
+
+### 6.1 Conditionals
+
+```
+if status > 20 { "high" } else if status > 10 { "medium" } else { "low" }
+```
+
+### 6.2 Pattern matching
+
+```
+match status {
+  n where n > 20 => "high",
+  n where n > 10 => "medium",
+  _ => "low",
+}
+```
+
+- A match must be exhaustive.
+- A guard is written `where`, not Rust's `if`.
+- Arms use `=>`, and `->` is kept for return types and for `rename` (§7.3).
+- Named fields match with `variant { a, b: 1, ... }`, where `...` stands for
+  the remaining fields.
+
+`x is pattern` tests a match and returns a `bool`. Names it binds are in
+scope to the right of `and`, but not under `or` or `not`, as with Rust's let
+chains:
+
+```
+characters where weapon is weapon::rifle { caliber, auto: true, ... } and caliber > 12.0
+```
+
+**Open:** whether a `where ... is` test should narrow a later `match`, so
+that the excluded arms can be left out. That is flow typing, and it is not
+planned for version 1.
+
+## 7. Relational expressions
+
+### 7.1 Operators
+
+| Operation | Rocoto | Notes |
+|---|---|---|
+| Restriction | `r where p` | |
+| Union | `a \| b` | Headings must be identical. |
+| Intersection | `a & b` | Headings must be identical. It is not a join. |
+| Difference | `a - b` | Headings must be identical. |
+| Exclusive union | `a ^ b` | Symmetric difference. |
+| Product | `a * b` | Headings must be disjoint. |
+| Natural join | `a join b`, `join { a, b, c }` | On all common attributes. |
+| Composition | `a compose b`, `compose { a, b, c }` | Join, then drop the common attributes. |
+| Matching (semi-join) | `a =~ b` | |
+| Not matching (anti-join) | `a !~ b` | |
+| Subset, superset | `a <= b`, `a < b`, `a >= b`, `a > b` | A partial order: `not (a < b)` does not imply `a >= b`. |
+| Disjoint union | `disjoint_union(a, b)` | An error if `a` and `b` share a tuple. |
+| Included difference | `included_minus(a, b)` | An error unless `b <= a`. |
+
+`&` is kept strict on purpose. A join of relations with the same heading *is*
+their intersection, but with static types a heading mismatch should be an
+error, not a silent join.
+
+### 7.2 Projection and extension
+
+One brace form covers projection, extension and removal. Expressions inside
+it are evaluated against the input tuple, which is in scope whole, removed
+attributes included.
+
+```
+s { sno, city }                              // project
+s { ..., doubled: status * 2 }               // extend: `...` keeps every attribute
+s { ... except { status } }                  // all but `status`
+s { ... except { bar }, foo: bar * 2 }       // remove `bar`, add `foo` computed from it
+```
+
+- An added name that already exists in the output is an error. Use `update`
+  to change a value.
+- Removing attributes can make tuples equal, and duplicates are removed.
+- The same form works on a single tuple: `t { sno, sname }`.
+
+### 7.3 Sugar
+
+These are shorthand for the brace form:
+
+| Shorthand | Means |
+|---|---|
+| `r rename { old -> new }` | `r { ... except { old }, new: old }` |
+| wrap | `r { ... except { sno, sname }, supplier: { sno, sname } }` |
+| unwrap | `r { ... except { supplier }, ...supplier }` |
+
+Spreading a tuple value (`...supplier`) adds its attributes. The clash rule
+of §3.4 applies.
+
+**Open:** whether wrap and unwrap need their own keywords.
+
+### 7.4 Grouping and summarizing
+
+```
+sp group items by { sno }      // { sno, items: relation { pno, qty } }
+r ungroup items
+```
+
+`group x by { k }` keeps the attributes `k`, and nests every other attribute
+in a relation-valued attribute named `x`. This is the reverse of Tutorial D's
+`GROUP`, which names the nested attributes.
+
+`summarize` is shorthand for grouping and then extending:
+
+```
+summarize sp by { sno }: { total_quantity: sum(qty) }
+
+// means
+sp group g by { sno } { ... except { g }, total_quantity: sum(g, qty) }
+```
+
+### 7.5 Aggregates
+
+`count(r)`, `sum(r, e)`, `avg(r, e)`, `min(r, e)` and `max(r, e)`, where `e`
+is evaluated for each tuple of `r`. Inside `summarize`, the relation is
+implied: `sum(qty)`.
+
+**Open:** boolean aggregates (`all`, `any`, `exactly`), and n-ary
+`union` and `intersect` over a relation of relations.
+
+### 7.6 Ordering
+
+An ordering is not a relation, so `order by` returns an array:
+
+```
+(summarize sp by { sno }: { total: sum(qty) }) order by { sno desc } limit 10
+// : tuple { sno: sno, total: qty }[]
+```
+
+The engine streams results. There is no separate iterator type.
+
+### 7.7 Extraction
+
+- **Proposal:** `only(r)` returns the single tuple of `r`, and is an error
+  unless `r` has exactly one. This is Tutorial D's `TUPLE FROM`.
+- Attribute access is `t.sno`.
+- Enum components are read by pattern matching, so Tutorial D's `THE_`
+  operators are not needed.
+
+**Open:** division (`DIVIDEBY`), transitive closure (`TCLOSE`) and image
+relations, either as built-in functions or as operators.
+
+## 8. Updates
+
+```
+insert s [ { sno: sno("S6"), sname: name("Brown"), status: 30, city: "Paris" } ];
+insert s other;
+
+delete s where city = "London";
+delete s =~ (s where status < 10);     // delete the tuples that match
+
+update s where city = "London": { status: status + 5 };
+
+s := s where status >= 20;             // relational assignment
+s := s where status >= 20,             // multiple assignment: every right-hand
+sp := sp =~ s;                         // side is evaluated first, then all are assigned
+```
+
+**Open:**
+
+- Strict insert (Tutorial D's `D_INSERT`) and strict delete (`I_DELETE`):
+  perhaps `insert strict` and `delete strict`.
+- The `:` in `update ... : { }` and `summarize ... : { }` is a separator,
+  not `name: value`. It could be replaced by a contextual keyword such as
+  `set`.
+
+## 9. Declarations
+
+`stored` is a prefix, like Rust's `pub`. A stored object is in the catalog
+and is durable. Without `stored`, an object exists only in the current
+script or session.
+
+```
+stored let sp: relation { sno: sno, pno: pno, qty: qty }
+  key { sno, pno }
+  foreign key { sno } in s
+  foreign key { pno } in p
+  = [ { sno: sno(1), pno: pno(2), qty: qty(10) } ];    // optional; empty by default
+
+stored let london_suppliers = virtual (s where city = "London") key { sno };
+
+stored constraint valid_marks = empty?(exam_marks where mark < 0 or mark > 100);
+
+let counter: i32 = 0;
+```
+
+- A relvar can have several keys, and none of them is special.
+- A view (`virtual`) has keys declared in the same way.
+- A view can be updated where the update translates unambiguously into
+  updates of the relvars under it.
+
+### 9.1 Changing and dropping
+
+```
+drop sp;  drop type qty;  drop constraint valid_marks;  drop fn foo;
+
+alter sp add key { sno, pno };
+alter sp drop key { sno, pno };
+alter sp drop foreign key { sno } in s;
+alter sp drop { qty };
+alter sp rename { sno -> supplier_id };
+alter sp add { updated_at: timestamp default now() } {
+  created_at: updated_at,      // optional: initial values for each new attribute, per tuple
+};
+```
+
+Relational assignment cannot change a relvar's type, so changing its
+structure needs `alter`.
+
+**Open:** namespaces, with paths such as `sales::sp`.
+
+## 10. Functions and procedures
+
+There are two kinds of operator.
+
+- **A function, `fn name`,** is pure. It cannot update anything or control
+  transactions. A function can be called anywhere, including in queries,
+  views, constraints and type constraints. Its value is its last expression,
+  or the argument to `return`.
+- **A procedure, `fn name!`,** may update relvars: those it is given as `mut`
+  parameters, and stored relvars it names. A procedure can only be called as
+  a statement, never inside a query. The `!` makes every mutation visible
+  where it is called.
+
+```
+fn total_by_supplier(sp: relation { sno: sno, qty: qty, ... }) -> tuple { sno: sno, total: qty }[] {
+  (summarize sp by { sno }: { total: sum(qty) }) order by { sno desc }
+}
+
+fn remove_supplier!(mut sp: relation { sno: sno, ... }, n: sno) {
+  delete sp where sno = n;
+}
+
+remove_supplier!(sp, sno("S1"));
+```
+
+**Open:**
+
+- Whether procedures can return values.
+- Whether `mut` is the right word for an updatable parameter. An earlier
+  draft used `stored`.
+- Closures, such as `map(a, |t| ...)`: probably only for arrays, since
+  relations already have the brace form.
+- Infix user-defined operators.
+
+## 11. Transactions
+
+```
+begin;  ...  commit;          // or rollback;
+
+transaction {                 // commits at the end of the block;
+  delete x;                   // rolls back if anything inside fails
+  delete y;
+}
+```
+
+- `rollback;` inside a `transaction` block rolls back and leaves the block.
+  `commit;` commits and leaves it.
+- A `transaction` block inside an open transaction is a nested transaction,
+  implemented as a savepoint. **Proposal:** labels, such as
+  `transaction 'outer { ... }`, let a nested block commit or roll back an
+  outer one.
+- **Proposal:** bare `begin`, `commit` and `rollback` are only allowed at the
+  top level of a script or session. Procedures use `transaction` blocks,
+  which nest within the caller's transaction and cannot split it.
+
+**Open:** this conflicts with the earlier idea that a procedure could leave
+a transaction open after it returns, so one of the two has to go.
+
+## 12. Tutorial D coverage
+
+| Tutorial D | Rocoto |
+|---|---|
+| `VAR ... BASE/REAL RELATION ... KEY` | `stored let x: relation {...} key {...}` |
+| `INIT` | `= value` |
+| `VAR ... VIRTUAL` | `virtual (expr) key {...}` |
+| `TYPE ... POSSREP` | `type x = base where ...`, or `enum` (with different meaning, §3.2) |
+| `CONSTRAINT` | `stored constraint x = expr` |
+| `FOREIGN KEY ... REFERENCES` | `foreign key {...} in r` |
+| `UNION INTERSECT MINUS XUNION TIMES` | `\| & - ^ *` |
+| `D_UNION I_MINUS` | `disjoint_union`, `included_minus` |
+| `JOIN COMPOSE` | `join`, `compose` |
+| `MATCHING`, `NOT MATCHING` | `=~`, `!~` |
+| projection, `ALL BUT`, `EXTEND` | `{ a, b }`, `{ ... except {...} }`, `{ ..., x: e }` |
+| `RENAME WRAP UNWRAP` | sugar for the brace form (§7.3) |
+| `SUMMARIZE GROUP UNGROUP` | `summarize` (sugar), `group ... by`, `ungroup` |
+| `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, pattern matching |
+| `TABLE_DEE`, `TABLE_DUM` | `relation {} [{}]`, `relation {} []` |
+| read-only and update operators | `fn`, `fn name!` |
+| `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN ORDINAL` | open |
