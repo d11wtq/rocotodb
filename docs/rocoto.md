@@ -412,8 +412,9 @@ keys, because removing duplicates compares whole tuples.
 
 With these rules IEEE equality is an equivalence, so floats can appear in
 relations and in keys. Keys on floats remain a bad idea, because computed
-values rarely compare equal (`0.1 + 0.2 != 0.3`). **Proposal:** warn when a
-key includes a float attribute.
+values rarely compare equal (`0.1 + 0.2 != 0.3`). So declaring a key that
+includes a float attribute is allowed but draws a warning. This includes a
+float inside a user type or a tuple-valued attribute.
 
 A type is ordered when it implements `ord` (§3.6). An enum is ordered only
 if it derives or implements `ord`.
