@@ -44,7 +44,7 @@ regex and not a string.
 **Reserved** words start statements or expressions:
 
 ```
-let fn if else match for while break continue return where is
+let const fn if else match for while break continue return where is
 insert update delete drop alter and or not trait impl self implicit
 ```
 
@@ -447,13 +447,33 @@ relation { sno: sno } []                       // an empty relation
   is `relation {} [{}]`, which has one tuple, and `DUM` is
   `relation {} []`, which has none. They act as true and false for
   relations: `r join DEE` is `r`, and `r join DUM` is empty.
-- **Proposal:** `DEE` and `DUM` are constants, not virtual relvars. A
-  relvar is a variable in the catalog that can be dropped, renamed and
-  granted. These are fixed values, like `true` and `false`, and the same in
-  every database. The upper-case names follow Rust's convention for
-  constants.
-- Inside braces, `{ sno, sname }` is shorthand for
-  `{ sno: sno, sname: sname }`, as in Rust and JavaScript.
+- `DEE` and `DUM` are constants (§9), not virtual relvars. A relvar is a
+  variable in the catalog that can be dropped, renamed and granted. These
+  are fixed values, like `true` and `false`, and the same in every
+  database.
+
+#### Punning
+
+**Proposal:** in every brace form, a bare name `a` means `a: a`. There is
+one rule, not one per construct:
+
+| Form | Written | Means |
+|---|---|---|
+| Tuple literal | `{ sno, status: 20 }` | `{ sno: sno, status: 20 }`, from names in scope |
+| Projection (§7.2) | `s { sno, city }` | `s { sno: sno, city: city }`, from the input tuple |
+| Wrap (§7.3) | `supplier: { sno, sname }` | `supplier: { sno: sno, sname: sname }` |
+| Pattern (§6.2) | `{ sno, status: 20, ... }` | binds `sno`, and tests `status = 20` |
+
+Projection is then not a special case: it builds a new tuple from the input
+tuple's attributes, which are in scope. `...` lines up too. In a value it
+keeps the remaining attributes. In a pattern it ignores them, and `...rest`
+binds them as a tuple, the reverse of spreading `...rest` into a value.
+
+Ruby writes the pun `sno:`, because a bare `{ sno }` there is a block. In
+Rocoto a `{` in expression position starts a tuple when it is followed by
+`}`, by a name and then `,`, `:` or `}`, or by `...`. Otherwise it starts a
+block. A block whose only content is a name gains nothing from the braces,
+so nothing is lost, and the parser needs to look only two tokens ahead.
 
 ## 6. Scalar expressions
 
@@ -488,8 +508,9 @@ match status {
 - A match must be exhaustive.
 - A guard is written `where`, not Rust's `if`.
 - Arms use `=>`, and `->` is kept for return types and for `rename` (§7.3).
-- Named fields match with `variant { a, b: 1, ... }`, where `...` stands for
-  the remaining fields.
+- Named fields match with `variant { a, b: 1, ... }`, and tuples with
+  `{ a, b: 1, ... }`. A bare name binds the field of that name (§5,
+  punning), and `...` stands for the remaining fields.
 
 `x is pattern` tests a match and returns a `bool`. Names it binds are in
 scope to the right of `and`, but not under `or` or `not`, as with Rust's let
@@ -663,7 +684,17 @@ stored let london_suppliers = virtual (s where city = "London") key { sno };
 stored constraint valid_marks = empty?(exam_marks where mark < 0 or mark > 100);
 
 let counter: i32 = 0;
+
+const MAX_MARK: i32 = 100;
+stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { city: "Paris" } ];
 ```
+
+- `const` names a value fixed when it is declared. Its expression must be
+  evaluable then: literals, constructors, other constants and functions
+  (§10), but no relvars. It cannot be assigned, and `stored const` puts it
+  in the catalog, where it is dropped like any other object.
+- By convention constant names are upper case, as in Rust. The standard library declares
+  `const DEE = relation {} [{}];` and `const DUM = relation {} [];` (§5).
 
 - A relvar can have several keys, and none of them is special.
 - A view (`virtual`) has keys declared in the same way.
