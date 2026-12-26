@@ -45,7 +45,7 @@ regex and not a string.
 
 ```
 let fn if else match for while break continue return where is
-insert update delete drop alter and or not trait impl self
+insert update delete drop alter and or not trait impl self implicit
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
@@ -218,9 +218,11 @@ Sugar:
 - `T?` as a type means `option<T>`. A `?` after a *name* is the predicate
   convention of §2, and is unrelated.
 - `a ?? b` gives the value inside `a` if it is `some`, and otherwise `b`.
-- **Proposal:** a value of type `T` is accepted where `option<T>` is
-  expected, and becomes `some(value)`. `none` needs no type annotation where
-  the expected type is known.
+- A value of type `T` is accepted where `option<T>` is expected, and
+  becomes `some(value)`. This is not special-cased: it is the standard
+  library's `implicit impl<T> from<T> for option<T>` (§3.6).
+- `none` needs no type annotation where the expected type is known. That is
+  ordinary type inference, not a conversion.
 
 Options also make outer joins well-typed (§7.1).
 
@@ -323,10 +325,43 @@ impl ord for version {
 | `ord` | `< <= > >=`, `min`, `max`, `order by` |
 | `ordinal` | `first`, `last`, `next`, `prior`, on top of `ord` |
 | `num` | `+ - * /`, unary `-`, `sum`, `avg` |
+| `from<T>` | Conversion from `T`: `qty::from(5)`, or `implicit` (below) |
+
+#### Conversions
+
+`from<T>` is a trait with a type parameter, as in Rust:
+
+```
+trait from<T> {
+  fn from(v: T) -> self;
+}
+
+impl from<i32> for qty { fn from(v: i32) -> qty { qty(v) } }
+```
+
+A conversion is explicit by default. `qty::from(5)` is fine, but passing `5`
+where a `qty` is expected is still a type error, so nominal types keep
+their meaning. An `implicit impl` is also applied wherever its source type
+is given and its target type is expected:
+
+```
+implicit impl<T> from<T> for option<T> { fn from(v: T) -> T? { some(v) } }
+implicit impl from<i32> for i64 { ... }    // lossless widening
+```
+
+- An implicit conversion is applied only where the expected type is already
+  known, and only one step at a time. So `5` where `i32??` is expected is an
+  error. Write `some(5)`, and that `some` then converts.
+- An implicit conversion must be lossless and must never fail.
+- **Proposal:** in version 1, only the standard library declares implicit
+  conversions: `T` to `T?`, and widening between numeric types. If users
+  could, a user-written `implicit from<i64> for user_id` would let any
+  integer pass as a user id, which is the mistake nominal types exist to
+  catch.
 
 **Open:** whether `trait` is the right word, or `protocol`. Whether users
 can define their own traits in version 1, or only implement the built-in
-ones. Default implementations, and traits with type parameters.
+ones. Default implementations.
 
 ## 4. Equality and ordering
 
