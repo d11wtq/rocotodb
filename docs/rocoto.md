@@ -158,8 +158,19 @@ type shipment_tpl = tuple { ...shipment };
 ```
 
 - `...s` spreads a shape into a heading.
+- `...s except { a, b }` spreads all of `s` but `a` and `b`. Naming an
+  attribute that `s` does not have is an error, so a typo is not silently
+  ignored.
 - Spreading an attribute name that is already present is an error. A heading
   is a set, and silently replacing an attribute's type would be surprising.
+  To replace an attribute, say so with `except`:
+
+  ```
+  type small_shipment = relation { ...shipment except { qty }, qty: u16 };
+  ```
+
+  This is the same form as projection on values (§7.2), applied to
+  headings.
 - Naming a shape where a type is expected is an error, which suggests the fix:
   "`shipment` is a shape, not a type; did you mean `tuple shipment`?"
 
@@ -243,6 +254,8 @@ fn big<S: shape>(r: relation { qty: qty, ...S }) -> relation { qty: qty, ...S } 
   `relation { sno: sno, ... }`.
 - `where S lacks a, b` guarantees that `S` does not contain `a` or `b`, so a
   function can add those attributes safely.
+- `...S except { a }` with a shape variable needs `S` to contain `a`.
+  **Open:** a `where S has a` bound to say so, the opposite of `lacks`.
 - Joining two open headings (`...A` with `...B`) requires `A lacks B`. The
   general case, with shared attributes of equal types, is left out for now.
 
