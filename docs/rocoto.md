@@ -66,12 +66,30 @@ shape type constraint default desc asc as
 | `bool` | |
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
 | `f32 f64` | NaN is excluded; see §4. |
-| `decimal(p, s)` | **Proposal:** exact decimals, for money. |
+| `decimal(p, s)` | Exact decimals, for money. |
 | `str` | UTF-8 text. |
-| `bytes` | **Proposal.** |
-| `date`, `time`, `timestamp`, `duration` | **Proposal.** |
+| `bytes` | |
+| `date`, `time`, `timestamp`, `duration` | |
+| `uuid` | **Proposal.** Stored as 16 bytes, not as text. |
 
 `f128` is dropped, because Arrow has no 128-bit float.
+
+**Open:** a `json` type. It is useful, but a large undertaking, and it is
+out of scope for version 1. Notes for when it comes up:
+
+- **Storage:** documents would be stored as compact structured data, like
+  Postgres's `jsonb`, not as text, so they can be queried without being
+  parsed again.
+- **Equality:** this needs a canonical form, because relations are sets.
+  Two documents that differ only in key order or number spelling (`1.0`
+  and `1`) must be equal.
+- **`null`:** JSON's `null` is a value inside a document, not a missing
+  value, so it does not conflict with the rule of no nulls.
+- **Querying:** a jq-style language, for example through the `jaq` crate,
+  could provide path and filter expressions.
+- **Static typing:** results of such queries are `json`, and turning them
+  into typed values is a checked conversion that can fail. Pattern matching
+  on `json` values may be the natural way to do that.
 
 ### 3.2 User-defined types
 
