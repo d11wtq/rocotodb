@@ -443,8 +443,15 @@ relation { sno: sno } []                       // an empty relation
 - `[...]` is a relation when the expected type is a relation, as in
   `insert s [...]` or a `let` with a relation type. Otherwise it is an array.
 - An empty relation needs its heading: `relation { sno: sno } []`.
-- `DEE` is `relation {} [{}]` and `DUM` is `relation {} []`. **Open:**
-  whether to provide names for them.
+- The standard library names the two relations with no attributes: `DEE`
+  is `relation {} [{}]`, which has one tuple, and `DUM` is
+  `relation {} []`, which has none. They act as true and false for
+  relations: `r join DEE` is `r`, and `r join DUM` is empty.
+- **Proposal:** `DEE` and `DUM` are constants, not virtual relvars. A
+  relvar is a variable in the catalog that can be dropped, renamed and
+  granted. These are fixed values, like `true` and `false`, and the same in
+  every database. The upper-case names follow Rust's convention for
+  constants.
 - Inside braces, `{ sno, sname }` is shorthand for
   `{ sno: sno, sname: sname }`, as in Rust and JavaScript.
 
@@ -759,7 +766,7 @@ a transaction open after it returns, so one of the two has to go.
 | `RENAME WRAP UNWRAP` | sugar for the brace form (§7.3) |
 | `SUMMARIZE GROUP UNGROUP` | `summarize` (sugar), `group ... by`, `ungroup` |
 | `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
-| `TABLE_DEE`, `TABLE_DUM` | `relation {} [{}]`, `relation {} []` |
+| `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
 | read-only and update operators | `fn`, `fn name!` |
 | `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
 | `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN` | open |
