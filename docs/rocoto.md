@@ -98,7 +98,16 @@ default. Inside `where`, `self` is the value.
 
 ```
 stored type qty = i32 where self >= 0 default qty(0);
+
+stored type address = tuple { street: str, postcode: str }
+  where self.postcode.len() = 4;
 ```
+
+A type's structure is public. `a.street` reads a component of an `address`,
+which is what Tutorial D's `THE_STREET(a)` does. *The Third Manifesto* hides
+only the physical representation, and in Rocoto the engine chooses that, so
+there is nothing else to hide. A type over a base type such as `i32` has no
+field to name, and its value is read with a conversion: `i32::from(q)`.
 
 An enum is a sum type. A variant has no fields, positional fields
 `name(T, ...)`, or named fields `name { a: T, ... }`. A field can carry its
@@ -293,6 +302,9 @@ implements `ord`, and `+` on any type that implements `num`.
 ```
 trait ord {
   fn cmp(a: self, b: self) -> ordering;    // ordering = enum { less, equal, greater }
+
+  // A default implementation: types that implement `cmp` get it free.
+  fn lt(a: self, b: self) -> bool { a.cmp(b) = ordering::less }
 }
 
 trait ordinal: ord {
@@ -359,9 +371,31 @@ implicit impl from<i32> for i64 { ... }    // lossless widening
   integer pass as a user id, which is the mistake nominal types exist to
   catch.
 
-**Open:** whether `trait` is the right word, or `protocol`. Whether users
-can define their own traits in version 1, or only implement the built-in
-ones. Default implementations.
+- A trait may give default implementations, which an `impl` can replace.
+  `ord` needs only `cmp`, and the rest of `<`, `<=`, `min` and `max` follow.
+- Users can implement the built-in traits for their own types.
+- **Deferred:** user-defined traits. The mechanism is cheap, but the rules
+  for who may implement which trait for which type are not (Rust's orphan
+  rule). Traits and impls are stored objects that can sit in different
+  namespaces under different owners. This waits for namespaces and
+  privileges.
+
+The word is `trait`. Rocoto chooses an implementation at compile time, by
+argument type or by expected result type (`qty::from(5)`,
+`priority::first()`), as Rust does. Swift and Elixir call the same idea a
+protocol.
+
+#### Calling trait operators
+
+Both forms are allowed, as in Rust:
+
+```
+a.cmp(b)        // method form: shorthand for the next line
+ord::cmp(a, b)  // qualified: the trait name is a namespace, as in Elixir
+cmp(a, b)       // bare, when only one trait in scope defines `cmp`
+```
+
+Where two traits in scope define the same name, the call must be qualified.
 
 ## 4. Equality and ordering
 
@@ -413,7 +447,13 @@ relation { sno: sno } []                       // an empty relation
 - **Comparison:** `= != < <= > >=`.
 - **Boolean:** `and or not`. **Open:** `xor`, and `equiv` (Tutorial D's name
   for boolean equality, which `=` already covers).
-- **Attribute access:** `t.sno`.
+- **Attribute access:** `t.sno`, on tuples and on structured types (§3.2).
+- **Method calls:** `x.f(args)` means `f(x, args)`, for functions and trait
+  operators (§3.6). `t.sno` reads a field and `t.sno()` calls a method, so
+  the parentheses tell them apart even when the names are the same.
+- Relational operators are not methods. A query is written
+  `s join sp where qty > 100`, never `s.join(sp).where(...)`, so there is
+  one way to write it.
 
 ### 6.1 Conditionals
 
@@ -558,9 +598,11 @@ The engine streams results. There is no separate iterator type.
 
 - **Proposal:** `only(r)` returns the single tuple of `r`, and is an error
   unless `r` has exactly one. This is Tutorial D's `TUPLE FROM`.
-- Attribute access is `t.sno`.
-- Enum components are read by pattern matching, so Tutorial D's `THE_`
-  operators are not needed.
+- Attribute access is `t.sno`, and the components of a structured type are
+  read the same way (`a.street`), so Tutorial D's `THE_` operators are not
+  needed.
+- Enum fields are read by pattern matching. `w.caliber` is an error on a
+  `weapon`, because only one of its variants has that field.
 
 **Open:** division (`DIVIDEBY`), transitive closure (`TCLOSE`) and image
 relations, either as built-in functions or as operators.
@@ -709,7 +751,7 @@ a transaction open after it returns, so one of the two has to go.
 | projection, `ALL BUT`, `EXTEND` | `{ a, b }`, `{ ... except {...} }`, `{ ..., x: e }` |
 | `RENAME WRAP UNWRAP` | sugar for the brace form (§7.3) |
 | `SUMMARIZE GROUP UNGROUP` | `summarize` (sugar), `group ... by`, `ungroup` |
-| `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, pattern matching |
+| `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `relation {} [{}]`, `relation {} []` |
 | read-only and update operators | `fn`, `fn name!` |
 | `ORDERED`, `ORDINAL` | the traits `ord` and `ordinal` |
