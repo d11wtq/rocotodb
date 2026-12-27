@@ -53,8 +53,9 @@ used as names:
 
 ```
 stored virtual key foreign in by of order limit group ungroup rename
-except join compose transaction begin commit rollback tuple relation
-shape type constraint default desc asc as left full derives has set
+except join compose union intersect transaction begin commit rollback
+tuple relation shape type constraint default desc asc as left full derives
+has set
 ```
 
 ## 3. Types
@@ -624,8 +625,8 @@ planned for version 1.
 | Operation | Rocoto | Notes |
 |---|---|---|
 | Restriction | `r where p` | |
-| Union | `a \| b` | Headings must be identical. |
-| Intersection | `a & b` | Headings must be identical. It is not a join. |
+| Union | `a \| b`, `union { a, b, c }` | Headings must be identical. |
+| Intersection | `a & b`, `intersect { a, b, c }` | Headings must be identical. It is not a join. |
 | Difference | `a - b` | Headings must be identical. |
 | Exclusive union | `a ^ b` | Symmetric difference. |
 | Product | `a * b` | Headings must be disjoint. |
@@ -780,8 +781,26 @@ and otherwise sorts, spilling to disk when memory runs out.
 `approx_percentile(r, e, p)` keeps a small fixed-size sketch instead
 (t-digest), which is an ordinary `aggregate` and merges in parallel.
 
-**Open:** boolean aggregates (`all`, `any`, `exactly`), and n-ary
-`union` and `intersect` over a relation of relations.
+#### Boolean aggregates
+
+`all(r, e)` is true when `e` holds for every tuple of `r`, and `any(r, e)`
+when it holds for at least one. `all` of an empty relation is `true`, and
+`any` of one is `false`. Tutorial D's `EXACTLY(n, r, e)` is
+`count(r where e) = n`, so it has no name of its own.
+
+#### Relations of relations
+
+`union(r, e)` and `intersect(r, e)` combine a relation-valued `e` across
+the tuples of `r`, as `sum` combines numbers:
+
+```
+union(sp group items by { sno }, items)    // every { pno, qty }, from all groups
+```
+
+`union` of an empty relation is the empty relation of `e`'s type.
+`intersect` of one would be every possible tuple of that type, which cannot
+be built, so `intersect` returns `relation { ... }?`, and `none` for an
+empty relation.
 
 ### 7.6 Ordering
 
