@@ -425,6 +425,7 @@ impl ordered for version {
 | `discrete` | `first`, `last`, `next`, `prev`, on top of `ordered` |
 | `numeric` | `+ - * /`, unary `-`, `sum`, `avg` |
 | `from<T>` | Conversion from `T`: `qty::from(5)`, or `implicit` (below) |
+| `aggregate<T, R>` | An accumulator over values of `T`, giving `R`: `sum`, `avg`, `mean::over(r, e)` (§7.5) |
 
 `discrete` means every value but the last has a definite next one, and every
 value but the first a definite previous one. Integers, dates and enums are
