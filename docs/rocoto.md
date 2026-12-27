@@ -190,9 +190,10 @@ match status { pending => 0, shipped => 1, delivered => 2 }
   the expected type.
 - In a pattern, a bare name that is a variant of the matched type is that
   variant. Any other bare name binds a new variable. Rust has the same rule,
-  and a misspelt variant there silently becomes a catch-all. In Rocoto the
-  exhaustiveness check catches that, because the arms after it can never
-  match, and that is an error.
+  and a misspelt variant there silently becomes a catch-all. In Rocoto an
+  arm that can never match is an error, which catches the typo when arms
+  follow it. When it is the last arm, its binding is unused, and that draws
+  a warning, which names the closest variant.
 - Rust's leading `::` means the crate root, and Swift's leading `.` means a
   member of the expected type. Neither fits Rocoto, where `::` is a path and
   `.` reads a field.
