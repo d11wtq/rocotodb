@@ -707,6 +707,52 @@ sp group g by { sno } { ... except { g }, total_quantity: sum(g, qty) }
 is evaluated for each tuple of `r`. Inside `summarize`, the relation is
 implied: `sum(qty)`.
 
+- `e` is a function of the tuple. `sum(sp, qty * price)` is shorthand for
+  `sum(sp, |t| t.qty * t.price)`: where a parameter's type is a function of
+  a tuple, a bare expression can be given, with the tuple's attributes in
+  scope, as in the brace form (§7.2).
+- Function types such as `fn(tuple { ...S }) -> T` are allowed only as
+  parameter types. They cannot appear in a heading, because functions
+  cannot be compared for equality (§4).
+- `sum` and `count` of an empty relation are `0`. `avg`, `min` and `max` of
+  one have no value, so they return `T?`.
+
+#### The `aggregate` trait
+
+An aggregate is an accumulator. The engine computes it in parallel over
+parts of a relation and then merges the parts, so it is not a loop over the
+tuples in order.
+
+```
+trait aggregate<T, R> {
+  fn init() -> self;
+  fn step(acc: self, v: T) -> self;        // fold in one value
+  fn merge(a: self, b: self) -> self;      // combine two partial results
+  fn finish(acc: self) -> R;
+
+  // Given: `mean::over(sp, qty)`
+  fn over<S: shape>(r: relation { ...S }, f: fn(tuple { ...S }) -> T) -> R { ... }
+}
+
+type mean = tuple { total: f64, n: f64 };
+
+impl aggregate<f64, f64?> for mean {
+  fn init() -> mean { { total: 0.0, n: 0.0 } }
+  fn step(acc: mean, v: f64) -> mean { { total: acc.total + v, n: acc.n + 1.0 } }
+  fn merge(a: mean, b: mean) -> mean { { total: a.total + b.total, n: a.n + b.n } }
+  fn finish(acc: mean) -> f64? { if acc.n = 0.0 { none } else { acc.total / acc.n } }
+}
+```
+
+- The built-in aggregates are implemented this way in the standard
+  library, and users can implement `aggregate` for their own types (§3.6).
+- A relation has no order, so the result must not depend on one: `step`
+  and `merge` must give the same result whatever order values arrive in.
+  The compiler cannot check this, so it is the implementer's promise.
+  Floating-point addition keeps it only approximately.
+- The trait maps directly onto the engine's own accumulators, so a
+  user-defined aggregate runs in parallel like a built-in one.
+
 **Open:** boolean aggregates (`all`, `any`, `exactly`), and n-ary
 `union` and `intersect` over a relation of relations.
 
