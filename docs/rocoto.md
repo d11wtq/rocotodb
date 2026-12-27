@@ -54,7 +54,7 @@ used as names:
 ```
 stored virtual key foreign in by of order limit group ungroup rename
 except join compose transaction begin commit rollback tuple relation
-shape type constraint default desc asc as left full derives has
+shape type constraint default desc asc as left full derives has set
 ```
 
 ## 3. Types
@@ -743,7 +743,8 @@ insert s other;
 delete s where city = "London";
 delete s =~ (s where status < 10);     // delete the tuples that match
 
-update s where city = "London": { status: status + 5 };
+update s where city = "London" set { status: status + 5 };
+update s set { status: 0 };           // every tuple
 
 s := s where status >= 20;             // relational assignment
 s := s where status >= 20,             // multiple assignment: every right-hand
@@ -754,9 +755,9 @@ sp := sp =~ s;                         // side is evaluated first, then all are 
 
 - Strict insert (Tutorial D's `D_INSERT`) and strict delete (`I_DELETE`):
   perhaps `insert strict` and `delete strict`.
-- The `:` in `update ... : { }` and `summarize ... : { }` is a separator,
-  not `name: value`. It could be replaced by a contextual keyword such as
-  `set`.
+- The separator in `summarize ... : { }` (§7.4). `update` uses `set`,
+  because without it `where city = "London" { ... }` would parse as the
+  brace form applied to `"London"`.
 
 ## 9. Declarations
 
