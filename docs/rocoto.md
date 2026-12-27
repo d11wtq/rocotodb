@@ -917,8 +917,9 @@ There are two kinds of operator.
 
 - **A function, `fn name`,** is pure. It cannot update anything or control
   transactions. A function can be called anywhere, including in queries,
-  views, constraints and type constraints. Its value is its last expression,
-  or the argument to `return`.
+  views, constraints and type constraints, except that one that reads the
+  clock cannot be used in a constraint (§10.1). Its value is its last
+  expression, or the argument to `return`.
 - **A procedure, `fn name!`,** may update relvars: those it is given as `mut`
   parameters, and stored relvars it names. A procedure can only be called as
   a statement, never inside a query. The `!` makes every mutation visible
@@ -941,9 +942,37 @@ remove_supplier!(sp, sno("S1"));
 - Whether procedures can return values.
 - Whether `mut` is the right word for an updatable parameter. An earlier
   draft used `stored`.
-- Closures, such as `map(a, |t| ...)`: probably only for arrays, since
-  relations already have the brace form.
+- Closures beyond parameters, such as `map(a, |t| ...)`. Aggregates
+  already take a function of the tuple (§7.5).
 - Infix user-defined operators.
+
+### 10.1 Time and randomness
+
+`now()` returns the time the transaction started. Every call in a
+transaction gives the same value, for every tuple and every statement, as
+Postgres's `now()` does. So it is a fixed input to the transaction, not a
+changing value, and `deliveries where dispatch_at > now()` is deterministic.
+Two statements in one transaction agree about what "now" is.
+
+Values that differ on every call, such as `uuid::v7()` and `random()`, are
+another matter.
+
+| Where | `now()` | `uuid::v7()`, `random()` |
+|---|---|---|
+| Queries and functions | Yes | No |
+| Views | Yes: a view such as `overdue` changes as time passes | No |
+| Defaults | Yes, evaluated when the tuple is inserted | Yes |
+| Procedures | Yes | Yes |
+| Constraints and type `where` | No | No |
+| `const` | No | No |
+
+- A constraint cannot read the clock, because one that held at commit
+  could become false later with no update, just because time passed. This
+  includes a function that calls `now()`, however indirectly. The compiler
+  tracks this.
+- `uuid::v7()` and `random()` would make a function return different
+  results for the same arguments, so they are only allowed where effects
+  already are.
 
 ## 11. Transactions
 
