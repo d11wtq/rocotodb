@@ -151,6 +151,8 @@ An enum is a sum type. A variant has no fields, positional fields
 own `where`, in which the field's own name refers to its value.
 
 ```
+stored type arrow = enum { flint, steel };
+
 stored type weapon = enum {
   crossbow(arrow),
   rifle { caliber: f32 where caliber > 0.0, auto: bool },
@@ -166,6 +168,10 @@ Enums replace Tutorial D's POSSREPs, but they mean something different. Two
 possreps describe the *same* value (`DISTANCE(M := 1000)` equals
 `DISTANCE(KM := 1)`). Two enum variants are different values: `kilometres(1)`
 is not `metres(1000)`. Use functions to convert between units.
+
+A variant with no fields is a value by itself, written without parentheses,
+as in Rust: `arrow::flint`, `priority::high`. `arrow::flint()` is an error,
+because there are no fields to give. Patterns are written the same way.
 
 Types and enums can be generic (§3.5).
 
@@ -486,7 +492,8 @@ it derives or implements `ordered`.
 
 ```
 qty(250)                                  // a type's constructor
-weapon::crossbow(arrow::flint())          // an enum variant
+arrow::flint                              // an enum variant with no fields
+weapon::crossbow(arrow::flint)            // an enum variant with a field
 weapon::rifle { caliber: 7.62, auto: true }
 
 tuple { sno: sno("S1"), status: 20 }      // a tuple
