@@ -550,7 +550,7 @@ one rule, not one per construct:
 |---|---|---|
 | Tuple literal | `{ sno, status: 20 }` | `{ sno: sno, status: 20 }`, from names in scope |
 | Projection (§7.2) | `s { sno, city }` | `s { sno: sno, city: city }`, from the input tuple |
-| Wrap (§7.3) | `supplier: { sno, sname }` | `supplier: { sno: sno, sname: sname }` |
+| Nesting (§7.3) | `supplier: { sno, sname }` | `supplier: { sno: sno, sname: sname }` |
 | Pattern (§6.2) | `{ sno, status: 20, ... }` | binds `sno`, and tests `status = 20` |
 
 Projection is then not a special case: it builds a new tuple from the input
@@ -668,18 +668,18 @@ s { ... except { bar }, foo: bar * 2 }       // remove `bar`, add `foo` computed
 
 ### 7.3 Sugar
 
-These are shorthand for the brace form:
+`r rename { old -> new }` is shorthand for `r { ... except { old }, new: old }`.
 
-| Shorthand | Means |
-|---|---|
-| `r rename { old -> new }` | `r { ... except { old }, new: old }` |
-| wrap | `r { ... except { sno, sname }, supplier: { sno, sname } }` |
-| unwrap | `r { ... except { supplier }, ...supplier }` |
+Tutorial D's `WRAP` and `UNWRAP` have no keywords. They are rarely used, and
+the brace form already says them:
+
+```
+r { ... except { sno, sname }, supplier: { sno, sname } }   // wrap
+r { ... except { supplier }, ...supplier }                  // unwrap
+```
 
 Spreading a tuple value (`...supplier`) adds its attributes. The clash rule
 of §3.4 applies.
-
-**Open:** whether wrap and unwrap need their own keywords.
 
 ### 7.4 Grouping and summarizing
 
@@ -886,7 +886,8 @@ a transaction open after it returns, so one of the two has to go.
 | `JOIN COMPOSE` | `join`, `compose` |
 | `MATCHING`, `NOT MATCHING` | `=~`, `!~` |
 | projection, `ALL BUT`, `EXTEND` | `{ a, b }`, `{ ... except {...} }`, `{ ..., x: e }` |
-| `RENAME WRAP UNWRAP` | sugar for the brace form (§7.3) |
+| `RENAME` | `rename`, sugar for the brace form (§7.3) |
+| `WRAP UNWRAP` | the brace form, with no keywords (§7.3) |
 | `SUMMARIZE GROUP UNGROUP` | `summarize` (sugar), `group ... by`, `ungroup` |
 | `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
