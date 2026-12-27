@@ -427,8 +427,9 @@ implicit impl from<i32> for i64 { ... }    // lossless widening
   known, and only one step at a time. So `5` where `i32??` is expected is an
   error. Write `some(5)`, and that `some` then converts.
 - An implicit conversion must be lossless and must never fail.
-- **Proposal:** in version 1, only the standard library declares implicit
-  conversions: `T` to `T?`, and widening between numeric types. If users
+- In version 1, only the standard library declares implicit conversions:
+  `T` to `T?`, and widening between numeric types, decimals included
+  (§3.1). `implicit` in user code is an error. If users
   could, a user-written `implicit from<i64> for user_id` would let any
   integer pass as a user id, which is the mistake nominal types exist to
   catch.
