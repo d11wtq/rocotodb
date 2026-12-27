@@ -682,7 +682,7 @@ r { ... except { supplier }, ...supplier }                  // unwrap
 Spreading a tuple value (`...supplier`) adds its attributes. The clash rule
 of §3.4 applies.
 
-### 7.4 Grouping and summarizing
+### 7.4 Grouping
 
 ```
 sp group items by { sno }      // { sno, items: relation { pno, qty } }
@@ -693,20 +693,31 @@ r ungroup items
 in a relation-valued attribute named `x`. This is the reverse of Tutorial D's
 `GROUP`, which names the nested attributes.
 
-`summarize` is shorthand for grouping and then extending:
+Summarizing is grouping and then extending, with every name in view:
 
 ```
-summarize sp by { sno }: { total_quantity: sum(qty) }
-
-// means
-sp group g by { sno } { ... except { g }, total_quantity: sum(g, qty) }
+sp group items by { sno } { sno, total: sum(items, qty) }
 ```
+
+There is no `summarize`, as there is no `WRAP`: the brace form already says
+it.
+
+A group is never empty, so a supplier with no shipments has no tuple here.
+To include it, group first and then use a left join (§7.1):
+
+```
+s left join (sp group items by { sno })
+  { sno, total: match items { some(i) => sum(i, qty), none => qty(0) } }
+```
+
+The order matters. Joining first and grouping afterwards gives a supplier
+with no shipments a group with one tuple, `{ pno: none, qty: none }`, so
+`count(items)` would be 1, not 0.
 
 ### 7.5 Aggregates
 
 `count(r)`, `sum(r, e)`, `avg(r, e)`, `min(r, e)` and `max(r, e)`, where `e`
-is evaluated for each tuple of `r`. Inside `summarize`, the relation is
-implied: `sum(qty)`.
+is evaluated for each tuple of `r`.
 
 - `e` is a function of the tuple. `sum(sp, qty * price)` is shorthand for
   `sum(sp, |t| t.qty * t.price)`: where a parameter's type is a function of
@@ -762,7 +773,7 @@ impl aggregate<f64, f64?> for mean {
 An ordering is not a relation, so `order by` returns an array:
 
 ```
-(summarize sp by { sno }: { total: sum(qty) }) order by { sno desc } limit 10
+(sp group items by { sno } { sno, total: sum(items, qty) }) order by { sno desc } limit 10
 // : tuple { sno: sno, total: qty }[]
 ```
 
@@ -791,20 +802,21 @@ delete s where city = "London";
 delete s =~ (s where status < 10);     // delete the tuples that match
 
 update s where city = "London" set { status: status + 5 };
-update s set { status: 0 };           // every tuple
+update s set { status: 0 };            // every tuple
 
 s := s where status >= 20;             // relational assignment
 s := s where status >= 20,             // multiple assignment: every right-hand
 sp := sp =~ s;                         // side is evaluated first, then all are assigned
 ```
 
+`update` needs `set` to end its condition: without it,
+`where city = "London" { ... }` would parse as the brace form applied to
+`"London"`.
+
 **Open:**
 
 - Strict insert (Tutorial D's `D_INSERT`) and strict delete (`I_DELETE`):
   perhaps `insert strict` and `delete strict`.
-- The separator in `summarize ... : { }` (§7.4). `update` uses `set`,
-  because without it `where city = "London" { ... }` would parse as the
-  brace form applied to `"London"`.
 
 ## 9. Declarations
 
@@ -876,7 +888,7 @@ There are two kinds of operator.
 
 ```
 fn total_by_supplier(sp: relation { sno: sno, qty: qty, ... }) -> tuple { sno: sno, total: qty }[] {
-  (summarize sp by { sno }: { total: sum(qty) }) order by { sno desc }
+  (sp group items by { sno } { sno, total: sum(items, qty) }) order by { sno desc }
 }
 
 fn remove_supplier!(mut sp: relation { sno: sno, ... }, n: sno) {
@@ -936,7 +948,8 @@ a transaction open after it returns, so one of the two has to go.
 | projection, `ALL BUT`, `EXTEND` | `{ a, b }`, `{ ... except {...} }`, `{ ..., x: e }` |
 | `RENAME` | `rename`, sugar for the brace form (§7.3) |
 | `WRAP UNWRAP` | the brace form, with no keywords (§7.3) |
-| `SUMMARIZE GROUP UNGROUP` | `summarize` (sugar), `group ... by`, `ungroup` |
+| `SUMMARIZE` | `group ... by` then the brace form (§7.4) |
+| `GROUP UNGROUP` | `group ... by`, `ungroup` |
 | `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
 | read-only and update operators | `fn`, `fn name!` |
