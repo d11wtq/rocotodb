@@ -770,8 +770,8 @@ impl aggregate<f64, f64?> for mean {
 **Proposal:** `percentile(r, e, p)` and `median(r, e)` are built-in
 aggregates over any type that implements `ordered`. They give the value at
 rank `p` (from `0.0` to `1.0`), with no interpolation, so they work on
-dates and strings as well as numbers. Of an empty relation they give `T?`'s
-`none`.
+dates and strings as well as numbers. They return `T?`, which is `none` for
+an empty relation.
 
 These are built in, not written with `aggregate`, because an exact
 percentile has to see every value. The engine can do that without holding
