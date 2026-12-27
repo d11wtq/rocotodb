@@ -173,6 +173,30 @@ A variant with no fields is a value by itself, written without parentheses,
 as in Rust: `arrow::flint`, `priority::high`. `arrow::flint()` is an error,
 because there are no fields to give. Patterns are written the same way.
 
+Where the expected type is a known enum, a variant can be written without
+its type, as `none` already is:
+
+```
+stored type order_status = enum { pending, shipped, delivered };
+
+orders where status = shipped
+insert orders [ { ono: ono(1), status: pending } ]
+match status { pending => 0, shipped => 1, delivered => 2 }
+```
+
+- Names in scope win. If an attribute, variable or constant is named
+  `shipped`, then `shipped` means it, and the variant is written
+  `order_status::shipped`. A warning says when a name hides a variant of
+  the expected type.
+- In a pattern, a bare name that is a variant of the matched type is that
+  variant. Any other bare name binds a new variable. Rust has the same rule,
+  and a misspelt variant there silently becomes a catch-all. In Rocoto the
+  exhaustiveness check catches that, because the arms after it can never
+  match, and that is an error.
+- Rust's leading `::` means the crate root, and Swift's leading `.` means a
+  member of the expected type. Neither fits Rocoto, where `::` is a path and
+  `.` reads a field.
+
 Types and enums can be generic (§3.5).
 
 Tutorial D's `ORDERED` and `ORDINAL` types become traits: `ordered` and
