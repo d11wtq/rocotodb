@@ -765,6 +765,21 @@ impl aggregate<f64, f64?> for mean {
 - The trait maps directly onto the engine's own accumulators, so a
   user-defined aggregate runs in parallel like a built-in one.
 
+#### Percentiles
+
+**Proposal:** `percentile(r, e, p)` and `median(r, e)` are built-in
+aggregates over any type that implements `ordered`. They give the value at
+rank `p` (from `0.0` to `1.0`), with no interpolation, so they work on
+dates and strings as well as numbers. Of an empty relation they give `T?`'s
+`none`.
+
+These are built in, not written with `aggregate`, because an exact
+percentile has to see every value. The engine can do that without holding
+them all in memory: it reads them in order from an index if there is one,
+and otherwise sorts, spilling to disk when memory runs out.
+`approx_percentile(r, e, p)` keeps a small fixed-size sketch instead
+(t-digest), which is an ordinary `aggregate` and merges in parallel.
+
 **Open:** boolean aggregates (`all`, `any`, `exactly`), and n-ary
 `union` and `intersect` over a relation of relations.
 
@@ -777,7 +792,11 @@ An ordering is not a relation, so `order by` returns an array:
 // : tuple { sno: sno, total: qty }[]
 ```
 
-The engine streams results. There is no separate iterator type.
+An array may be produced lazily. Functions are pure, so no code can tell a
+lazy array from a built one, only time and memory can. The engine streams an
+array to whatever reads it from front to back, as `limit`, a `for` loop or
+the client does, and builds it in full only when code needs random access
+(`a[i]`) or its length. So there is no separate iterator type.
 
 ### 7.7 Extraction
 
