@@ -1109,6 +1109,20 @@ There are two kinds of operator.
   The order is unspecified, so this is not allowed in a function, where the
   result could depend on it. A function uses aggregates instead, or loops
   over an array from `order by`.
+- A `mut` parameter refers to the caller's relvar, so relational
+  assignment to it works as `insert`, `delete` and `update` do. Those three
+  are shorthand for assignment anyway: `insert s r` is `s := s | r`, with
+  the key check of §8.
+- Assignment cannot change the relvar's type (§9.1). With an open heading,
+  the new value must keep the attributes the procedure cannot see, so it is
+  built from the parameter itself. The shape variable says so:
+
+  ```
+  fn keep_big!<S: shape>(mut sp: relation { qty: qty, ...S }) {
+    sp := sp where qty > qty(100);       // fine: same heading, `S` kept
+    sp := relation { qty: qty } [];      // error: not `relation { qty: qty, ...S }`
+  }
+  ```
 
 ```
 fn total_by_supplier(sp: relation { sno: sno, qty: qty, ... }) -> tuple { sno: sno, total: qty }[] {
@@ -1242,6 +1256,8 @@ revoke delete on namespace app from app_service;
   on any object. `create` on a namespace allows declaring objects in it.
 - A grant on a namespace covers everything in it, including objects added
   later.
+- Relational assignment (`:=`) to a relvar can add and remove tuples, so it
+  needs both `insert` and `delete` on it.
 - Every stored object has an owner, the role that declared it.
 - A view and a function run with their owner's privileges. A role that may
   read a view need not be able to read the relvars under it. That is how
