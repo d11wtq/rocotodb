@@ -973,7 +973,7 @@ stored constraint valid_marks = empty?(exam_marks where mark < 0 or mark > 100);
 
 let counter: i32 = 0;
 stored let order_count: i64 = 0;       // a stored variable need not be a relation
-stored let order_ids: sequence;
+stored let order_ids: sequence<i64>;
 
 const MAX_MARK: i32 = 100;
 stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { city: "Paris" } ];
@@ -1040,11 +1040,12 @@ Objects that are not stored can use stored ones freely.
 
 #### Sequences
 
-**Proposal:** `sequence` is a built-in type, for numbering things:
+**Proposal:** `sequence<T>` is a built-in generic type, for numbering
+things. `T` must implement `discrete` (§3.6), as `u32` and `i64` do:
 
 ```
-stored let order_ids: sequence;                          // starts at 1
-stored let invoice_nos: sequence = sequence::from(1000);
+stored let order_ids: sequence<i64>;                     // starts at 1
+stored let invoice_nos: sequence<u32> = sequence::from(1000);
 
 stored let orders: relation { ono: i64 default order_ids.next!(), item: str } key { ono };
 insert orders [ { item: "widget" } ];                    // ono filled in
@@ -1058,6 +1059,9 @@ insert orders [ { item: "widget" } ];                    // ono filled in
   every insert would conflict with every other one taking a number.
 - `next!()` counts as updating nothing (§10.1), since it is outside the
   transaction, so it is allowed in defaults.
+- `next!()` steps with `discrete`'s `next`. An integer sequence starts at
+  1 unless given a start, and any other `T` must be given one. When `next`
+  has no value, at `u32`'s maximum for example, `next!()` is an error.
 - That is interior mutability, as with Rust's atomic integers: `next!()`
   changes the sequence without `ref`. The `!` still shows the effect.
 - A sequence is not a value that can be compared or copied, so it can be
