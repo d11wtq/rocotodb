@@ -920,10 +920,38 @@ sp := sp =~ s;                         // side is evaluated first, then all are 
 `where city = "London" { ... }` would parse as the brace form applied to
 `"London"`.
 
-**Open:**
+- `insert` is an error if any tuple's key is already present, even when the
+  whole tuple is identical. This catches the same data being processed
+  twice, and it is what SQL users expect. It is Tutorial D's `D_INSERT`,
+  not its `INSERT`.
+- An insert that accepts duplicates is a union, and is written as one:
+  `s := s | other`.
+- `delete` removes whatever matches, which may be nothing. There is no
+  strict form (Tutorial D's `I_DELETE`).
+- `insert`, `delete` and `update` return the tuples they affected, as
+  Postgres's `RETURNING` does: those added, with defaults filled in; those
+  removed; and the new values of those changed. The result can be ignored.
 
-- Strict insert (Tutorial D's `D_INSERT`) and strict delete (`I_DELETE`):
-  perhaps `insert strict` and `delete strict`.
+  ```
+  let added = insert orders [ { item: "widget" } ];   // with its generated key
+  if count(delete s where status < 10) > 0 { ... }
+  ```
+
+#### Insert or replace
+
+Relational assignment already gives "insert, or replace the tuple with the
+same key":
+
+```
+s := (s !~ new { sno }) | new;
+```
+
+`s !~ new { sno }` keeps the tuples of `s` whose key is not in `new`, and
+the union adds `new`.
+
+**Open:** a form for "insert, or update the existing tuple with an
+expression", like SQL's `ON CONFLICT ... DO UPDATE`. With assignment it is
+three parts: the new keys, the untouched tuples and the merged ones.
 
 ## 9. Declarations
 
@@ -1106,4 +1134,6 @@ a transaction open after it returns, so one of the two has to go.
 | `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
 | `DIVIDEBY` | `group`, then `>=` (§7.4) |
 | `TCLOSE` | `traverse { a -> b }` (§7.8) |
-| `D_INSERT I_DELETE IMAGE_IN` | open |
+| `INSERT`, `D_INSERT` | `s := s \| r`, `insert` (§8) |
+| `I_DELETE` | `delete`, which returns what it removed (§8) |
+| `IMAGE_IN` | open |
