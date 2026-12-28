@@ -52,10 +52,10 @@ insert update delete drop alter and or not trait impl self implicit
 used as names:
 
 ```
-stored virtual key foreign in by of order limit offset group ungroup rename
-except join compose union intersect transaction begin commit rollback
-tuple relation shape type constraint default desc asc as left full derives
-has set
+stored virtual key foreign in by of order limit offset group ungroup
+rename traverse except join compose union intersect transaction begin
+commit rollback tuple relation shape type constraint default desc asc as
+left full derives has set
 ```
 
 ## 3. Types
@@ -870,8 +870,34 @@ the client does, and builds it in full only when code needs random access
 - Enum fields are read by pattern matching. `w.caliber` is an error on a
   `weapon`, because only one of its variants has that field.
 
-**Open:** transitive closure (`TCLOSE`) and image relations, either as
-built-in functions or as operators.
+**Open:** image relations, either as built-in functions or as operators.
+
+### 7.8 Traversal
+
+`r traverse { a -> b }` is transitive closure. `r` is a set of edges from
+`a` to `b`, and the result has every pair `{ a, b }` that one or more edges
+connect:
+
+```
+mm traverse { major -> minor }
+
+// mm:  { P1, P2 }, { P2, P3 }, { P3, P4 }      P1 contains P2, and so on
+// =>   those, plus { P1, P3 }, { P1, P4 }, { P2, P4 }
+```
+
+- `a` and `b` must have the same type, and `r` must have no other
+  attributes. The arrow gives the direction, because a heading has no order.
+- The braces hold attribute names, as with `rename`. That is why this is an
+  operator and not a function.
+- It always ends, cycles included: it only adds pairs, and there are
+  finitely many. On a cycle, a value reaches itself.
+- It answers questions such as "what does P1 contain, at any depth", "who
+  reports to this manager, directly or not" and "can A reach B". The
+  engine runs it as one recursive query.
+- **Open:** general recursion, like SQL's `WITH RECURSIVE`, for path
+  lengths, paths and shortest routes. Unlike `traverse`, it could run
+  forever on a cycle, because a computed attribute such as `depth + 1`
+  keeps making new tuples.
 
 ## 8. Updates
 
@@ -1079,4 +1105,5 @@ a transaction open after it returns, so one of the two has to go.
 | read-only and update operators | `fn`, `fn name!` |
 | `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
 | `DIVIDEBY` | `group`, then `>=` (§7.4) |
-| `D_INSERT I_DELETE TCLOSE IMAGE_IN` | open |
+| `TCLOSE` | `traverse { a -> b }` (§7.8) |
+| `D_INSERT I_DELETE IMAGE_IN` | open |
