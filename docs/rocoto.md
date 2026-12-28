@@ -52,7 +52,7 @@ insert update delete drop alter and or not trait impl self implicit
 used as names:
 
 ```
-stored virtual key foreign in by of order limit group ungroup rename
+stored virtual key foreign in by of order limit offset group ungroup rename
 except join compose union intersect transaction begin commit rollback
 tuple relation shape type constraint default desc asc as left full derives
 has set
@@ -807,9 +807,27 @@ empty relation.
 An ordering is not a relation, so `order by` returns an array:
 
 ```
-(sp group items by { sno } { sno, total: sum(items, qty) }) order by { sno desc } limit 10
+(sp group items by { sno } { sno, total: sum(items, qty) }) order by { total desc } limit 10 offset 20
 // : tuple { sno: sno, total: qty }[]
 ```
+
+- `order by { ... } limit n offset m` is one postfix operator. `limit` and
+  `offset` are optional, and allowed only after `order by`. On a relation
+  alone they would pick arbitrary tuples.
+- Tuples that tie on the sort keys are ordered by their remaining
+  attributes, in a fixed order the engine chooses. So the result, and what
+  `limit` keeps, is always deterministic. Above, two suppliers with the same
+  `total` always come out in the same order.
+- Using a relational operator on the result, as in
+  `(r order by { x }) where ...`, is a type error, and the message says
+  why: restrict before ordering.
+- Arrays have their own functions, such as `take(a, n)`, `skip(a, n)` and
+  `sort_by(a, ...)`, for arrays from anywhere. `order by` is how a relation
+  becomes one.
+- Results reach the client as relations, in whatever order the engine
+  produces them, so a query needs no `order by` unless the order matters.
+- **Later, if needed:** `r order by {}`, an array in no particular order,
+  allowed only in procedures.
 
 An array may be produced lazily. Functions are pure, so no code can tell a
 lazy array from a built one, only time and memory can. The engine streams an
@@ -922,8 +940,12 @@ There are two kinds of operator.
   expression, or the argument to `return`.
 - **A procedure, `fn name!`,** may update relvars: those it is given as `mut`
   parameters, and stored relvars it names. A procedure can only be called as
-  a statement, never inside a query. The `!` makes every mutation visible
+  a statement, never inside a query. The `!` makes every effect visible
   where it is called.
+- A procedure can loop over a relation directly, with `for t in r { ... }`.
+  The order is unspecified, so this is not allowed in a function, where the
+  result could depend on it. A function uses aggregates instead, or loops
+  over an array from `order by`.
 
 ```
 fn total_by_supplier(sp: relation { sno: sno, qty: qty, ... }) -> tuple { sno: sno, total: qty }[] {
@@ -954,10 +976,20 @@ Postgres's `now()` does. So it is a fixed input to the transaction, not a
 changing value, and `deliveries where dispatch_at > now()` is deterministic.
 Two statements in one transaction agree about what "now" is.
 
-Values that differ on every call, such as `uuid::v7()` and `random()`, are
-another matter.
+Values that differ on every call are another matter. **Proposal:** their
+operators are procedures, so they carry the `!`: `uuid::v7!()` and
+`random!()`. A procedure that updates nothing may also be called inside an
+expression, but only where procedures are allowed and in defaults. So there
+are three kinds, and only one of them needs marking:
 
-| Where | `now()` | `uuid::v7()`, `random()` |
+- **Pure:** most functions.
+- **Fixed for the transaction:** `now()`, and any function that calls it.
+  This is inferred. Rocoto sees every function's body, so it needs no
+  keyword, unlike Postgres's `STABLE`, whose functions can be written in
+  other languages.
+- **Different on every call:** `!`, which already marks effects.
+
+| Where | `now()` | `uuid::v7!()`, `random!()` |
 |---|---|---|
 | Queries and functions | Yes | No |
 | Views | Yes: a view such as `overdue` changes as time passes | No |
@@ -970,7 +1002,7 @@ another matter.
   could become false later with no update, just because time passed. This
   includes a function that calls `now()`, however indirectly. The compiler
   tracks this.
-- `uuid::v7()` and `random()` would make a function return different
+- `uuid::v7!()` and `random!()` would make a function return different
   results for the same arguments, so they are only allowed where effects
   already are.
 
