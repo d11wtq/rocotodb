@@ -987,6 +987,22 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
 - A view (`virtual`) has keys declared in the same way.
 - A view can be updated where the update translates unambiguously into
   updates of the relvars under it.
+- A view is a named expression, evaluated each time it is read. Every name
+  in it is resolved then, against the catalog as it is at that moment:
+  relvars, functions and constants alike. Nothing is captured when the view
+  is declared, so no name in a view is frozen while another is live.
+- A stored function that returns a relation is a parameterized view. Its
+  arguments can be fixed with a literal or a `stored const`:
+
+  ```
+  stored fn above(min: i32) -> relation { sno: sno, status: i32, ... } { s where status > min }
+
+  stored let top = virtual above(10) key { sno };
+  stored let top = virtual above(MIN_STATUS) key { sno };
+  ```
+
+  `virtual` is still needed beside it, because a view declares keys and can
+  be the target of an update, and a function can do neither.
 
 #### Stored objects depend only on stored objects
 
