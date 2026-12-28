@@ -56,7 +56,7 @@ used as names:
 stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
-left full derives has set cascade namespace role params
+left full derives has set cascade namespace role
 ```
 
 ## 3. Types
@@ -189,7 +189,9 @@ match status { pending => 0, shipped => 1, delivered => 2 }
 - Names in scope win. If an attribute, variable or constant is named
   `shipped`, then `shipped` means it, and the variant is written
   `order_status::shipped`. A warning says when a name hides a variant of
-  the expected type.
+  the expected type. Likewise, a warning says when an attribute hides a
+  variable: after `let email = ...`, `users where email = email` compares
+  the attribute with itself.
 - In a pattern, a bare name that is a variant of the matched type is that
   variant. Any other bare name binds a new variable. Rust has the same rule,
   and a misspelt variant there silently becomes a catch-all. In Rocoto an
@@ -1480,38 +1482,38 @@ x := 5                        // {}, which shows nothing
 ### 13.1 Parameters
 
 **Proposal:** a client passes values separately from the script's text, by
-name, so a value can never become syntax. The script reads them from
-`params`, a tuple:
+name, so a value can never become syntax. The script reads each one as
+`$name`:
 
 ```
-users where email = params.email and created > params.since
+users where email = $email and created > $since
 ```
 
 ```ruby
-db.eval("users where email = params.email and created > params.since",
+db.eval("users where email = $email and created > $since",
         email: "a@example.com", since: Date.new(2026, 1, 1))
 ```
 
-- `params` is a tuple, so nothing new is needed to read it, and its
-  attributes cannot be shadowed by a relation's: `email = params.email` is
-  unambiguous where `email = email` would not be.
-- Without a declaration, each attribute has the type its value has on the
-  wire, such as `str` or `i64`.
-- A script can declare the types it expects. The server then converts each
-  value, checking any `where` of a user type, and rejects the request
-  before running anything if one is missing, extra or invalid:
-
-  ```
-  params { id: user_id, since: date };
-
-  users where id = params.id
-  ```
-
-- A script with a declaration can be prepared once, type-checked, and run
-  many times with different values, as Flight SQL's prepared statements
-  are.
-- `params` exists only for the request, so no stored object can use it
+- `$` is used for nothing else, so `$email` cannot be hidden by an
+  attribute, a variable or a namespace of the same name. `email = $email`
+  is unambiguous.
+- A parameter takes its type from where it is used, as a literal does
+  (§3.1). In `users where id = $id`, `$id` is a `user_id`, because that is
+  what `=` with `id` expects. The server converts the value it was sent,
+  checking the type's `where`, and rejects the request before running
+  anything if a value is missing, extra, or cannot be converted.
+- Where nothing gives a type, as in `$a + $b` alone, a parameter has the
+  type its value has on the wire, such as `str` or `i64`. A constructor
+  says otherwise: `qty($n) + qty($m)`.
+- A parameter used in two places must get the same type from both.
+- So a script needs no declarations, and is one statement when its query
+  is. It can be prepared once, type-checked, and run many times with
+  different values, as Flight SQL's prepared statements are.
+- Parameters exist only for the request, so no stored object can use them
   (§9).
+
+**Open:** whether a client may also send a type for a parameter, for
+edge cases where the wire type is not the one wanted.
 
 ## 14. Tutorial D coverage
 
