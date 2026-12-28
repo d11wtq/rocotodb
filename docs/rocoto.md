@@ -1620,14 +1620,43 @@ x := 5                        // {}, which shows nothing
   `{}` is an empty result marked as such.
 - The REPL is an ordinary client. It shows a scalar with its type, a tuple
   as one record, an array as a numbered table and a relation as a table
-  with a count of its tuples.
+  with a count of its tuples. Every value, in a table or alone, is written
+  as it would be in code: `qty(10)`, `some(none)`,
+  `weapon::crossbow(arrow::flint)`, `"Paris"`.
 - A client library does the same per call, and maps each kind to the
   language's own values. In Ruby, for example, `db.eval("my_sequence.next!()")`
   gives an `Integer`, a tuple a `Hash`, a relation a `Set` of `Hash`es, an
   array an `Array`, and `{}` gives `nil`.
 
-**Open:** how a client maps enum values, `option` and `result` included,
-in languages without enums of their own, such as Ruby and TypeScript.
+Enum values, `option` and `result` included, cross in a tagged form that
+loses nothing, in both directions. Many client languages, such as Ruby and
+TypeScript, have no enums of their own, and this form suits them all:
+
+```
+weapon::crossbow(arrow::flint)     { kind: "crossbow", value: { kind: "flint" } }
+weapon::rifle { caliber: 7.62, auto: false }
+                                   { kind: "rifle", caliber: 7.62, auto: false }
+some(none)                         { kind: "some", value: { kind: "none" } }
+none                               { kind: "none" }
+ok(5)                              { kind: "ok", value: 5 }
+```
+
+- The variant's name is always in `kind`. Named fields sit beside it
+  under their own names. One positional field is `value`, and several are
+  an array, `values`. A named field called `kind`, `value` or `values` is
+  renamed by the client library's own rule.
+- On the wire an enum is an Arrow dense union, with one child for each
+  variant, and the metadata gives its Rocoto type.
+- `some(none)` and `none` stay different, so a value read from one result
+  can be sent back as a parameter (§13.1) and mean the same thing.
+- A client library can offer conveniences on top, such as a method that
+  turns an `option` into its value or `nil`. The caller asks for that
+  explicitly; it is not what a result gives by default.
+- A client can generate its language's types from the catalog (§12.4). In
+  TypeScript the tagged form is then a discriminated union, which
+  `switch (w.kind)` narrows and checks for exhaustiveness. Ruby's pattern
+  matching (`case w in { kind: "crossbow", value: }`) needs nothing
+  generated.
 
 ### 13.1 Parameters
 
