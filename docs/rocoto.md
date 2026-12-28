@@ -1294,16 +1294,28 @@ stored let portal::projects = virtual (
   (app::projects where tenant = app::current_tenant()) { ... except { tenant } }
 ) key { pno };
 
+// Every tenant's users get this role. It is the only grant they need.
+stored role tenant_users;
 grant read, insert, update, delete on portal::projects to tenant_users;
+
+// Setting up a user: alice works for acme.
+stored role alice;
+grant tenant_users to alice;
+insert app::tenant_roles [ { role: role_name("alice"), tenant: tenant_id("acme") } ];
 ```
 
-A role in `tenant_users` that belongs to `acme` sees only acme's projects,
-as `relation { pno, name }`:
+Two separate facts are recorded. The grant of `tenant_users` lets alice use
+the portal at all. Her tuple in `app::tenant_roles` says whose rows she
+sees there. A new tenant needs no new grants or roles, only tuples in
+`app::tenant_roles`.
+
+When alice reads `portal::projects`, she sees only acme's projects, as
+`relation { pno, name }`:
 
 ```
-portal::projects where name = "Roadmap"          // acme's, if alice is in acme
+portal::projects where name = "Roadmap"          // acme's only
 insert portal::projects [ { pno: pno(7), name: "Launch" } ];
-// stored in app::projects as { tenant: "acme", pno: pno(7), name: "Launch" }
+// stored in app::projects as { tenant: tenant_id("acme"), pno: pno(7), name: "Launch" }
 ```
 
 - The view runs with its owner's privileges (§12.2), so it can read
@@ -1312,6 +1324,9 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
   removed attribute can be filled in. The view update rules (§9) need to
   say this: an attribute that a view removes, but whose value its
   restriction fixes, is filled in on insert.
+- A role in `tenant_users` with no tuple in `app::tenant_roles` gets an
+  error from `only_tuple_in`, not every tenant's rows. The view fails
+  closed.
 - `app::current_tenant()` reads a relvar. That is safe in a function for
   the same reason `now()` is: within a transaction it always gives the same
   answer.
