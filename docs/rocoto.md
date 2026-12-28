@@ -1596,7 +1596,7 @@ tenants, that would show each tenant the others' namespaces and roles.
 
 ## 13. Results and clients
 
-**Proposal:** every top-level statement is an expression, and its value is
+Every top-level statement is an expression, and its value is
 sent to the client with its Rocoto type. A relation is only one kind of
 result:
 
@@ -1625,6 +1625,9 @@ x := 5                        // {}, which shows nothing
   language's own values. In Ruby, for example, `db.eval("my_sequence.next!()")`
   gives an `Integer`, a tuple a `Hash`, a relation a `Set` of `Hash`es, an
   array an `Array`, and `{}` gives `nil`.
+
+**Open:** how a client maps enum values, `option` and `result` included,
+in languages without enums of their own, such as Ruby and TypeScript.
 
 ### 13.1 Parameters
 
