@@ -589,6 +589,20 @@ so nothing is lost, and the parser needs to look only two tokens ahead.
 if status > 20 { "high" } else if status > 10 { "medium" } else { "low" }
 ```
 
+The head of `if`, `while`, `match` and `for` ends at the first `{`, which
+opens the body. `for t in r { sno }` could otherwise mean a loop over
+`r { sno }` or a loop whose body is `sno`. Rust has the same rule for
+struct literals. So in a head, braces after an expression are not the brace
+form (§7.2) and do not start a tuple. To use one there, add parentheses:
+
+```
+for t in (r { sno, city }) { ... }
+if (t { sno }) = key { ... }
+```
+
+After `is`, a pattern's own braces are part of the pattern, so
+`if t is { sno, ... } { ... }` needs none.
+
 ### 6.2 Pattern matching
 
 ```
