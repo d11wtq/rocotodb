@@ -1311,14 +1311,17 @@ Namespaces are in §12.
 
 ## 10. Functions and procedures
 
-There are two kinds of operator.
+Every operator is a function. A procedure is a function whose name ends in
+`!`, which may do more than a function can and may be called in fewer
+places. Otherwise the two are the same: they are declared, take
+parameters, return values and are generic in the same ways.
 
 - **A function, `fn name`,** is pure. It cannot update anything or control
   transactions. A function can be called anywhere, including in queries,
   views, constraints and type constraints, except that one that reads the
   clock cannot be used in a constraint (§10.1). Its value is its last
   expression, or the argument to `return`.
-- **A procedure, `fn name!`,** may update variables: those it is given as
+- **A procedure, `fn name!`,** may also update variables: those it is given as
   `ref` parameters, and stored relvars it names. A procedure can only be called as
   a statement, never inside a query. The `!` makes every effect visible
   where it is called.
@@ -1373,10 +1376,10 @@ bump!(ref counter);
   that the caller never sees, so it would mislead. A sigil such as `&r`
   would clash with `&`, which is intersection.
 
-**Open:** the keyword `fn`, or `def`. `def` would suit functions and
-procedures alike. But a procedure can be described as a function with
-effects, marked by `!`, and `fn` then fits both. Rocoto is not Rust, so
-the choice need not follow Rust.
+The keyword is `fn`, for procedures too, since they are functions. It
+names what it declares, where `def` would overlap with `let`: both would
+read as "define a name". It also matches function types, so
+`fn double(x: i32) -> i32` has the type `fn(i32) -> i32` (§7.5).
 
 Every operator returns a value. One with nothing to return gives `{}`, the
 empty tuple, which has exactly one value (§5). This is Rust's `()`, and
