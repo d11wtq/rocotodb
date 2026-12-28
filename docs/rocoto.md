@@ -46,7 +46,7 @@ regex and not a string.
 ```
 let const fn if else match for while break continue return where is
 insert update delete drop alter and or not trait impl self implicit
-grant revoke use
+grant revoke use ref
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
@@ -1101,16 +1101,18 @@ There are two kinds of operator.
   views, constraints and type constraints, except that one that reads the
   clock cannot be used in a constraint (§10.1). Its value is its last
   expression, or the argument to `return`.
-- **A procedure, `fn name!`,** may update relvars: those it is given as `mut`
-  parameters, and stored relvars it names. A procedure can only be called as
+- **A procedure, `fn name!`,** may update variables: those it is given as
+  `ref` parameters, and stored relvars it names. A procedure can only be called as
   a statement, never inside a query. The `!` makes every effect visible
   where it is called.
 - A procedure can loop over a relation directly, with `for t in r { ... }`.
   The order is unspecified, so this is not allowed in a function, where the
   result could depend on it. A function uses aggregates instead, or loops
   over an array from `order by`.
-- A `mut` parameter refers to the caller's relvar, so relational
-  assignment to it works as `insert`, `delete` and `update` do. Those three
+- A `ref` parameter refers to the caller's variable, a relvar or any other,
+  such as an `i32`. `ref` is written at the call site too, so the arguments
+  that may change are visible there. Relational assignment to a `ref`
+  relvar works as `insert`, `delete` and `update` do. Those three
   are shorthand for assignment anyway: `insert s r` is `s := s | r`, with
   the key check of §8.
 - Assignment cannot change the relvar's type (§9.1). With an open heading,
@@ -1118,7 +1120,7 @@ There are two kinds of operator.
   built from the parameter itself. The shape variable says so:
 
   ```
-  fn keep_big!<S: shape>(mut sp: relation { qty: qty, ...S }) {
+  fn keep_big!<S: shape>(ref sp: relation { qty: qty, ...S }) {
     sp := sp where qty > qty(100);       // fine: same heading, `S` kept
     sp := relation { qty: qty } [];      // error: not `relation { qty: qty, ...S }`
   }
@@ -1129,12 +1131,25 @@ fn total_by_supplier(sp: relation { sno: sno, qty: qty, ... }) -> tuple { sno: s
   (sp group items by { sno } { sno, total: sum(items, qty) }) order by { sno desc }
 }
 
-fn remove_supplier!(mut sp: relation { sno: sno, ... }, n: sno) {
+fn remove_supplier!(ref sp: relation { sno: sno, ... }, n: sno) {
   delete sp where sno = n;
 }
 
-remove_supplier!(sp, sno("S1"));
+fn bump!(ref n: i32) {
+  n := n + 1;
+}
+
+remove_supplier!(ref sp, sno("S1"));
+bump!(ref counter);
 ```
+
+- A variable cannot be passed as two `ref` arguments in one call, as in
+  `f!(ref sp, ref sp)`. Two names in the procedure would refer to one
+  variable, and its result would depend on the order of statements in a way
+  the procedure cannot see. Swift has the same rule.
+- The name is `ref`, as in C#. Rust's `mut x` parameter is a local copy
+  that the caller never sees, so it would mislead. A sigil such as `&r`
+  would clash with `&`, which is intersection.
 
 Every operator returns a value. One with nothing to return gives `{}`, the
 empty tuple, which has exactly one value (§5). This is Rust's `()`, and
@@ -1147,7 +1162,7 @@ there is no `void`:
   `update` return what they affected (§8), so a procedure can pass that on:
 
   ```
-  fn remove_before!<S: shape>(mut orders: relation { placed: date, ...S }, cutoff: date)
+  fn remove_before!<S: shape>(ref orders: relation { placed: date, ...S }, cutoff: date)
     -> relation { placed: date, ...S } {
     delete orders where placed < cutoff     // no `;`: this is the result
   }
@@ -1155,8 +1170,6 @@ there is no `void`:
 
 **Open:**
 
-- Whether `mut` is the right word for an updatable parameter. An earlier
-  draft used `stored`.
 - Closures beyond parameters, such as `map(a, |t| ...)`. Aggregates
   already take a function of the tuple (§7.5).
 - Infix user-defined operators.
