@@ -524,9 +524,10 @@ count(1..10)           // `enumerable::count`: a range (§3.8)
 - The call must be qualified only where more than one definition fits, as
   in `cmp(a, b)` when `a`'s type implements two protocols that both define
   `cmp`. The error lists the candidates.
-- Choosing never depends on the expected result type alone. `qty::from(5)`
-  names its type, so a bare `from(5)` is allowed only where the expected
-  type is known (§3.6).
+- Where the arguments do not decide, the expected result type can, as for
+  `from(5)` where a `qty` is expected, or `first()` where a `priority` is
+  (§3.6). If neither decides, the call must be qualified:
+  `qty::from(5)`, `priority::first()`.
 
 ### 3.7 Ranges
 
