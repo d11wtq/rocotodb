@@ -995,7 +995,9 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   arguments can be fixed with a literal or a `stored const`:
 
   ```
-  stored fn above(min: i32) -> relation { sno: sno, status: i32, ... } { s where status > min }
+  stored fn above(min: i32) -> relation { sno: sno, sname: name, status: i32, city: str } {
+    s where status > min
+  }
 
   stored let top = virtual above(10) key { sno };
   stored let top = virtual above(MIN_STATUS) key { sno };
