@@ -978,8 +978,9 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
 
 - `const` names a value fixed when it is declared. Its expression must be
   evaluable then: literals, constructors, other constants and functions
-  (§10), but no relvars. It cannot be assigned, and `stored const` puts it
-  in the catalog, where it is dropped like any other object.
+  (§10), but no relvars. No statement can assign to it. `stored const` puts
+  it in the catalog, where it is changed with `alter` and dropped like any
+  other object (§9.1).
 - By convention constant names are upper case, as in Rust. The standard library declares
   `const DEE = relation {} [{}];` and `const DUM = relation {} [];` (§5).
 
@@ -1041,6 +1042,7 @@ alter sp drop key { sno, pno };
 alter sp drop foreign key { sno } in s;
 alter sp drop { qty };
 alter sp rename { sno -> supplier_id };
+alter const MAX_TAGS = 500;
 alter sp add { updated_at: timestamp default now() } {
   created_at: updated_at,      // optional: initial values for each new attribute, per tuple
 };
@@ -1053,6 +1055,24 @@ The catalog records what each stored object depends on. Dropping an object
 that others depend on is an error that names them, and so is an `alter`
 that would break one, such as dropping an attribute that a view uses.
 **Open:** whether to offer a `cascade` form.
+
+#### Changing a constant
+
+A stored constant is part of the schema, not the data, so a business rule
+such as "up to 100 tags" changes with `alter const MAX_TAGS = 500;`, not
+with an update. That is the difference from a one-tuple relvar: changing it
+is a schema change, which needs the privilege to change the schema and is
+checked like one.
+
+- Constraints and type `where`s that use the constant are checked again
+  with the new value, and the `alter` fails if existing data breaks one.
+  Raising a limit always passes; lowering one may not.
+- Views and functions see the new value the next time they run, because
+  names are resolved when read (§9).
+- An `alter` is an error if the constant is a type argument of a stored
+  object, as in `decimal<12, SCALE>`, because that would change a stored
+  type. Alter the objects that use it instead.
+- The standard library's constants, such as `DEE`, cannot be changed.
 
 **Open:** namespaces, with paths such as `sales::sp`.
 
