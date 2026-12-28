@@ -972,6 +972,8 @@ stored let london_suppliers = virtual (s where city = "London") key { sno };
 stored constraint valid_marks = empty?(exam_marks where mark < 0 or mark > 100);
 
 let counter: i32 = 0;
+stored let order_count: i64 = 0;       // a stored variable need not be a relation
+stored let order_ids: sequence;
 
 const MAX_MARK: i32 = 100;
 stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { city: "Paris" } ];
@@ -985,6 +987,9 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
 - By convention constant names are upper case, as in Rust. The standard library declares
   `const DEE = relation {} [{}];` and `const DUM = relation {} [];` (§5).
 
+- A stored variable of any type is durable and is read and assigned like a
+  relvar. It is equivalent to a relvar with one tuple, and a procedure that
+  names it may change it (§10).
 - A relvar can have several keys, and none of them is special.
 - A view (`virtual`) has keys declared in the same way.
 - A view can be updated where the update translates unambiguously into
@@ -1032,6 +1037,36 @@ stored let top = virtual (s where status > min_status) key { sno };   // error: 
 
 The fix is to store the dependency, or to use a literal or a `stored const`.
 Objects that are not stored can use stored ones freely.
+
+#### Sequences
+
+**Proposal:** `sequence` is a built-in type, for numbering things:
+
+```
+stored let order_ids: sequence;                          // starts at 1
+stored let invoice_nos: sequence = sequence::from(1000);
+
+stored let orders: relation { ono: i64 default order_ids.next!(), item: str } key { ono };
+insert orders [ { item: "widget" } ];                    // ono filled in
+```
+
+- `next!()` gives the next number. It does not take part in the
+  transaction: a number it gives is never given again, even if the
+  transaction rolls back. So numbers can have gaps, and they are not
+  committed in order. In exchange, concurrent inserts never wait for each
+  other. A counter in an ordinary stored `i64` would be transactional, so
+  every insert would conflict with every other one taking a number.
+- `next!()` counts as updating nothing (§10.1), since it is outside the
+  transaction, so it is allowed in defaults.
+- That is interior mutability, as with Rust's atomic integers: `next!()`
+  changes the sequence without `ref`. The `!` still shows the effect.
+- A sequence is not a value that can be compared or copied, so it can be
+  the type of a stored variable and nothing else: not an attribute, a
+  parameter or a result.
+- The engine reserves numbers in blocks so that `next!()` rarely writes to
+  disk, as Postgres does.
+- For new schemas, `uuid::v7!()` keys (§3.1) need no shared counter at all.
+  A sequence is for readable numbers, such as invoice numbers.
 
 ### 9.1 Changing and dropping
 
@@ -1168,11 +1203,23 @@ there is no `void`:
   }
   ```
 
-**Open:**
+#### Closures
 
-- Closures beyond parameters, such as `map(a, |t| ...)`. Aggregates
-  already take a function of the tuple (§7.5).
-- Infix user-defined operators.
+`|x| e` is a closure. A parameter of type `fn(T) -> U` takes one, as in
+`map(a, |x| x * 2)` and the aggregates of §7.5.
+
+- A closure can be bound with `let`, as in `let double = |x| x * 2;`, and
+  used where it is in scope.
+- It captures the variables it uses by value, when it is created. A later
+  change to a variable, through `ref` for example, does not change it.
+- Function types cannot appear in a heading (§7.5), so a closure is never
+  stored. Name a stored function instead.
+- Every closure is inlined where it is called, because the engine runs
+  expressions, not function values.
+- **Deferred:** returning a closure from a function. Its body could depend
+  on values known only at run time, so it could not be inlined in advance.
+
+**Open:** infix user-defined operators.
 
 ### 10.1 Time and randomness
 
