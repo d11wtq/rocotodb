@@ -851,7 +851,7 @@ the client does, and builds it in full only when code needs random access
 
 ### 7.7 Extraction
 
-- **Proposal:** `only(r)` returns the single tuple of `r`, and is an error
+- **Proposal:** `only_tuple_in(r)` returns the single tuple of `r`, and is an error
   unless `r` has exactly one. This is Tutorial D's `TUPLE FROM`.
 - Attribute access is `t.sno`, and the components of a structured type are
   read the same way (`a.street`), so Tutorial D's `THE_` operators are not
@@ -1063,7 +1063,7 @@ a transaction open after it returns, so one of the two has to go.
 | `WRAP UNWRAP` | the brace form, with no keywords (§7.3) |
 | `SUMMARIZE` | `group ... by` then the brace form (§7.4) |
 | `GROUP UNGROUP` | `group ... by`, `ungroup` |
-| `TUPLE FROM`, `FROM`, `THE_` | `only(r)`, `t.a`, `a.street`, pattern matching |
+| `TUPLE FROM`, `FROM`, `THE_` | `only_tuple_in(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
 | read-only and update operators | `fn`, `fn name!` |
 | `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
