@@ -57,7 +57,8 @@ used as names:
 stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
-left full derives has set cascade namespace role
+left full derives has set cascade namespace role owner database roles
+with
 ```
 
 ## 3. Types
@@ -1382,23 +1383,70 @@ revoke delete on namespace app from app_service;
 - A role is a user or a group. Granting a role to another gives it that
   role's privileges.
 - The privileges are `read`, `insert`, `update` and `delete` on relvars and
-  views, `use` on types, functions and constants, and `alter` and `drop`
-  on any object. `create` on a namespace allows declaring objects in it.
+  views, `use` on types, functions, procedures and constants, and `alter`
+  and `drop` on any object. `create` on a namespace allows declaring
+  objects in it. `use` reads as "may access": calling a procedure needs it.
 - A grant on a namespace covers everything in it, including objects added
   later.
 - Relational assignment (`:=`) to a relvar can add and remove tuples, so it
   needs both `insert` and `delete` on it.
 - Every stored object has an owner, the role that declared it.
-- A view and a function run with their owner's privileges. A role that may
-  read a view need not be able to read the relvars under it. That is how
-  rows and attributes are hidden (§12.3).
+  `alter app::users owner app_admin;` hands it to another role. Dropping a
+  role that still owns objects is an error, so they are handed over first.
+- Whoever wrote a name supplies the privileges for it. A stored object
+  named in the body of a view, function or procedure is checked against
+  the owner, who wrote it. A relvar passed as a `ref` argument is checked
+  against the caller, who named it at the call site. So:
+  - A role that may read a view need not be able to read the relvars under
+    it. That is how rows and attributes are hidden (§12.3).
+  - A procedure that names a relvar is the only way in to it for roles
+    that may call the procedure but have no privileges on the relvar:
+
+    ```
+    stored fn bank::transfer!(from: account_no, to: account_no, amount: money) {
+      ...                                  // checks and updates bank::accounts
+    }
+
+    grant use on bank::transfer! to tellers;    // and nothing on bank::accounts
+    ```
+
+  - A procedure that takes its relvars as `ref` arguments, as a general
+    utility does, can do to them only what the caller could.
+- There is no per-procedure switch, like Postgres's `SECURITY DEFINER`.
+  Postgres's usual risk there, an object planted on the `search_path`, does
+  not arise: Rocoto has no search path (§12.1), and parameters never become
+  syntax (§13.1).
 - Constraints run with the database's privileges, so a constraint is always
   checked whoever makes the change.
 - `current_role()` gives the role of the connection. Like `now()`, it is
   fixed for the transaction (§10.1), so it can be used in views and
   functions, but not in constraints.
-- **Open:** whether a procedure runs with its owner's privileges or the
-  caller's. Postgres lets each procedure choose.
+
+#### The database, and granting
+
+```
+grant create on database to platform;            // may create namespaces
+grant roles on database to hr;                   // may create, drop and alter roles
+grant read on namespace app to team_lead with grant;
+revoke read on namespace app from team_lead cascade;
+```
+
+- A new database has one role, `admin`, which is a superuser. A superuser
+  skips privilege checks, so it covers objects created later. Only a
+  superuser can make another, and the last one cannot be removed.
+- `create` on the database allows creating namespaces, and `roles` on it
+  allows creating, dropping and altering roles. They are separate, so that
+  a role can manage people without creating namespaces, or the reverse.
+- The owner of an object can grant any privilege on it. The owner of a
+  namespace can also alter, drop and grant on everything in it, whoever
+  declared each object: a namespace's owner administers it.
+- Anyone else can pass a privilege on only if it was granted `with grant`.
+  Nobody can grant what they do not have.
+- Granting a role needs ownership of it, or membership `with grant`. This
+  is the strongest grant there is, because it gives everything the role
+  holds.
+- Revoking a privilege that was passed on is an error that lists the
+  grants made from it. `revoke ... cascade` revokes those too.
 
 ### 12.3 Multi-tenancy
 
@@ -1479,8 +1527,8 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
 - There is one schema and one migration for every tenant. This suits many
   tenants.
 
-**Open:** the privileges needed to create namespaces and roles; default
-privileges for new objects; and whether `role_name` is a type of its own.
+**Open:** default privileges for new objects, and whether `role_name` is a
+type of its own.
 
 ## 13. Results and clients
 
