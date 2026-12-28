@@ -32,6 +32,7 @@ is not decided yet. **Proposal:** marks a suggestion that is not agreed yet.
   despite the keyword.
 - **Strings** use double quotes. `"#{expr}"` interpolates a value.
 - **Comments** are written `// ...`.
+- **Parameters** are written `$name` (§13.1).
 
 **Out of scope for now:** regex literals. A `/pattern/` form would make the
 lexer depend on context: after a value, `/` means division, and `//` would
