@@ -1585,6 +1585,9 @@ A sketch of what it holds; the exact schema is still to be written:
 | `sys::objects` | each stored object: namespace, name, kind and owner |
 | `sys::attributes` | each relvar's and type's attributes and their types |
 | `sys::keys`, `sys::foreign_keys` | each key and foreign key |
+| `sys::types` | each user type: what it is defined as, and its `where` condition |
+| `sys::variants` | each enum variant and its fields |
+| `sys::constraints` | each stored constraint and its expression |
 | `sys::grants` | each privilege, its grantee and grantor, and `with grant` |
 | `sys::dependencies` | which object depends on which (§9.1) |
 
