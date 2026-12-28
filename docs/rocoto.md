@@ -1482,7 +1482,7 @@ x := 5                        // {}, which shows nothing
 
 ### 13.1 Parameters
 
-**Proposal:** a client passes values separately from the script's text, by
+A client passes values separately from the script's text, by
 name, so a value can never become syntax. The script reads each one as
 `$name`:
 
@@ -1513,8 +1513,9 @@ db.eval("users where email = $email and created > $since",
 - Parameters exist only for the request, so no stored object can use them
   (§9).
 
-**Open:** whether a client may also send a type for a parameter, for
-edge cases where the wire type is not the one wanted.
+A client sends only names and values, never types. Where the wire type is
+not the one wanted, the script converts it, as other databases' clients do
+with a cast.
 
 ## 14. Tutorial D coverage
 
