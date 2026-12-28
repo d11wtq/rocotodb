@@ -1223,7 +1223,20 @@ there is no `void`:
 - **Deferred:** returning a closure from a function. Its body could depend
   on values known only at run time, so it could not be inlined in advance.
 
-**Open:** infix user-defined operators.
+#### No user-defined operator symbols
+
+Users cannot define new operator symbols, such as Postgres's `@>` or `->>`.
+
+- The parser would need to know each symbol, with its precedence, before
+  reading the script, yet the script may be what defines it. A stored view
+  would then parse differently depending on what the catalog held.
+- An operator that applies only to some types is hard to read, as
+  Postgres's are. A method says what it does: `doc.contains(other)`,
+  `doc.get("name")`.
+- User types still get the existing operators, through traits (§3.6): `<`
+  through `ordered` and `+` through `numeric`. That needs nothing new in
+  the parser, because the symbols are fixed and only their meaning for a
+  type is added.
 
 ### 10.1 Time and randomness
 
