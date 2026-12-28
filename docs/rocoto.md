@@ -56,7 +56,7 @@ used as names:
 stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
-left full derives has set cascade namespace role
+left full derives has set cascade namespace role params
 ```
 
 ## 3. Types
@@ -1476,6 +1476,42 @@ x := 5                        // {}, which shows nothing
   language's own values. In Ruby, for example, `db.eval("my_sequence.next!()")`
   gives an `Integer`, a tuple a `Hash`, a relation a `Set` of `Hash`es, an
   array an `Array`, and `{}` gives `nil`.
+
+### 13.1 Parameters
+
+**Proposal:** a client passes values separately from the script's text, by
+name, so a value can never become syntax. The script reads them from
+`params`, a tuple:
+
+```
+users where email = params.email and created > params.since
+```
+
+```ruby
+db.eval("users where email = params.email and created > params.since",
+        email: "a@example.com", since: Date.new(2026, 1, 1))
+```
+
+- `params` is a tuple, so nothing new is needed to read it, and its
+  attributes cannot be shadowed by a relation's: `email = params.email` is
+  unambiguous where `email = email` would not be.
+- Without a declaration, each attribute has the type its value has on the
+  wire, such as `str` or `i64`.
+- A script can declare the types it expects. The server then converts each
+  value, checking any `where` of a user type, and rejects the request
+  before running anything if one is missing, extra or invalid:
+
+  ```
+  params { id: user_id, since: date };
+
+  users where id = params.id
+  ```
+
+- A script with a declaration can be prepared once, type-checked, and run
+  many times with different values, as Flight SQL's prepared statements
+  are.
+- `params` exists only for the request, so no stored object can use it
+  (§9).
 
 ## 14. Tutorial D coverage
 
