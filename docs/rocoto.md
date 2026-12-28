@@ -508,10 +508,25 @@ Both forms are allowed, as in Rust:
 ```
 a.cmp(b)            // method form: shorthand for the next line
 ordered::cmp(a, b)  // qualified: the protocol name is a namespace, as in Elixir
-cmp(a, b)           // bare, when only one protocol in scope defines `cmp`
+cmp(a, b)           // bare, when the argument types say which `cmp` is meant
 ```
 
-Where two protocols in scope define the same name, the call must be qualified.
+A name can be defined more than once: by several protocols, or by
+functions as well. A bare call picks the one whose parameter types fit its
+arguments, at compile time:
+
+```
+count(sp)              // the aggregate: `sp` is a relation (§7.5)
+count(1..10)           // `enumerable::count`: a range (§3.8)
+(1..10).step(2)        // `range`'s `step`, not `aggregate::step`
+```
+
+- The call must be qualified only where more than one definition fits, as
+  in `cmp(a, b)` when `a`'s type implements two protocols that both define
+  `cmp`. The error lists the candidates.
+- Choosing never depends on the expected result type alone. `qty::from(5)`
+  names its type, so a bare `from(5)` is allowed only where the expected
+  type is known (§3.6).
 
 ### 3.7 Ranges
 
