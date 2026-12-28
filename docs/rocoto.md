@@ -1445,7 +1445,39 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
 **Open:** the privileges needed to create namespaces and roles; default
 privileges for new objects; and whether `role_name` is a type of its own.
 
-## 13. Tutorial D coverage
+## 13. Results and clients
+
+**Proposal:** every top-level statement is an expression, and its value is
+sent to the client with its Rocoto type. A relation is only one kind of
+result:
+
+```
+my_sequence.next!()           // 42 : i64
+order_count                   // the variable's value
+only_tuple_in(s where sno = sno("S1"))    // a tuple
+s order by { sno }            // an array, in order
+s where city = "Paris"        // a relation
+insert s [ ... ]              // the tuples it added (§8)
+x := 5                        // {}, which shows nothing
+```
+
+- At the top level, `;` separates statements. It does not discard a value
+  as it does inside a block (§10), so a script that ends each statement
+  with `;` still shows each result. Assignments and declarations give
+  `{}`, which the client shows as nothing.
+- Each result goes over Flight as record batches, with metadata giving its
+  kind and Rocoto type. A scalar is one row with one column. A tuple is one
+  row. An array is rows in order. A relation is rows in any order, and
+  `{}` is an empty result marked as such.
+- The REPL is an ordinary client. It shows a scalar with its type, a tuple
+  as one record, an array as a numbered table and a relation as a table
+  with a count of its tuples.
+- A client library does the same per call, and maps each kind to the
+  language's own values. In Ruby, for example, `db.eval("my_sequence.next!()")`
+  gives an `Integer`, a tuple a `Hash`, a relation a `Set` of `Hash`es, an
+  array an `Array`, and `{}` gives `nil`.
+
+## 14. Tutorial D coverage
 
 | Tutorial D | Rocoto |
 |---|---|
