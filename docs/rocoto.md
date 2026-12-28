@@ -1246,7 +1246,7 @@ Postgres's `now()` does. So it is a fixed input to the transaction, not a
 changing value, and `deliveries where dispatch_at > now()` is deterministic.
 Two statements in one transaction agree about what "now" is.
 
-Values that differ on every call are another matter. **Proposal:** their
+Values that differ on every call are another matter. Their
 operators are procedures, so they carry the `!`: `uuid::v7!()` and
 `random!()`. A procedure that updates nothing may also be called inside an
 expression, but only where procedures are allowed and in defaults. So there
