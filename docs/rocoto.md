@@ -436,6 +436,7 @@ impl ordered for version {
 | `from<T>` | Conversion from `T`: `qty::from(5)` (below) |
 | `coerce<T>` | The `from<T>` conversion, applied without being asked (below) |
 | `aggregate<T, R>` | An accumulator over values of `T`, giving `R`: `sum`, `avg`, `mean::over(r, e)` (§7.5) |
+| `enumerable<T>` | Values of `T` in order: `for`, `map`, `filter`, `find`, `fold` (§3.8) |
 
 `discrete` means every value but the last has a definite next one, and every
 value but the first a definite previous one. Integers, dates and enums are
@@ -537,9 +538,9 @@ for i in 0..<count(a) { ... }
   and so does `n..<n`. There are no ranges that count down.
 - Equality is on the values a range holds, so `1..<5 = 1..4`, and all empty
   ranges of a type are equal (§4).
-- Iterating a range gives its values in order, so a `for` loop over a range
-  is deterministic and is allowed in a function (§10), as a loop over an
-  array is.
+- A range is `enumerable` (§3.8), giving its values in order, so a `for`
+  loop over a range is deterministic and is allowed in a function (§10), as
+  a loop over an array is.
 - `..` binds less tightly than arithmetic, so `0..n - 1` is `0..(n - 1)`.
   It does not chain: `a..b..c` is an error.
 - The lexer tells `..` and `..<` from `...`, the spread (§3.4), by taking
@@ -555,10 +556,102 @@ for i in 0..<count(a) { ... }
 - Durations and intervals are not ranges. A `duration` type, or a range of
   timestamps, can be added later without changing these rules.
 
-**Open:** turning a range into a relation, so a query can join with it, as
-SQL's `generate_series` does. A report with a row for every day, including
-days with no orders, needs a relation of dates. A function such as
-`(d1..d2).relation(day)`, giving `relation { day: date }`, is one form.
+A query can join with a range by turning it into a relation, as SQL's
+`generate_series` does. A report with a row for every day, including days
+with no orders, starts from a relation of dates:
+
+```
+let days = (d1..d2).map(|day| { day }).to_relation();    // relation { day: date }
+```
+
+The attribute's name comes from the closure's tuple literal (§5,
+punning), so no name is ever passed as a value. `to_relation` is in §3.8.
+
+### 3.8 Enumeration
+
+`enumerable<T>` is the protocol of things whose values come in an order:
+arrays and ranges. A type implements one operator, a fold that can stop
+early, and gets the rest as defaults:
+
+```
+enum control<A> { more(A), done(A) }
+
+protocol enumerable<T> {
+  fn fold_until<A>(e: self, init: A, f: fn(A, T) -> control<A>) -> A;
+
+  fn fold<A>(e: self, init: A, f: fn(A, T) -> A) -> A { ... }
+  fn map<U>(e: self, f: fn(T) -> U) -> U[] { ... }
+  fn filter(e: self, f: fn(T) -> bool) -> T[] { ... }
+  fn find(e: self, f: fn(T) -> bool) -> T? { ... }    // stops at the first match
+  fn take(e: self, n: u64) -> T[] { ... }
+  fn skip(e: self, n: u64) -> T[] { ... }
+  fn count(e: self) -> u64 { ... }
+  fn to_array(e: self) -> T[] { ... }
+}
+
+impl<T> enumerable<T> for T[] { ... }
+impl<T: discrete> enumerable<T> for range<T> { ... }
+
+fn to_relation<S: shape>(a: tuple { ...S }[]) -> relation { ...S }
+```
+
+- `fold_until` calls `f` on each value in order. `more(acc)` goes on, and
+  `done(acc)` stops, and either way `acc` is the result so far. This is
+  Rust's `ControlFlow`, under names that do not clash with `step` or
+  `break`. Without it, `find` on `1..1_000_000` would visit every value.
+- This is internal iteration: the collection drives the loop and calls the
+  closure, as Ruby's `each` does. Nothing is suspended and resumed, so
+  there are no generators, and closures can still always be inlined
+  (§10).
+- `to_relation` turns an array of tuples into a relation, dropping
+  duplicates. It is explicit because it loses order and duplicates, so it
+  cannot be a `coerce` (§3.6). As with any function, `a.to_relation()` and
+  `to_relation(a)` are the same call (§6).
+- Users can implement `enumerable` for their own types (§3.6).
+
+A `for` loop is shorthand for `fold_until`:
+
+```
+let total = 0;
+for i in 1..10 {
+  if i > limit { break; }
+  total := total + i;
+}
+```
+
+- The variables that the body assigns, `total` here, are the accumulator.
+  The end of the body is `more`, `continue` is `more` early, and `break` is
+  `done`.
+- So a `for` over an array or a range is pure and allowed in a function:
+  it only changes the function's own local variables.
+
+**Relations are not enumerable.** A fold over a relation could depend on the
+order of its tuples, and a relation has none. Relations have the
+order-free protocol instead, `aggregate` (§7.5), whose `step` and `merge`
+must not depend on order. A relation becomes an array with `order by`
+(§7.6), or in a procedure with `to_array!()`, whose order is unspecified
+(§10).
+
+#### Laziness
+
+A fold takes one value at a time, so it streams. A loop over a 10M-tuple
+scan holds only its accumulator, and `done` stops the scan.
+
+A chain does not build its intermediate arrays. Closures are inlined and
+the code is pure, so `a.map(f).filter(g).fold(init, h)` compiles to one
+loop over `a` that calls `h(acc, f(x))` wherever `g(f(x))` holds, as Rust's
+iterator chains do. An array is built in full only where §7.6 says so: for
+random access, for its length, or when it is kept and read more than once.
+
+Two things need more than a fold, and are left out:
+
+- **Stepping two lazy sequences together,** as in a `zip`. One producer
+  drives a fold, so the other would have to be built first. Arrays and
+  ranges can be zipped by position, and relations have no order to zip
+  by: `join` combines them.
+- **Pausing partway and resuming later,** as a cursor across requests
+  does. That belongs to the client protocol, where Flight already streams
+  results (§13).
 
 ## 4. Equality and ordering
 
@@ -914,18 +1007,21 @@ An ordering is not a relation, so `order by` returns an array:
   `(r order by { x }) where ...`, is a type error, and the message says
   why: restrict before ordering.
 - Arrays have their own functions, such as `take(a, n)`, `skip(a, n)` and
-  `sort_by(a, ...)`, for arrays from anywhere. `order by` is how a relation
-  becomes one.
+  `sort_by(a, ...)`, for arrays from anywhere, most of them from
+  `enumerable` (§3.8). `order by` is how a relation becomes one.
 - Results reach the client as relations, in whatever order the engine
   produces them, so a query needs no `order by` unless the order matters.
-- **Later, if needed:** `r order by {}`, an array in no particular order,
-  allowed only in procedures.
+- `r.to_array!()` is an array in no particular order. Its order may differ
+  on every call, so it is a procedure (§10.1), allowed only where `!` is.
+  `to_relation` (§3.8) goes the other way, from an array to a relation.
 
 An array may be produced lazily. Functions are pure, so no code can tell a
 lazy array from a built one, only time and memory can. The engine streams an
 array to whatever reads it from front to back, as `limit`, a `for` loop or
 the client does, and builds it in full only when code needs random access
-(`a[i]`) or its length. So there is no separate iterator type.
+(`a[i]`) or its length, or keeps it and reads it more than once. So there
+is no separate iterator type, and a chain such as `a.map(f).filter(g)`
+runs as one loop (§3.8).
 
 ### 7.7 Extraction
 
@@ -1210,10 +1306,15 @@ There are two kinds of operator.
   `ref` parameters, and stored relvars it names. A procedure can only be called as
   a statement, never inside a query. The `!` makes every effect visible
   where it is called.
-- A procedure can loop over a relation directly, with `for t in r { ... }`.
-  The order is unspecified, so this is not allowed in a function, where the
-  result could depend on it. A function uses aggregates instead, or loops
-  over an array from `order by` or a range (§3.7).
+- A procedure can loop over a relation directly, with `for t in r { ... }`,
+  which is shorthand for `for t in r.to_array!() { ... }` (§7.6). The order
+  is unspecified, so this is not allowed in a function, where the result
+  could depend on it, and the error says so. A function uses aggregates
+  instead, or loops over an array from `order by` or a range (§3.8).
+- The loop reads `r` as it was when the loop began: the transaction's
+  snapshot, with the changes made before the loop. Changes the body makes
+  to `r` do not feed back into the loop, so an `insert` into the relation
+  being read cannot make the loop run forever (SQL's Halloween problem).
 - A `ref` parameter refers to the caller's variable, a relvar or any other,
   such as an `i32`. `ref` is written at the call site too, so the arguments
   that may change are visible there. Relational assignment to a `ref`
