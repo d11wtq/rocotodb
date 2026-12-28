@@ -1136,9 +1136,25 @@ fn remove_supplier!(mut sp: relation { sno: sno, ... }, n: sno) {
 remove_supplier!(sp, sno("S1"));
 ```
 
+Every operator returns a value. One with nothing to return gives `{}`, the
+empty tuple, which has exactly one value (§5). This is Rust's `()`, and
+there is no `void`:
+
+- Omitting `-> T` means `-> tuple {}`. `keep_big!` above returns `{}`.
+- As in Rust, a block's value is its last expression. A `;` after it
+  discards the value, and the block gives `{}`.
+- Procedures return values as functions do. `insert`, `delete` and
+  `update` return what they affected (§8), so a procedure can pass that on:
+
+  ```
+  fn remove_before!<S: shape>(mut orders: relation { placed: date, ...S }, cutoff: date)
+    -> relation { placed: date, ...S } {
+    delete orders where placed < cutoff     // no `;`: this is the result
+  }
+  ```
+
 **Open:**
 
-- Whether procedures can return values.
 - Whether `mut` is the right word for an updatable parameter. An earlier
   draft used `stored`.
 - Closures beyond parameters, such as `map(a, |t| ...)`. Aggregates
