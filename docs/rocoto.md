@@ -1387,7 +1387,9 @@ revoke delete on namespace app from app_service;
   and `drop` on any object. `create` on a namespace allows declaring
   objects in it. `use` reads as "may access": calling a procedure needs it.
 - A grant on a namespace covers everything in it, including objects added
-  later.
+  later. This is the only form of default privileges. There is nothing like
+  Postgres's `ALTER DEFAULT PRIVILEGES`: an object that needs different
+  access from its neighbours goes in a different namespace.
 - Relational assignment (`:=`) to a relvar can add and remove tuples, so it
   needs both `insert` and `delete` on it.
 - Every stored object has an owner, the role that declared it.
@@ -1418,9 +1420,16 @@ revoke delete on namespace app from app_service;
   syntax (§13.1).
 - Constraints run with the database's privileges, so a constraint is always
   checked whoever makes the change.
-- `current_role()` gives the role of the connection. Like `now()`, it is
-  fixed for the transaction (§10.1), so it can be used in views and
-  functions, but not in constraints.
+- `current_role()` gives the role of the connection, as a `role_name`.
+  Like `now()`, it is fixed for the transaction (§10.1), so it can be used
+  in views and functions, but not in constraints.
+- `role_name` is a built-in type, so a role cannot be compared with an
+  email or any other `str` by mistake. `role_name("alice")` makes one; it
+  does not check that the role exists. Data that must name a real role
+  says so with a foreign key into `sys::roles` (§12.4). Then dropping a
+  role that is still named there is an error, and so the role's name
+  cannot be reused while old data still points at it. Without the foreign
+  key the name is only a value, as an audit log of dropped roles needs.
 
 #### The database, and granting
 
@@ -1477,7 +1486,8 @@ stored let app::projects: relation { tenant: tenant_id, pno: pno, name: str }
 
 // Which tenant each role belongs to.
 stored let app::tenant_roles: relation { role: role_name, tenant: tenant_id }
-  key { role };
+  key { role }
+  foreign key { role } in sys::roles;
 
 stored fn app::current_tenant() -> tenant_id {
   only_tuple_in(app::tenant_roles where role = current_role()).tenant
@@ -1526,9 +1536,58 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
   answer.
 - There is one schema and one migration for every tenant. This suits many
   tenants.
+- The foreign key into `sys::roles` (§12.4) means alice's role cannot be
+  dropped while her tuple is there. Dropping it in the same transaction as
+  deleting her tuple works, because constraints are checked at commit.
+  Without the foreign key, a later role that happened to be called alice
+  would see acme's rows.
 
-**Open:** default privileges for new objects, and whether `role_name` is a
-type of its own.
+### 12.4 The catalog
+
+The catalog is ordinary relvars in a namespace of its own, `sys`. They are
+read with the same language as any other data, and can be joined with it:
+
+```
+// Everything alice owns.
+sys::objects where owner = role_name("alice")
+
+// Roles that belong to no tenant.
+sys::roles { role } !~ app::tenant_roles
+```
+
+- `sys` is made with the database and cannot be dropped. Nobody declares
+  objects in it, a superuser included.
+- Its relvars are read-only. They change only through declarations and
+  grants: `stored`, `alter`, `drop`, `grant` and `revoke`. An `insert` into
+  `sys::roles` is an error that says to use `stored role`.
+- Reading them needs `read`, like any relvar, and `grant read on namespace
+  sys` gives all of it.
+- User data can have foreign keys into them, as `app::tenant_roles` does.
+  A declaration that would break one is an error, like any other change
+  that breaks a constraint.
+- Their schema is part of the language, documented with it and versioned
+  with it, not an internal detail that changes between releases. Catalog
+  types such as `role_name` and an enum of object kinds come with it.
+
+A sketch of what it holds; the exact schema is still to be written:
+
+| Relvar | Holds |
+|---|---|
+| `sys::namespaces` | each namespace and its owner |
+| `sys::roles` | each role (as `role`), and whether it is a superuser |
+| `sys::role_members` | which roles are granted which, and `with grant` |
+| `sys::objects` | each stored object: namespace, name, kind and owner |
+| `sys::attributes` | each relvar's and type's attributes and their types |
+| `sys::keys`, `sys::foreign_keys` | each key and foreign key |
+| `sys::grants` | each privilege, its grantee and grantor, and `with grant` |
+| `sys::dependencies` | which object depends on which (§9.1) |
+
+**Open:** whether a role with no `read` on `sys` should still see the
+catalog rows for objects it may use, as Postgres lets every role read its
+catalog. In one database shared by tenants, the plain answer of "nothing
+without a grant" leaks nothing, but leaves tools unable to show a role its
+own objects. A view in `sys` that keeps the rows for `current_role()` would
+give that without showing one tenant another's.
 
 ## 13. Results and clients
 
