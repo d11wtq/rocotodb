@@ -33,6 +33,7 @@ is not decided yet. **Proposal:** marks a suggestion that is not agreed yet.
 - **Strings** use double quotes. `"#{expr}"` interpolates a value.
 - **Comments** are written `// ...`.
 - **Parameters** are written `$name` (§13.1).
+- **Ranges** are written `a..b`, or `a..<b` to leave out the end (§3.7).
 
 **Out of scope for now:** regex literals. A `/pattern/` form would make the
 lexer depend on context: after a value, `/` means division, and `//` would
@@ -46,7 +47,7 @@ regex and not a string.
 
 ```
 let const fn if else match for while break continue return where is
-insert update delete drop alter and or not trait impl self implicit
+insert update delete drop alter and or not protocol impl self
 grant revoke use ref
 ```
 
@@ -105,8 +106,8 @@ types.
 - `x.round(2)` gives scale 2, rounding half away from zero. Its argument
   must be a constant, because it decides the result type.
 - Widening, to a type with at least as many digits before and after the
-  point, is lossless, so it is one of the standard library's implicit
-  conversions (§3.6). `decimal<10, 2>` and `decimal<12, 4>` can then be
+  point, is lossless, so it is one of the standard library's coercions
+  (§3.6). `decimal<10, 2>` and `decimal<12, 4>` can then be
   compared and added.
 - Division keeps the larger of the two scales and truncates toward zero, as
   integer division does: `decimal<4, 2>` `1.00 / 3.00` is `0.33`. Integer
@@ -206,7 +207,7 @@ match status { pending => 0, shipped => 1, delivered => 2 }
 
 Types and enums can be generic (§3.5).
 
-Tutorial D's `ORDERED` and `ORDINAL` types become traits: `ordered` and
+Tutorial D's `ORDERED` and `ORDINAL` types become protocols: `ordered` and
 `discrete` (§3.6).
 
 ### 3.3 Tuple, relation and array types
@@ -322,7 +323,7 @@ Sugar:
 - `a ?? b` gives the value inside `a` if it is `some`, and otherwise `b`.
 - A value of type `T` is accepted where `option<T>` is expected, and
   becomes `some(value)`. This is not special-cased: it is the standard
-  library's `implicit impl<T> from<T> for option<T>` (§3.6).
+  library's `impl<T> coerce<T> for option<T>` (§3.6).
 - `none` needs no type annotation where the expected type is known. That is
   ordinary type inference, not a conversion.
 
@@ -338,7 +339,7 @@ fn first_or<T>(a: T[], fallback: T) -> T { ... }
 fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
-A bound says what a parameter must support: `shape`, or one or more traits
+A bound says what a parameter must support: `shape`, or one or more protocols
 (§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4), so equality
 needs no bound.
 
@@ -388,21 +389,21 @@ Generic functions are type-checked once, where they are defined. Each call
 site then instantiates them with concrete types and headings. The engine
 only ever sees concrete types and schemas.
 
-### 3.6 Traits
+### 3.6 Protocols
 
-A trait names a set of operators that a type can support. Traits are how
+A protocol names a set of operators that a type can support. Protocols are how
 user-defined operators extend the built-in ones: `<` works on any type that
 implements `ordered`, and `+` on any type that implements `numeric`.
 
 ```
-trait ordered {
+protocol ordered {
   fn cmp(a: self, b: self) -> ordering;    // ordering = enum { less, equal, greater }
 
   // A default implementation: types that implement `cmp` get it free.
   fn lt(a: self, b: self) -> bool { a.cmp(b) = ordering::less }
 }
 
-trait discrete: ordered {
+protocol discrete: ordered {
   fn first() -> self;
   fn last() -> self;
   fn next(a: self) -> self?;
@@ -416,23 +417,24 @@ impl ordered for version {
 }
 ```
 
-- `impl` gives a trait's operators for a type. `derives` asks for the
+- `impl` gives a protocol's operators for a type. `derives` asks for the
   obvious implementation. For an enum, that orders variants as they are
   declared. For a restricted type such as `qty`, it reuses the base type's.
 - A restricted type gets no operators from its base type unless it asks.
   `qty` can derive `ordered` and `numeric`, but a type such as `user_id = i64`
   should not get arithmetic just because `i64` has it.
-- Trait operators are functions, so they are pure (§10) and can be used in
+- Protocol operators are functions, so they are pure (§10) and can be used in
   queries, views and constraints.
 - The built-in scalar types implement `ordered`, and the numeric types also
   implement `numeric`.
 
-| Built-in trait | Gives |
+| Built-in protocol | Gives |
 |---|---|
 | `ordered` | `< <= > >=`, `min`, `max`, `order by` |
 | `discrete` | `first`, `last`, `next`, `prev`, on top of `ordered` |
 | `numeric` | `+ - * /`, unary `-`, `sum`, `avg` |
-| `from<T>` | Conversion from `T`: `qty::from(5)`, or `implicit` (below) |
+| `from<T>` | Conversion from `T`: `qty::from(5)` (below) |
+| `coerce<T>` | The `from<T>` conversion, applied without being asked (below) |
 | `aggregate<T, R>` | An accumulator over values of `T`, giving `R`: `sum`, `avg`, `mean::over(r, e)` (§7.5) |
 
 `discrete` means every value but the last has a definite next one, and every
@@ -443,10 +445,10 @@ and whole words are clearer.
 
 #### Conversions
 
-`from<T>` is a trait with a type parameter, as in Rust:
+`from<T>` is a protocol with a type parameter, as in Rust:
 
 ```
-trait from<T> {
+protocol from<T> {
   fn from(v: T) -> self;
 }
 
@@ -455,50 +457,108 @@ impl from<i32> for qty { fn from(v: i32) -> qty { qty(v) } }
 
 A conversion is explicit by default. `qty::from(5)` is fine, but passing `5`
 where a `qty` is expected is still a type error, so nominal types keep
-their meaning. An `implicit impl` is also applied wherever its source type
-is given and its target type is expected:
+their meaning. A type that also implements `coerce<T>` gets the
+conversion applied wherever a `T` is given and the type is expected.
+`coerce<T>` has no operators of its own. It requires `from<T>`, and says
+that conversion may happen without being asked:
 
 ```
-implicit impl<T> from<T> for option<T> { fn from(v: T) -> T? { some(v) } }
-implicit impl from<i32> for i64 { ... }    // lossless widening
+protocol coerce<T>: from<T> {}
+
+impl<T> from<T> for option<T> { fn from(v: T) -> T? { some(v) } }
+impl<T> coerce<T> for option<T> {}
+
+impl from<i32> for i64 { ... }
+impl coerce<i32> for i64 {}                // lossless widening
 ```
 
-- An implicit conversion is applied only where the expected type is already
-  known, and only one step at a time. So `5` where `i32??` is expected is an
-  error. Write `some(5)`, and that `some` then converts.
-- An implicit conversion must be lossless and must never fail.
-- In version 1, only the standard library declares implicit conversions:
-  `T` to `T?`, and widening between numeric types, decimals included
-  (§3.1). `implicit` in user code is an error. If users
-  could, a user-written `implicit from<i64> for user_id` would let any
-  integer pass as a user id, which is the mistake nominal types exist to
-  catch.
+- A coercion is applied only where the expected type is already known, and
+  only one step at a time. So `5` where `i32??` is expected is an error.
+  Write `some(5)`, and that `some` then converts.
+- A coercion must be lossless and must never fail.
+- It is an ordinary protocol, not a keyword or a kind of `impl`, so the
+  rules for which conversions happen silently are the rules for who may
+  implement a protocol.
+- In version 1, only the standard library implements `coerce`: `T` to
+  `T?`, and widening between numeric types, decimals included (§3.1). An
+  `impl coerce` in user code is an error. If users could, a user-written
+  `impl coerce<i64> for user_id` would let any integer pass as a user id,
+  which is the mistake nominal types exist to catch.
 
-- A trait may give default implementations, which an `impl` can replace.
+- A protocol may give default implementations, which an `impl` can replace.
   `ordered` needs only `cmp`, and the rest of `<`, `<=`, `min` and `max` follow.
-- Users can implement the built-in traits for their own types.
-- **Deferred:** user-defined traits. The mechanism is cheap, but the rules
-  for who may implement which trait for which type are not (Rust's orphan
-  rule). Traits and impls are stored objects that can sit in different
+- Users can implement the built-in protocols for their own types, except
+  `coerce`.
+- **Deferred:** user-defined protocols. The mechanism is cheap, but the rules
+  for who may implement which protocol for which type are not (Rust's orphan
+  rule). Protocols and impls are stored objects that can sit in different
   namespaces under different owners. This waits for namespaces and
   privileges.
 
-The word is `trait`. Rocoto chooses an implementation at compile time, by
+The word is `protocol`, as in Swift and Elixir. Rust calls the same idea a
+trait. As in Rust, Rocoto chooses an implementation at compile time, by
 argument type or by expected result type (`qty::from(5)`,
-`priority::first()`), as Rust does. Swift and Elixir call the same idea a
-protocol.
+`priority::first()`).
 
-#### Calling trait operators
+#### Calling protocol operators
 
 Both forms are allowed, as in Rust:
 
 ```
 a.cmp(b)            // method form: shorthand for the next line
-ordered::cmp(a, b)  // qualified: the trait name is a namespace, as in Elixir
-cmp(a, b)           // bare, when only one trait in scope defines `cmp`
+ordered::cmp(a, b)  // qualified: the protocol name is a namespace, as in Elixir
+cmp(a, b)           // bare, when only one protocol in scope defines `cmp`
 ```
 
-Where two traits in scope define the same name, the call must be qualified.
+Where two protocols in scope define the same name, the call must be qualified.
+
+### 3.7 Ranges
+
+`range<T>` is a built-in generic type, for any `T` that is `discrete`
+(§3.6). `a..b` includes its end, and `a..<b` excludes it:
+
+```
+1..10                              // 1 to 10: range<i32>
+0..<n                              // 0 to n - 1
+date(2026, 1, 1)..date(2026, 12, 31)
+priority::low..priority::high      // an enum that derives `discrete`
+
+for i in 0..<count(a) { ... }
+(1..5).contains(x)
+```
+
+- A range is finite, because both ends are required. There is no `a..` or
+  `..b`: everything Rocoto runs must end, and an open end gives nothing to
+  loop over. Ranges over types that are only `ordered`, such as floats, are
+  left out for the same reason.
+- A range is an ordinary value, with `contains`, `count`, `first` and
+  `last`. `first` and `last` give `T?`, because a range can be empty.
+- A range whose end comes before its start is empty: `5..1` has no values,
+  and so does `n..<n`. There are no ranges that count down.
+- Equality is on the values a range holds, so `1..<5 = 1..4`, and all empty
+  ranges of a type are equal (§4).
+- Iterating a range gives its values in order, so a `for` loop over a range
+  is deterministic and is allowed in a function (§10), as a loop over an
+  array is.
+- `..` binds less tightly than arithmetic, so `0..n - 1` is `0..(n - 1)`.
+  It does not chain: `a..b..c` is an error.
+- The lexer tells `..` and `..<` from `...`, the spread (§3.4), by taking
+  the longest match.
+- `r.step(n)` keeps every `n`th value, starting from the first:
+  `(0..10).step(5)` holds 0, 5 and 10, and `(0..<10).step(5)` holds 0
+  and 5. A step is a count of `next`s, so it works for any `discrete`
+  type: `(d1..d2).step(7)` is every seventh day. `n` must be at least 1,
+  and `step(0)` panics. A stepped range is still a `range<T>`, and
+  `contains`, `count` and equality use the values it holds.
+- There is no classic `for (i = 0; i < n; i++)` loop. A range covers
+  counting, and `while` covers the rest.
+- Durations and intervals are not ranges. A `duration` type, or a range of
+  timestamps, can be added later without changing these rules.
+
+**Open:** turning a range into a relation, so a query can join with it, as
+SQL's `generate_series` does. A report with a row for every day, including
+days with no orders, needs a relation of dates. A function such as
+`(d1..d2).relation(day)`, giving `relation { day: date }`, is one form.
 
 ## 4. Equality and ordering
 
@@ -519,7 +579,7 @@ values rarely compare equal (`0.1 + 0.2 != 0.3`). So declaring a key that
 includes a float attribute is allowed but draws a warning. This includes a
 float inside a user type or a tuple-valued attribute.
 
-Ordering comes from the `ordered` trait (§3.6). An enum is ordered only if
+Ordering comes from the `ordered` protocol (§3.6). An enum is ordered only if
 it derives or implements `ordered`.
 
 ## 5. Values
@@ -583,7 +643,7 @@ so nothing is lost, and the parser needs to look only two tokens ahead.
   thing: true when exactly one side is. Tutorial D's `EQUIV` is just `=` on
   booleans, so there is no separate operator.
 - **Attribute access:** `t.sno`, on tuples and on structured types (§3.2).
-- **Method calls:** `x.f(args)` means `f(x, args)`, for functions and trait
+- **Method calls:** `x.f(args)` means `f(x, args)`, for functions and protocol
   operators (§3.6). `t.sno` reads a field and `t.sno()` calls a method, so
   the parentheses tell them apart even when the names are the same.
 - Relational operators are not methods. A query is written
@@ -762,14 +822,14 @@ is evaluated for each tuple of `r`.
 - `sum` and `count` of an empty relation are `0`. `avg`, `min` and `max` of
   one have no value, so they return `T?`.
 
-#### The `aggregate` trait
+#### The `aggregate` protocol
 
 An aggregate is an accumulator. The engine computes it in parallel over
 parts of a relation and then merges the parts, so it is not a loop over the
 tuples in order.
 
 ```
-trait aggregate<T, R> {
+protocol aggregate<T, R> {
   fn init() -> self;
   fn step(acc: self, v: T) -> self;        // fold in one value
   fn merge(a: self, b: self) -> self;      // combine two partial results
@@ -795,7 +855,7 @@ impl aggregate<f64, f64?> for mean {
   and `merge` must give the same result whatever order values arrive in.
   The compiler cannot check this, so it is the implementer's promise.
   Floating-point addition keeps it only approximately.
-- The trait maps directly onto the engine's own accumulators, so a
+- The protocol maps directly onto the engine's own accumulators, so a
   user-defined aggregate runs in parallel like a built-in one.
 
 #### Percentiles
@@ -869,7 +929,7 @@ the client does, and builds it in full only when code needs random access
 
 ### 7.7 Extraction
 
-- **Proposal:** `only_tuple_in(r)` returns the single tuple of `r`, and is an error
+- `sole(r)` returns the single tuple of `r`, and is an error
   unless `r` has exactly one. This is Tutorial D's `TUPLE FROM`.
 - Attribute access is `t.sno`, and the components of a structured type are
   read the same way (`a.street`), so Tutorial D's `THE_` operators are not
@@ -1153,7 +1213,7 @@ There are two kinds of operator.
 - A procedure can loop over a relation directly, with `for t in r { ... }`.
   The order is unspecified, so this is not allowed in a function, where the
   result could depend on it. A function uses aggregates instead, or loops
-  over an array from `order by`.
+  over an array from `order by` or a range (§3.7).
 - A `ref` parameter refers to the caller's variable, a relvar or any other,
   such as an `i32`. `ref` is written at the call site too, so the arguments
   that may change are visible there. Relational assignment to a `ref`
@@ -1195,6 +1255,11 @@ bump!(ref counter);
 - The name is `ref`, as in C#. Rust's `mut x` parameter is a local copy
   that the caller never sees, so it would mislead. A sigil such as `&r`
   would clash with `&`, which is intersection.
+
+**Open:** the keyword `fn`, or `def`. `def` would suit functions and
+procedures alike. But a procedure can be described as a function with
+effects, marked by `!`, and `fn` then fits both. Rocoto is not Rust, so
+the choice need not follow Rust.
 
 Every operator returns a value. One with nothing to return gives `{}`, the
 empty tuple, which has exactly one value (§5). This is Rust's `()`, and
@@ -1239,7 +1304,7 @@ Users cannot define new operator symbols, such as Postgres's `@>` or `->>`.
 - An operator that applies only to some types is hard to read, as
   Postgres's are. A method says what it does: `doc.contains(other)`,
   `doc.get("name")`.
-- User types still get the existing operators, through traits (§3.6): `<`
+- User types still get the existing operators, through protocols (§3.6): `<`
   through `ordered` and `+` through `numeric`. That needs nothing new in
   the parser, because the symbols are fixed and only their meaning for a
   type is added.
@@ -1341,7 +1406,15 @@ let added = transaction 'tx {
 ## 12. Namespaces and privileges
 
 **Draft.** This section is a starting point for discussion. Authentication
-(how a connection proves which role it is) is out of scope.
+(how a connection proves which role it is) is out of scope for this
+document. It belongs to the wire protocol, not the language. Notes for when
+it comes up:
+
+- It is likely to use public keys, a password exchange, or both, not OAuth.
+  It must be strong from the first release.
+- Roles live in the catalog, so the order of work is a bootstrap: first a
+  system with fixed roles for testing, then authentication that reads roles
+  from the queryable catalog (§12.4).
 
 ### 12.1 Namespaces
 
@@ -1490,7 +1563,7 @@ stored let app::tenant_roles: relation { role: role_name, tenant: tenant_id }
   foreign key { role } in sys::roles;
 
 stored fn app::current_tenant() -> tenant_id {
-  only_tuple_in(app::tenant_roles where role = current_role()).tenant
+  sole(app::tenant_roles where role = current_role()).tenant
 }
 
 // What a tenant sees: its own projects, without the `tenant` attribute.
@@ -1529,7 +1602,7 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
   say this: an attribute that a view removes, but whose value its
   restriction fixes, is filled in on insert.
 - A role in `tenant_users` with no tuple in `app::tenant_roles` gets an
-  error from `only_tuple_in`, not every tenant's rows. The view fails
+  error from `sole`, not every tenant's rows. The view fails
   closed.
 - `app::current_tenant()` reads a relvar. That is safe in a function for
   the same reason `now()` is: within a transaction it always gives the same
@@ -1603,7 +1676,7 @@ result:
 ```
 my_sequence.next!()           // 42 : i64
 order_count                   // the variable's value
-only_tuple_in(s where sno = sno("S1"))    // a tuple
+sole(s where sno = sno("S1")) // a tuple
 s order by { sno }            // an array, in order
 s where city = "Paris"        // a relation
 insert s [ ... ]              // the tuples it added (§8)
@@ -1708,7 +1781,7 @@ A failure at run time is a panic. It aborts the whole request, and nothing
 can catch it: there is no `try`.
 
 - A key or constraint violation, division by zero, overflow,
-  `only_tuple_in` on a relation without exactly one tuple, and `next!()`
+  `sole` on a relation without exactly one tuple, and `next!()`
   on an exhausted sequence all panic. So does `panic("message")`, which,
   like `rollback`, fits wherever a value is expected.
 - A panic undoes everything not yet committed: the request's transaction
@@ -1793,10 +1866,10 @@ Each code has a page of documentation, which the CLI shows with
 | `WRAP UNWRAP` | the brace form, with no keywords (§7.3) |
 | `SUMMARIZE` | `group ... by` then the brace form (§7.4) |
 | `GROUP UNGROUP` | `group ... by`, `ungroup` |
-| `TUPLE FROM`, `FROM`, `THE_` | `only_tuple_in(r)`, `t.a`, `a.street`, pattern matching |
+| `TUPLE FROM`, `FROM`, `THE_` | `sole(r)`, `t.a`, `a.street`, pattern matching |
 | `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
 | read-only and update operators | `fn`, `fn name!` |
-| `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
+| `ORDERED`, `ORDINAL` | the protocols `ordered` and `discrete` |
 | `DIVIDEBY` | `group`, then `>=` (§7.4) |
 | `TCLOSE` | `traverse { a -> b }` (§7.8) |
 | `INSERT`, `D_INSERT` | `s := s \| r`, `insert` (§8) |
