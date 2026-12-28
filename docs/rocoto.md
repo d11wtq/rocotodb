@@ -1006,8 +1006,8 @@ calls:
 type temp_id = i64;
 stored let t: relation { id: temp_id } key { id };    // error: `temp_id` is not stored
 
-let limit = 10;
-stored let top = virtual (s where status > limit) key { sno };   // error: `limit` is not stored
+let min_status = 10;
+stored let top = virtual (s where status > min_status) key { sno };   // error: `min_status` is not stored
 ```
 
 The fix is to store the dependency, or to use a literal or a `stored const`.
