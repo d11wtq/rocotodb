@@ -1633,18 +1633,23 @@ loses nothing, in both directions. Many client languages, such as Ruby and
 TypeScript, have no enums of their own, and this form suits them all:
 
 ```
-weapon::crossbow(arrow::flint)     { kind: "crossbow", value: { kind: "flint" } }
+arrow::flint                       { kind: "flint" }
+weapon::crossbow(arrow::flint)     { kind: "crossbow", fields: [{ kind: "flint" }] }
 weapon::rifle { caliber: 7.62, auto: false }
-                                   { kind: "rifle", caliber: 7.62, auto: false }
-some(none)                         { kind: "some", value: { kind: "none" } }
-none                               { kind: "none" }
-ok(5)                              { kind: "ok", value: 5 }
+                                   { kind: "rifle", fields: { caliber: 7.62, auto: false } }
+some(none)                         { kind: "some", fields: [{ kind: "none" }] }
+some([])                           { kind: "some", fields: [[]] }
+ok(5)                              { kind: "ok", fields: [5] }
 ```
 
-- The variant's name is always in `kind`. Named fields sit beside it
-  under their own names. One positional field is `value`, and several are
-  an array, `values`. A named field called `kind`, `value` or `values` is
-  renamed by the client library's own rule.
+- The variant's name is in `kind`, never the type's name. Its fields are
+  in `fields`: an array for positional fields, even just one, and an
+  object for named fields. A unit variant has no `fields`, and
+  `"fields": []` is rejected on input, so every value has exactly one
+  form.
+- The form describes itself. A reader needs no type to tell a unit
+  variant from the others, or positional fields from named ones, and a
+  field's name can never clash with `kind`.
 - On the wire an enum is an Arrow dense union, with one child for each
   variant, and the metadata gives its Rocoto type.
 - `some(none)` and `none` stay different, so a value read from one result
@@ -1655,7 +1660,7 @@ ok(5)                              { kind: "ok", value: 5 }
 - A client can generate its language's types from the catalog (§12.4). In
   TypeScript the tagged form is then a discriminated union, which
   `switch (w.kind)` narrows and checks for exhaustiveness. Ruby's pattern
-  matching (`case w in { kind: "crossbow", value: }`) needs nothing
+  matching (`case w in { kind: "crossbow", fields: [a] }`) needs nothing
   generated.
 
 ### 13.1 Parameters
