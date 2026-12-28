@@ -1046,7 +1046,7 @@ Objects that are not stored can use stored ones freely.
 
 #### Sequences
 
-**Proposal:** `sequence<T>` is a built-in generic type, for numbering
+`sequence<T>` is a built-in generic type, for numbering
 things. `T` must implement `discrete` (§3.6), as `u32` and `i64` do:
 
 ```
