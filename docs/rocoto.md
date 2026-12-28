@@ -55,7 +55,7 @@ used as names:
 stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
-left full derives has set
+left full derives has set cascade
 ```
 
 ## 3. Types
@@ -1054,7 +1054,22 @@ structure needs `alter`.
 The catalog records what each stored object depends on. Dropping an object
 that others depend on is an error that names them, and so is an `alter`
 that would break one, such as dropping an attribute that a view uses.
-**Open:** whether to offer a `cascade` form.
+`cascade` drops the dependents too, and theirs in turn:
+
+```
+drop type qty cascade;            // drops qty and everything that uses it
+alter sp drop { qty } cascade;    // drops the views and constraints that use qty
+```
+
+- It drops whatever depends on the object, base relvars included, so their
+  data goes too. Dropping a type drops the relvars whose headings use it;
+  it does not quietly remove one attribute from them.
+- It needs the privilege to drop every object it reaches, and fails as a
+  whole otherwise.
+- Like `delete`, it returns what it removed: a relation of the dropped
+  objects, with their kinds and names.
+- It runs in a transaction like any other statement, so it can be rolled
+  back.
 
 #### Changing a constant
 
