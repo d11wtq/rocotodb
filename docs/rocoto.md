@@ -729,6 +729,17 @@ The order matters. Joining first and grouping afterwards gives a supplier
 with no shipments a group with one tuple, `{ pno: none, qty: none }`, so
 `count(items)` would be 1, not 0.
 
+Relational division (Tutorial D's `DIVIDEBY`) has no operator either. "The
+suppliers who supply every part" is a group and a superset test (§7.1):
+
+```
+(sp group items by { sno }) where items { pno } >= p { pno }
+```
+
+If there are no parts at all, division says every supplier qualifies, but
+a supplier with no shipments has no group here. Use the left join above if
+that case matters.
+
 ### 7.5 Aggregates
 
 `count(r)`, `sum(r, e)`, `avg(r, e)`, `min(r, e)` and `max(r, e)`, where `e`
@@ -859,8 +870,8 @@ the client does, and builds it in full only when code needs random access
 - Enum fields are read by pattern matching. `w.caliber` is an error on a
   `weapon`, because only one of its variants has that field.
 
-**Open:** division (`DIVIDEBY`), transitive closure (`TCLOSE`) and image
-relations, either as built-in functions or as operators.
+**Open:** transitive closure (`TCLOSE`) and image relations, either as
+built-in functions or as operators.
 
 ## 8. Updates
 
@@ -1067,4 +1078,5 @@ a transaction open after it returns, so one of the two has to go.
 | `TABLE_DEE`, `TABLE_DUM` | `DEE`, `DUM` |
 | read-only and update operators | `fn`, `fn name!` |
 | `ORDERED`, `ORDINAL` | the traits `ordered` and `discrete` |
-| `D_INSERT I_DELETE DIVIDEBY TCLOSE IMAGE_IN` | open |
+| `DIVIDEBY` | `group`, then `>=` (§7.4) |
+| `D_INSERT I_DELETE TCLOSE IMAGE_IN` | open |
