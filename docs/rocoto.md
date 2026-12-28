@@ -1560,8 +1560,14 @@ sys::roles { role } !~ app::tenant_roles
 - Its relvars are read-only. They change only through declarations and
   grants: `stored`, `alter`, `drop`, `grant` and `revoke`. An `insert` into
   `sys::roles` is an error that says to use `stored role`.
-- Reading them needs `read`, like any relvar, and `grant read on namespace
-  sys` gives all of it.
+- Every role can read them, but sees only the rows about itself: objects
+  it owns or holds a privilege on, the roles it is or belongs to, and
+  grants made to or by it. They are views that keep the rows for
+  `current_role()`, so one tenant never sees another's namespaces, and a
+  tool can show any role its own objects.
+- `grant read on namespace sys` lifts the filter and shows every row, as a
+  superuser sees. The names stay the same either way, so a tool needs no
+  second set of queries for administrators.
 - User data can have foreign keys into them, as `app::tenant_roles` does.
   A declaration that would break one is an error, like any other change
   that breaks a constraint.
@@ -1582,12 +1588,8 @@ A sketch of what it holds; the exact schema is still to be written:
 | `sys::grants` | each privilege, its grantee and grantor, and `with grant` |
 | `sys::dependencies` | which object depends on which (§9.1) |
 
-**Open:** whether a role with no `read` on `sys` should still see the
-catalog rows for objects it may use, as Postgres lets every role read its
-catalog. In one database shared by tenants, the plain answer of "nothing
-without a grant" leaks nothing, but leaves tools unable to show a role its
-own objects. A view in `sys` that keeps the rows for `current_role()` would
-give that without showing one tenant another's.
+Postgres lets every role read the whole catalog. In one database shared by
+tenants, that would show each tenant the others' namespaces and roles.
 
 ## 13. Results and clients
 
