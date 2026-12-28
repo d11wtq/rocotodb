@@ -327,6 +327,8 @@ Sugar:
 
 Options also make outer joins well-typed (§7.1).
 
+`result<T, E>` is built in too, for failures the caller handles (§14.2).
+
 #### Generic functions and bounds
 
 ```
@@ -1281,27 +1283,59 @@ are three kinds, and only one of them needs marking:
 
 ## 11. Transactions
 
+A request with no transaction commands runs as one transaction: everything
+in it commits, or none of it does. `begin`, `commit` and `rollback` set the
+boundaries explicitly.
+
 ```
-begin;  ...  commit;          // or rollback;
+begin;  ...  commit;              // or rollback;
 
-transaction {                 // commits at the end of the block;
-  delete x;                   // rolls back if anything inside fails
-  delete y;
-}
+begin 'import;
+delete staging;
+begin 'batch;                     // nested: a savepoint inside 'import
+insert staging other;
+rollback 'import;                 // undoes both, and ends both
 ```
 
-- `rollback;` inside a `transaction` block rolls back and leaves the block.
-  `commit;` commits and leaves it.
-- A `transaction` block inside an open transaction is a nested transaction,
-  implemented as a savepoint. **Proposal:** labels, such as
-  `transaction 'outer { ... }`, let a nested block commit or roll back an
-  outer one.
-- **Proposal:** bare `begin`, `commit` and `rollback` are only allowed at the
-  top level of a script or session. Procedures use `transaction` blocks,
-  which nest within the caller's transaction and cannot split it.
+- A `begin` inside an open transaction starts a nested one, which is a
+  savepoint. A label, `'name`, is optional. `commit` and `rollback` with no
+  label act on the innermost transaction.
+- Committing a nested transaction merges its changes into the enclosing
+  one. Only committing the outermost makes them durable.
+- `rollback 'name` undoes everything since that `begin`, and ends that
+  transaction and every one begun inside it.
+- A label is in scope from its `begin` until its transaction ends. Naming
+  one that is not is an error (§14).
+- Bare `begin`, `commit` and `rollback` are only allowed at the top level
+  of a script or session. Procedures use `transaction` blocks, which nest
+  within the caller's transaction and cannot split it. So no procedure can
+  leave a transaction open after it returns.
 
-**Open:** this conflicts with the earlier idea that a procedure could leave
-a transaction open after it returns, so one of the two has to go.
+### 11.1 Transaction blocks
+
+A `transaction` block is an expression. Reaching its end commits it, and
+its value is its last expression:
+
+```
+let added = transaction 'tx {
+  let added = insert orders [ ... ];
+  if count(added) = 0 { rollback 'tx none }
+  some(added)
+};
+```
+
+- `commit 'tx v` and `rollback 'tx v` leave the block `'tx` with the value
+  `v`, as Rust's `break 'label v` leaves a block. Without `v` the value is
+  `{}`, and without a label they act on the innermost block.
+- Every way out of a block must give the same type. `commit` and `rollback`
+  never produce a value where they stand, so they fit anywhere, such as an
+  `if` with no `else`.
+- Labels on blocks are lexical. A nested block can name an outer one, and
+  `rollback 'outer` from inside it leaves both.
+- A block inside an open transaction is nested, so its `commit` merges
+  into the enclosing transaction (§11).
+- `rollback` is for expected outcomes, such as "nothing to do, so undo".
+  Failures are panics, which no block can catch (§14).
 
 ## 12. Namespaces and privileges
 
@@ -1517,7 +1551,81 @@ A client sends only names and values, never types. Where the wire type is
 not the one wanted, the script converts it, as other databases' clients do
 with a cast.
 
-## 14. Tutorial D coverage
+## 14. Errors
+
+### 14.1 Panics
+
+A failure at run time is a panic. It aborts the whole request, and nothing
+can catch it: there is no `try`.
+
+- A key or constraint violation, division by zero, overflow,
+  `only_tuple_in` on a relation without exactly one tuple, and `next!()`
+  on an exhausted sequence all panic. So does `panic("message")`, which,
+  like `rollback`, fits wherever a value is expected.
+- A panic undoes everything not yet committed: the request's transaction
+  with all its nested ones, or, if the session began a transaction in an
+  earlier request, that whole transaction. Undoing only an inner block
+  would amount to catching it.
+- The client gets an error (§14.3). If it has already received results of
+  earlier statements, the error says they were undone.
+- Pure code can panic, as division by zero shows, so a function that may
+  panic is still a function.
+
+### 14.2 Results
+
+`result<T, E>` is a built-in enum, `enum { ok(T), err(E) }`, for failures
+that the caller is expected to handle. It is an ordinary value: an `err`
+that reaches the client is sent like any other value, not turned into an
+abort. A script turns one into a panic explicitly:
+
+```
+let id = parse_id($text).expect("not a valid id");    // panics on err
+let n = parse_count($text).unwrap();                 // panics with a default message
+```
+
+**Deferred:** Rust's `?` for passing an `err` on. `?` already means both a
+predicate name and `T?`.
+
+### 14.3 Error codes
+
+Every error has a code: a dotted name whose first part is its category.
+A client can handle a category with a prefix check, without listing every
+code. A code is never reused or given a new meaning, and it is the
+contract: messages can change.
+
+| Category | Found | Examples | The client usually |
+|---|---|---|---|
+| `syntax` | parsing | `syntax.unexpected_token`, `syntax.unterminated_string` | fixes the script |
+| `name` | resolving names | `name.unknown`, `name.ambiguous` | fixes the script |
+| `type` | type checking | `type.mismatch`, `type.not_exhaustive`, `type.heading_clash` | fixes the script |
+| `param` | binding parameters | `param.missing`, `param.unexpected`, `param.invalid` | fixes the call |
+| `privilege` | checking access | `privilege.denied` | escalates |
+| `constraint` | running | `constraint.key`, `constraint.foreign_key`, `constraint.type`, `constraint.named` | reports it |
+| `runtime` | running | `runtime.division_by_zero`, `runtime.overflow`, `runtime.cardinality`, `runtime.exhausted`, `runtime.panic` | reports it, or fixes the code |
+| `schema` | changing the schema | `schema.dependency`, `schema.incompatible` | fixes the change |
+| `transaction` | running | `transaction.conflict`, `transaction.no_label` | retries a `conflict` |
+| `system` | anywhere | `system.io`, `system.internal` | retries later, or reports a bug |
+
+- The first five are found before anything runs, so nothing has changed.
+  The rest happen while the request runs, and it is undone.
+- `transaction.conflict` is the one error a client should simply retry.
+  Under MVCC it is common, so a driver can retry it automatically.
+
+Every error carries:
+
+- `code`, as above;
+- `message`, for people;
+- `spans`, where in the script, with labels, as rustc shows them;
+- `help`, an optional suggestion, such as "did you mean `tuple shipment`?";
+- `details`, fields particular to the code: for `constraint.key`, the
+  relvar, the key and the values that clashed;
+- `statement` and `undone`: which statement failed, and whether results
+  already sent were undone.
+
+Each code has a page of documentation, which the CLI shows with
+`tbd explain constraint.key`, as `rustc --explain` does.
+
+## 15. Tutorial D coverage
 
 | Tutorial D | Rocoto |
 |---|---|
