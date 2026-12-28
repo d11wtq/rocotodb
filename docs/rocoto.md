@@ -46,6 +46,7 @@ regex and not a string.
 ```
 let const fn if else match for while break continue return where is
 insert update delete drop alter and or not trait impl self implicit
+grant revoke use
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
@@ -55,7 +56,7 @@ used as names:
 stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
-left full derives has set cascade
+left full derives has set cascade namespace role
 ```
 
 ## 3. Types
@@ -1089,7 +1090,7 @@ checked like one.
   type. Alter the objects that use it instead.
 - The standard library's constants, such as `DEE`, cannot be changed.
 
-**Open:** namespaces, with paths such as `sales::sp`.
+Namespaces are in §12.
 
 ## 10. Functions and procedures
 
@@ -1192,7 +1193,135 @@ transaction {                 // commits at the end of the block;
 **Open:** this conflicts with the earlier idea that a procedure could leave
 a transaction open after it returns, so one of the two has to go.
 
-## 12. Tutorial D coverage
+## 12. Namespaces and privileges
+
+**Draft.** This section is a starting point for discussion. Authentication
+(how a connection proves which role it is) is out of scope.
+
+### 12.1 Namespaces
+
+```
+stored namespace shared;
+stored namespace app;
+
+stored type shared::email = str where self.contains("@");
+stored let app::users: relation { id: uuid, email: shared::email } key { id };
+
+use shared::email;     // then `email` alone names shared::email
+```
+
+- A namespace holds stored objects. A path such as `app::users` names one.
+  `a::b::c` is allowed, but it is only a longer name: a namespace gives no
+  special access to the ones under it.
+- A name is looked up in the current namespace, then in the standard
+  library, then through `use`. There is no search path like Postgres's
+  `search_path`, which tries namespaces in order and lets an object in one
+  of them hijack a name meant for another.
+- An object can use objects in other namespaces. The dependency rules
+  (§9.1) apply across them, `cascade` included.
+- An `impl` lives in the namespace of its type (§3.6).
+- **Deferred:** moving an object to another namespace, and namespace
+  templates (one schema instantiated per tenant).
+
+### 12.2 Roles and privileges
+
+```
+stored role analyst;
+stored role alice;
+grant analyst to alice;                          // alice has analyst's privileges
+
+grant read on app::users to analyst;
+grant read, insert, update, delete on namespace app to app_service;
+revoke delete on namespace app from app_service;
+```
+
+- A role is a user or a group. Granting a role to another gives it that
+  role's privileges.
+- The privileges are `read`, `insert`, `update` and `delete` on relvars and
+  views, `use` on types, functions and constants, and `alter` and `drop`
+  on any object. `create` on a namespace allows declaring objects in it.
+- A grant on a namespace covers everything in it, including objects added
+  later.
+- Every stored object has an owner, the role that declared it.
+- A view and a function run with their owner's privileges. A role that may
+  read a view need not be able to read the relvars under it. That is how
+  rows and attributes are hidden (§12.3).
+- Constraints run with the database's privileges, so a constraint is always
+  checked whoever makes the change.
+- `current_role()` gives the role of the connection. Like `now()`, it is
+  fixed for the transaction (§10.1), so it can be used in views and
+  functions, but not in constraints.
+- **Open:** whether a procedure runs with its owner's privileges or the
+  caller's. Postgres lets each procedure choose.
+
+### 12.3 Multi-tenancy
+
+There are two patterns, and both work.
+
+**A namespace per tenant.** Each tenant gets the same objects in its own
+namespace, and a grant on the namespace is the whole boundary:
+
+```
+stored namespace acme;
+stored let acme::projects: relation { pno: pno, name: str } key { pno };
+grant read, insert, update, delete on namespace acme to acme_users;
+```
+
+The isolation is strong and easy to see. But the schema is repeated for
+each tenant, and so is every change to it. This suits a few tenants.
+
+**Shared relvars with a `tenant` attribute.** Every tenant's rows are in one
+relvar, and tenants never get a grant on it. They use a view that keeps
+only their own rows:
+
+```
+stored type tenant_id = str;
+
+// Every project, for every tenant. Only the owner can read it.
+stored let app::projects: relation { tenant: tenant_id, pno: pno, name: str }
+  key { tenant, pno };
+
+// Which tenant each role belongs to.
+stored let app::tenant_roles: relation { role: role_name, tenant: tenant_id }
+  key { role };
+
+stored fn app::current_tenant() -> tenant_id {
+  only_tuple_in(app::tenant_roles where role = current_role()).tenant
+}
+
+// What a tenant sees: its own projects, without the `tenant` attribute.
+stored let portal::projects = virtual (
+  (app::projects where tenant = app::current_tenant()) { ... except { tenant } }
+) key { pno };
+
+grant read, insert, update, delete on portal::projects to tenant_users;
+```
+
+A role in `tenant_users` that belongs to `acme` sees only acme's projects,
+as `relation { pno, name }`:
+
+```
+portal::projects where name = "Roadmap"          // acme's, if alice is in acme
+insert portal::projects [ { pno: pno(7), name: "Launch" } ];
+// stored in app::projects as { tenant: "acme", pno: pno(7), name: "Launch" }
+```
+
+- The view runs with its owner's privileges (§12.2), so it can read
+  `app::projects` although the tenant cannot.
+- The insert works because the view fixes `tenant` to one value, so the
+  removed attribute can be filled in. The view update rules (§9) need to
+  say this: an attribute that a view removes, but whose value its
+  restriction fixes, is filled in on insert.
+- `app::current_tenant()` reads a relvar. That is safe in a function for
+  the same reason `now()` is: within a transaction it always gives the same
+  answer.
+- There is one schema and one migration for every tenant. This suits many
+  tenants.
+
+**Open:** the privileges needed to create namespaces and roles; default
+privileges for new objects; and whether `role_name` is a type of its own.
+
+## 13. Tutorial D coverage
 
 | Tutorial D | Rocoto |
 |---|---|
