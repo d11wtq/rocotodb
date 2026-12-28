@@ -988,6 +988,31 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
 - A view can be updated where the update translates unambiguously into
   updates of the relvars under it.
 
+#### Stored objects depend only on stored objects
+
+A stored object can use only other stored objects and the standard library.
+It outlives the session, so it cannot rest on something that ends with it.
+This covers everything a stored object names, directly or through what it
+calls:
+
+- the types in a relvar's heading, and the types and shapes they are built
+  from;
+- the functions, constants and relvars used in a view, a constraint, a
+  default or a type's `where`;
+- the `impl`s behind its operators, such as `ordered` for a `<` on a user
+  type.
+
+```
+type temp_id = i64;
+stored let t: relation { id: temp_id } key { id };    // error: `temp_id` is not stored
+
+let limit = 10;
+stored let top = virtual (s where status > limit) key { sno };   // error: `limit` is not stored
+```
+
+The fix is to store the dependency, or to use a literal or a `stored const`.
+Objects that are not stored can use stored ones freely.
+
 ### 9.1 Changing and dropping
 
 ```
@@ -1005,6 +1030,11 @@ alter sp add { updated_at: timestamp default now() } {
 
 Relational assignment cannot change a relvar's type, so changing its
 structure needs `alter`.
+
+The catalog records what each stored object depends on. Dropping an object
+that others depend on is an error that names them, and so is an `alter`
+that would break one, such as dropping an attribute that a view uses.
+**Open:** whether to offer a `cascade` form.
 
 **Open:** namespaces, with paths such as `sales::sp`.
 
