@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# CodeRabbit's own Clippy runs an older toolchain than the one pinned in
+# rust-toolchain.toml, so cargo refuses to build and it fails with exit
+# code 101 on every PR. CI runs Clippy on the pinned toolchain instead.
+reviews:
+  tools:
+    clippy:
+      enabled: false
