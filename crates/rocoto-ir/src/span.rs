@@ -85,6 +85,10 @@ impl Span {
 
     /// The empty span at byte `at`: a position between two bytes.
     ///
+    /// # Panics
+    ///
+    /// If `at > MAX_SOURCE_LEN`, for the reason given on [`Span::new`].
+    ///
     /// ```
     /// use rocoto_ir::Span;
     ///
@@ -194,7 +198,10 @@ mod tests {
         Span::new(5, 4);
     }
 
+    // On a 32-bit target `MAX_SOURCE_LEN` is `usize::MAX`, so no offset
+    // can pass it, and `+ 1` wouldn't compile.
     #[test]
+    #[cfg(target_pointer_width = "64")]
     #[should_panic(expected = "MAX_SOURCE_LEN")]
     fn a_span_cannot_pass_the_longest_script() {
         Span::new(0, MAX_SOURCE_LEN + 1);

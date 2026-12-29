@@ -28,18 +28,21 @@ if [[ -z $targets ]]; then
   exit 1
 fi
 has() { grep -qx "$1" <<<"$targets"; }
+# A procedural macro crate is a library too, but cargo calls its target
+# `proc-macro`; `--lib` and `--doc` both accept it.
+has_lib() { has lib || has proc-macro; }
 
 args=()
 case "$kind" in
   unit)
-    if has lib; then args+=(--lib); fi
+    if has_lib; then args+=(--lib); fi
     if has bin; then args+=(--bins); fi
     ;;
   integration)
     if has test; then args+=(--test '*'); fi
     ;;
   doc)
-    if has lib; then args+=(--doc); fi
+    if has_lib; then args+=(--doc); fi
     ;;
   *)
     echo "Unknown kind of test: $kind (expected unit, integration or doc)." >&2

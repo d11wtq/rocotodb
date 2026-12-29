@@ -32,6 +32,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# An explicit `bash` runs each step with `-eo pipefail`, so a failure
+# anywhere in a pipeline fails the step. GitHub's default shell leaves
+# out `pipefail`, and `cargo ... | tee` would then pass whatever cargo did.
+defaults:
+  run:
+    shell: bash
+
 env:
   CARGO_TERM_COLOR: always
   # Warnings fail CI, in code and in doc comments alike.
