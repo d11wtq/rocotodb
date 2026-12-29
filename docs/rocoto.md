@@ -1,3 +1,8 @@
+<!--
+SPDX-License-Identifier: MIT OR Apache-2.0
+Copyright (c) 2026 The rocotodb authors
+-->
+
 # Rocoto language: draft specification
 
 Status: **draft**. Rocoto is the query and programming language for rocotodb. It
