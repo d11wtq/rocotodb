@@ -84,7 +84,7 @@ with enum
 | `decimal<p, s>` | Exact decimals, for money. See below. |
 | `str` | UTF-8 text. |
 | `bytes` | |
-| `date`, `time`, `timestamp`, `duration` | |
+| `date`, `time<p>`, `timestamp<p>`, `duration<p>` | See "Times" below. |
 | `uuid` | Stored as 16 bytes, not as text: Arrow's `FixedSizeBinary(16)`, with its canonical `arrow.uuid` extension type. Written `uuid("…")`, and ordered by its bytes. |
 
 `f128` is dropped, because Arrow has no 128-bit float.
@@ -127,6 +127,46 @@ types.
   `-7 / 2` is `-3`. The result is deterministic. For more digits, widen an
   operand first, as in `decimal<12, 6>::from(a) / b`. `round` can only
   remove digits, not recover them. Division by zero is an error.
+
+#### Times
+
+- `date` is a calendar day, with no time of day and no zone.
+- `timestamp<p>` is an instant: a point on the timeline, stored as UTC.
+  No zone is stored with it, so two timestamps are equal exactly when
+  they are the same instant, wherever they were written. This is what
+  Postgres's `timestamptz` holds; Postgres's plain `timestamp` is the
+  wall-clock type deferred below.
+- `time<p>` is a time of day, from midnight up to but not including the
+  next midnight, with no zone. There are no leap seconds.
+- `duration<p>` is an exact length of time, which can be negative. It
+  is a count of seconds and fractions of one, not of calendar units:
+  "one month" or "one day" across a daylight-saving change are not
+  durations.
+
+The const parameter `p` is the precision: how many digits after the
+second a value keeps. It is 0, 3, 6 or 9, that is seconds, milliseconds,
+microseconds or nanoseconds. These are the units Arrow stores; any
+other `p` is a type error. **`p` defaults to 6**, so `timestamp` is
+`timestamp<6>`, microseconds, as in Postgres (§3.5).
+
+- A `timestamp<9>` is a count of nanoseconds in 64 bits, so it reaches
+  only from 1677-09-21 to 2262-04-11. A value outside that range is an
+  error, as integer overflow is. The other precisions reach far past any
+  date in use.
+- Showing a timestamp in a time zone is an explicit conversion, for
+  display. It is not part of the type, and there is no session zone that
+  changes what a value means.
+- **Open:** how time literals are written, conversions between
+  precisions, and arithmetic on times (such as `timestamp - timestamp`
+  giving a `duration`).
+- **Deferred:**
+  - A wall-clock timestamp, with no zone: "9am", wherever it is read.
+  - A zoned timestamp that keeps its zone with each value, as Java's
+    `ZonedDateTime` does. Arrow stores a zone per column, not per value,
+    so this would be a struct of an instant and a zone name, which costs
+    space in every value. That is why it is not the default.
+  - Calendar periods, such as "one month", which a `duration` cannot
+    hold.
 
 **Deferred:** a `json` type. It is a large undertaking, so it is not in
 version 1, but it is likely to follow soon after: Postgres's `jsonb` is
@@ -287,6 +327,11 @@ is a type, a shape or a constant:
 
 Users can supply const arguments, as in `type money = decimal<12, 2>;`, but
 not declare const parameters of their own.
+
+A built-in type's const parameter can have a default, which applies when
+the angle brackets are left out: `timestamp` is `timestamp<6>` (§3.1).
+`decimal` has none, so `decimal` alone is an error. Defaults for
+user-declared parameters come with those parameters (below).
 
 **Deferred:** user-declared const parameters, such as
 `type fixed<const S: u8> = decimal<38, S>`. Declaring them is cheap, since
