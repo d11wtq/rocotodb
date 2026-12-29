@@ -17,7 +17,10 @@
 //!   ├── Float(FloatType)      f32 f64 (never NaN, §4)           float.rs
 //!   ├── Decimal(DecimalType)  decimal<p, s>, exact              decimal/
 //!   ├── Str, Bytes            UTF-8 text, raw bytes
-//!   ├── Date, Time, Timestamp, Duration
+//!   ├── Date                  a calendar day
+//!   ├── Time(TimePrecision)       time<p>, a time of day       time.rs
+//!   ├── Timestamp(TimePrecision)  timestamp<p>, a UTC instant
+//!   ├── Duration(TimePrecision)   duration<p>, a length of time
 //!   └── Uuid                  16 bytes, ordered by its bytes
 //! ```
 //!
@@ -28,21 +31,23 @@
 //!
 //! Each type prints as it is written in Rocoto, so `i64`, or
 //! `decimal<12, 2>`. That is the form error messages use, and the form a
-//! user would type to fix one.
+//! user would type to fix one. A time type always prints its precision,
+//! as `timestamp<6>`, though `timestamp` means the same: an error about
+//! `timestamp<3>` and `timestamp` should say how they differ.
 //!
-//! **Not decided yet:** the precision and time zone handling of `time`,
-//! `timestamp` and `duration`. The spec names the types but doesn't
-//! settle them, so they exist here as names only.
+//! A `timestamp` has no zone. It is an instant, stored as UTC (§3.1).
 
 use std::fmt;
 
 pub mod decimal;
 pub mod float;
 pub mod int;
+pub mod time;
 
 pub use decimal::{DecimalType, DecimalTypeError, MAX_DECIMAL_PRECISION};
 pub use float::FloatType;
 pub use int::IntType;
+pub use time::{TimePrecision, TimePrecisionError};
 
 /// One of Rocoto's built-in scalar types (§3.1).
 ///
@@ -69,12 +74,12 @@ pub enum ScalarType {
     Bytes,
     /// `date`: a calendar day.
     Date,
-    /// `time`: a time of day.
-    Time,
-    /// `timestamp`: an instant.
-    Timestamp,
-    /// `duration`: a length of time.
-    Duration,
+    /// `time<p>`: a time of day, with no zone.
+    Time(TimePrecision),
+    /// `timestamp<p>`: an instant, stored as UTC.
+    Timestamp(TimePrecision),
+    /// `duration<p>`: an exact length of time, which can be negative.
+    Duration(TimePrecision),
     /// `uuid`: a 128-bit identifier, ordered by its bytes.
     Uuid,
 }
@@ -90,9 +95,9 @@ impl fmt::Display for ScalarType {
             ScalarType::Str => f.write_str("str"),
             ScalarType::Bytes => f.write_str("bytes"),
             ScalarType::Date => f.write_str("date"),
-            ScalarType::Time => f.write_str("time"),
-            ScalarType::Timestamp => f.write_str("timestamp"),
-            ScalarType::Duration => f.write_str("duration"),
+            ScalarType::Time(p) => write!(f, "time<{}>", p.digits()),
+            ScalarType::Timestamp(p) => write!(f, "timestamp<{}>", p.digits()),
+            ScalarType::Duration(p) => write!(f, "duration<{}>", p.digits()),
             ScalarType::Uuid => f.write_str("uuid"),
         }
     }
@@ -130,9 +135,9 @@ mod tests {
             (ScalarType::Str, "str"),
             (ScalarType::Bytes, "bytes"),
             (ScalarType::Date, "date"),
-            (ScalarType::Time, "time"),
-            (ScalarType::Timestamp, "timestamp"),
-            (ScalarType::Duration, "duration"),
+            (ScalarType::Time(TimePrecision::Seconds), "time<0>"),
+            (ScalarType::Timestamp(TimePrecision::Micros), "timestamp<6>"),
+            (ScalarType::Duration(TimePrecision::Nanos), "duration<9>"),
             (ScalarType::Uuid, "uuid"),
         ];
         for (ty, text) in cases {
@@ -146,5 +151,13 @@ mod tests {
         let a = ScalarType::from(DecimalType::new(10, 2).unwrap());
         let b = ScalarType::from(DecimalType::new(12, 2).unwrap());
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn times_with_different_precisions_are_different_types() {
+        let millis = ScalarType::Timestamp(TimePrecision::Millis);
+        let micros = ScalarType::Timestamp(TimePrecision::Micros);
+        assert_ne!(millis, micros);
+        assert_ne!(micros, ScalarType::Duration(TimePrecision::Micros));
     }
 }
