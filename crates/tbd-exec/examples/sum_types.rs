@@ -306,8 +306,8 @@ fn weapon_lit(rep: Rep, w: Weapon) -> Expr {
 //   items:  id  weapon                     owners: owner  weapon
 //           1   fists                              ann    crossbow(10)
 //           2   crossbow(10)                       bob    fists
-//           3   rifle { 7.62, false }              cy     rifle { 7.62, false }
-//           4   rifle { 12.7, true }               dee    crossbow(99)
+//           3   rifle { 7.62, true }              cy     rifle { 7.62, true }
+//           4   rifle { 12.7, false }               dee    crossbow(99)
 //           5   crossbow(10)
 //           6   fists
 //
@@ -318,13 +318,15 @@ fn weapon_lit(rep: Rep, w: Weapon) -> Expr {
 //           4   none
 //           5   some(-1)
 
+// Caliber order and `auto` order disagree, so ordering by weapon shows
+// whether fields are compared in declaration order.
 const R762: Weapon = Rifle {
     caliber: 7.62,
-    auto: false,
+    auto: true,
 };
 const R127: Weapon = Rifle {
     caliber: 12.7,
-    auto: true,
+    auto: false,
 };
 
 fn items(rep: Rep) -> RecordBatch {
@@ -365,6 +367,8 @@ enum Expect {
     IdSet(Vec<i64>),
     /// This many rows.
     Rows(usize),
+    /// The `n` column, in this order.
+    Counts(Vec<i64>),
 }
 
 type Outcome = Result<(), String>;
@@ -376,17 +380,26 @@ async fn check(df: datafusion::error::Result<DataFrame>, expect: Expect) -> Outc
         .await
         .map_err(|e| format!("ERR run: {e}"))?;
     let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
-    let ids = || -> Vec<i64> {
+    let column = |name: &str| -> Vec<i64> {
         batches
             .iter()
             .flat_map(|b| {
-                let a = b.column_by_name("id").expect("no id column");
+                let a = b.column_by_name(name).expect("no such column");
                 let a = a.as_any().downcast_ref::<Int64Array>().unwrap();
                 a.values().to_vec()
             })
             .collect()
     };
+    let ids = || column("id");
     match expect {
+        Expect::Counts(want) => {
+            let got = column("n");
+            if got == want {
+                Ok(())
+            } else {
+                Err(format!("WRONG: counts {got:?}, expected {want:?}"))
+            }
+        }
         Expect::Rows(n) if rows == n => Ok(()),
         Expect::Rows(n) => Err(format!("WRONG: {rows} rows, expected {n}")),
         Expect::Ids(want) => {
@@ -516,7 +529,7 @@ async fn enum_checks(rep: Rep) -> Vec<(&'static str, Outcome)> {
         .await,
     ));
     out.push((
-        "= rifle { 7.62, false } (literal)",
+        "= rifle { 7.62, true } (literal)",
         check(
             items()
                 .await
@@ -588,8 +601,10 @@ async fn enum_checks(rep: Rep) -> Vec<(&'static str, Outcome)> {
         check(
             items()
                 .await
-                .aggregate(vec![col("weapon")], vec![count(col("id")).alias("n")]),
-            Expect::Rows(4),
+                .aggregate(vec![col("weapon")], vec![count(col("id")).alias("n")])
+                .and_then(|d| d.sort(vec![col("weapon").sort(true, true)])),
+            // fists, crossbow(10), rifle 7.62, rifle 12.7
+            Expect::Counts(vec![2, 2, 1, 1]),
         )
         .await,
     ));
@@ -673,8 +688,10 @@ async fn option_checks(rep: OptRep) -> Vec<(&'static str, Outcome)> {
         check(
             stock()
                 .await
-                .aggregate(vec![col("maybe")], vec![count(col("id")).alias("n")]),
-            Expect::Rows(3),
+                .aggregate(vec![col("maybe")], vec![count(col("id")).alias("n")])
+                .and_then(|d| d.sort(vec![col("maybe").sort(true, true)])),
+            // none, some(-1), some(5)
+            Expect::Counts(vec![2, 1, 2]),
         )
         .await,
     ));
@@ -825,12 +842,25 @@ async fn left_join_option(ctx: &SessionContext, rep: OptRep) -> Outcome {
     let df = joined
         .select(vec![col("id"), built.alias("maybe")])
         .map_err(|e| format!("ERR plan: {e}"))?;
-    let df = match rep {
-        OptRep::Nullable => df.filter(col("maybe").is_null()),
-        OptRep::Filled => df.filter(get_field(col("maybe"), "tag").eq(lit(0u8))),
+    // Supplier 2 gets none; 1 and 3 get some(10) and some(30).
+    let (nones, somes) = match rep {
+        OptRep::Nullable => (
+            df.clone().filter(col("maybe").is_null()),
+            df.filter(col("maybe").eq(col("id") * lit(10i64))),
+        ),
+        OptRep::Filled => (
+            df.clone()
+                .filter(get_field(col("maybe"), "tag").eq(lit(0u8))),
+            df.filter(
+                get_field(col("maybe"), "tag")
+                    .eq(lit(1u8))
+                    .and(get_field(col("maybe"), "some").eq(col("id") * lit(10i64))),
+            ),
+        ),
         OptRep::Union => unreachable!(),
     };
-    check(df, Expect::IdSet(vec![2])).await
+    check(nones, Expect::IdSet(vec![2])).await?;
+    check(somes, Expect::IdSet(vec![1, 3])).await
 }
 
 fn ipc_round_trip(b: &RecordBatch) -> Outcome {
@@ -860,7 +890,7 @@ fn ipc_round_trip(b: &RecordBatch) -> Outcome {
 //
 //   fists                    00
 //   crossbow(10)             01 | 80 00 00 00 00 00 00 0A
-//   rifle { 7.62, false }    02 | <f64 7.62> | 00
+//   rifle { 7.62, true }    02 | <f64 7.62> | 00
 //
 // Given the tag, the rest is a fixed sequence of types, so the whole is
 // prefix-free; and bytes compare tag first, then fields in order, which is

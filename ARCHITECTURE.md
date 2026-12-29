@@ -360,7 +360,7 @@ flat     filled's fields as separate top-level columns (timings only)
   produce `none`/`some(..)` without a UDF. They are also ~50x slower to
   group (below). They are not the wire form either: `docs/rocoto.md` §13
   sends the tagged struct, with `kind` dictionary-encoded as the variant's
-  name and the children of the variants not taken null.
+  name and the variants' children, under `fields`, null where not taken.
 - **Filled structs work with plain operators.** Equality, hashing and
   sorting compare a struct field by field, tag first, which is exactly
   the derived order: variants in declaration order, then fields. A left
@@ -373,10 +373,15 @@ flat     filled's fields as separate top-level columns (timings only)
   `NullEqualsNull`; each of these gave wrong answers when written the
   plain way. They also cannot hold `some(none)`, so nested options need
   another form anyway.
-- **Recursive types** (`tree<T>`, §3.5) cannot be any of these, because
-  Arrow schemas are finite. The storage key encoding below, held as a
-  `Binary` column, would hash, compare and sort correctly; reading fields
-  would need UDFs.
+- **Recursive types** (`tree<T>`) cannot be any of these, because Arrow
+  schemas are finite, so the spec defers them past version 1 (§3.5). If
+  they come back, the storage key encoding below, held as a `Binary`
+  column, would hash, compare and sort correctly; reading fields would
+  need UDFs.
+- **Field names inside the struct are the engine's own.** The probe names
+  the tag `tag` beside one child per variant, which a variant called
+  `tag` would clash with. Main should name the children by position, or
+  nest them as the wire form does, so no variant name is special.
 
 Rough timings for `option<i64>`, 4M rows in 8192-row batches, against a
 100-row table for the join (`BENCH=1`, release, Apple M1 Pro, ms):
@@ -407,8 +412,8 @@ first, because they are correct with no special cases. Flat columns, and
 nullable columns for a non-nested `option`, are optimisations that
 lowering can add later, since only `tbd-exec` sees the representation.
 At the client edge, a filled struct becomes the wire form by giving its
-tag a dictionary of variant names and its children null masks, with no
-values copied.
+tag a dictionary of variant names, nesting its children under `fields`
+and giving them null masks, with no values copied.
 
 **PoC shortcut:** the probe builds DataFusion plans directly, not
 through the language or storage, and its key encoding is a copy for
