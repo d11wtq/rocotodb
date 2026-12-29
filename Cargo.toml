@@ -21,6 +21,8 @@ publish = false
 # Every dependency's version is set here once; crates name it with
 # `dep.workspace = true`.
 [workspace.dependencies]
+# Property-based tests (CLAUDE.md, "Tests"), as a dev-dependency only.
+proptest = "1.12"
 
 [workspace.lints.rust]
 # Every public item has a doc comment (CLAUDE.md, "Every file").

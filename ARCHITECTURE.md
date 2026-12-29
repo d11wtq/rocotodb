@@ -57,7 +57,8 @@ runs, so a request that fails with one has changed nothing.
 | `rocoto-client` | The driver library, and the `rocoto` CLI and REPL | arrow-flight |
 | `rocoto-reference` | A slow, obviously correct interpreter, for tests | ir, check |
 
-Built so far: the Cargo workspace, and `rocoto-ir` with source spans.
+Built so far: the Cargo workspace, and in `rocoto-ir`, source spans and
+the scalar types of §3.1, with decimal arithmetic's result types.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
