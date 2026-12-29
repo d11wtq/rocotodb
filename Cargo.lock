@@ -3239,6 +3239,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "wasm-encoder",
  "wasmtime",
 ]
 

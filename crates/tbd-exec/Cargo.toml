@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["sync", "rt"] }
 wasmtime.workspace = true
 
 [dev-dependencies]
+wasm-encoder.workspace = true
 tbd-lang.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

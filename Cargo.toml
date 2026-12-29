@@ -34,6 +34,8 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 # Only the compiler, the runtime and the text format: no WASI, component
 # model, async or caching.
+# The compile-to-WASM spike's code generator (examples only).
+wasm-encoder = "0.264"
 wasmtime = { version = "52", default-features = false, features = ["cranelift", "pooling-allocator", "runtime", "std", "wat"] }
 
 # Dependencies are large (DataFusion); full debug info for them bloats link

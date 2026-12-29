@@ -487,6 +487,94 @@ struct.
 aggregate's functions are Rust, not compiled Rocoto; `FILTER` clauses
 are not supported by the adapter.
 
+## Compiling functions to WASM (spike)
+
+`cargo run -p tbd-exec --example wasm_compile` compiles a small typed IR,
+standing in for type-checked Rocoto, to WASM with `wasm-encoder`, and
+runs it once per Arrow batch. The IR has `i64`, `f64`, `bool` and `str`
+values, locals, `while`, `for` over a range with a step, `if`, `break`,
+`continue` and `return`. Results can be `option<i64>`, as the filled
+struct chosen above. Each function compiles to one exported
+`run(n, start, buffers...) -> row`:
+
+```text
+for row in start..n:
+  left = budget                      one step for the row
+  load the row's arguments           str: offsets + UTF-8 bytes
+  body                               one step at every loop head;
+                                     if left < 0: return row (uncharged)
+  store the row's result             option: tag byte + value
+  budget = left                      commit: charge the finished row
+return n
+```
+
+- **It works.** Collatz steps, a vowel count over strings, a smallest
+  factor returning `i64?` (early `return`, `break`, `.step(2)`), a
+  harmonic sum in `f64`, and a `continue`/`and` mix all match native
+  Rust. That includes `str` arrays sliced the way DataFusion slices
+  them.
+- **Panics are traps.** Checked `+`, `-` and `*` (§3.1), division by
+  zero, `MIN / -1` and an out-of-range byte index each set an error code
+  in a global, then hit `unreachable`. The host maps the code to a
+  Rocoto panic. WASM floats don't trap, so §4's rules are generated
+  too. Dividing by `0.0` or `-0.0` (one `f64.eq`) panics, and so does
+  any NaN result, such as `inf - inf` (`x != x`). Infinities pass.
+- **A range loop tests for a next value before stepping.** `v + step`
+  wraps on a range ending at `i64::MAX`, so the loop exits when
+  `(last - v) as u64 < step` instead. The subtraction can't overflow
+  while `v` is in the range.
+- **The step budget is per statement, and deterministic.** Batches and
+  partitions reserve slices of the budget from one shared pool. They
+  return what they don't use. A row is charged only when it completes,
+  and `run` returns the index of the row that ran out. The host then asks
+  for a bigger slice. It fails only when the row has had everything left
+  with nothing else outstanding. So the total charged is the sum over
+  rows, the same over 1 or 8 partitions, and 8192-, 100- or 7-row
+  batches. A budget equal to that total passes in every layout, and one
+  less fails in every layout. That's what makes it fit for constraints:
+  a commit succeeds or fails the same way whatever the parallelism.
+- **The timeout is epochs.** A ticker thread advances the engine's epoch
+  every millisecond, and each store's deadline is the statement's
+  remaining time. An endless loop stopped 75 ms into a 50 ms timeout.
+  The ticker period sets the precision, and it doesn't need to be finer.
+  It's for queries, where a wall clock is what users want, and it's
+  not deterministic.
+- **The counter is cheap; fuel was not.** 200k rows in 8192-row batches,
+  release, Apple M1 Pro, ns a row:
+
+  | | `steps` (Collatz) | `vowels` (20–50 byte strs) |
+  |---|---|---|
+  | native Rust | 116 | 19 |
+  | WASM, no checks | 177 | 86 |
+  | + overflow checks | 222 | 87 |
+  | + epochs | 222 | 86 |
+  | + step budget | 224 | 88 |
+  | + both | 228 | 101 |
+
+  The step counter costs about 1% here, against fuel's 3.8 ns a row on
+  `TWICE` in the PoC. It is a local decrement and compare at each loop
+  head, and the budget is written back only once per row. Overflow
+  checks cost 25% on multiply-heavy code: `*` checks by dividing back.
+  An `i64.mul_wide_s` (wide arithmetic) or a 128-bit multiply would be
+  cheaper. An empty generated loop runs at 0.46 ns an iteration,
+  against 0.34 ns hand-written, so the codegen isn't the gap. `vowels`
+  against native is per-byte bounds checks and loads, plus a fixed
+  ~5 ns a row for the instance, the layout and the copies.
+- **Copy only what a slice uses.** DataFusion's batches are slices that
+  share their parent's buffers. Copying a `str` array's whole data
+  buffer made `vowels` cost 170 ns a row, rather than 86.
+
+**For main:** generate code from the checked IR. Use one module per
+function, or per statement, and one `run` per batch. Use the step
+counter with a shared pool for constraints and `where`s, and epochs for
+query timeouts; a statement can have both. Ditch fuel.
+
+**PoC shortcuts:** the IR is hand-built, not lowered from Rocoto; one
+function per module, no calls between functions; strings are read as
+bytes only; arguments are copied into WASM memory rather than mapped;
+instances are not pooled; the slice size doubles without limit; and the
+error of the first failing partition wins without a rule for which.
+
 ## Storage and MVCC
 
 fjall is used as a plain ordered KV store; we do not use its transactional
