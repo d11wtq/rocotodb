@@ -8,6 +8,7 @@ first.
 
 - Build/test: `cargo test` (all crates); a single crate: `cargo test -p tbd-exec`
 - Lint: `cargo fmt --all` and `cargo clippy --all-targets` (keep both clean)
+- Toolchain: pinned in `rust-toolchain.toml`, for development and CI alike. Bump it in its own PR, fixing whatever new lints it brings.
 - Run: `cargo run -p tbd-server -- --data ./data` then `cargo run -p tbd-cli -- examples/users_orders.td`
   (or no file argument for an interactive shell)
 
