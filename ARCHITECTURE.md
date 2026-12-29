@@ -419,6 +419,74 @@ and giving them null masks, with no values copied.
 through the language or storage, and its key encoding is a copy for
 testing, not in `tbd-storage`.
 
+## Decimals up to precision 76 (spike)
+
+`cargo run -p tbd-exec --example decimals` runs the same checks on
+`decimal<20, 2>` and `decimal<60, 2>`, that is on Arrow's `Decimal128`
+and `Decimal256`, against the rules of `docs/rocoto.md` §3.1.
+
+- **Both widths behave the same.** Arithmetic, comparison, widening,
+  `round` (half away from zero), `abs`, `sum`, `avg`, `min`, `max`,
+  grouping, distinct, ordering, joins, casts and IPC all work on
+  `Decimal256` exactly as on `Decimal128`. The spec's cap of 76 stands.
+- **Result types differ from the spec's.** For example, DataFusion's
+  `a * b` is `decimal<p1 + p2 + 1, s1 + s2>` and its division keeps
+  scale 6. Lowering casts every result to the spec's type.
+- **A cast to a smaller scale rounds**, but the spec's division
+  truncates. DataFusion's division itself truncates, at a scale of its
+  own choosing, and `trunc(x, s)` keeps the decimal type. So the spec's
+  result, at scale `s = max(s1, s2)`, is
+  `cast(trunc(cast(a, decimal<p, s>) / b, s), decimal<p, s>)`, with
+  built-in functions only. Widening the dividend to `s` first matters
+  when the scales differ: `1 / 3.000000` (scales 0 and 6) divides at
+  scale 4 in DataFusion, giving `0.3333`, and no later `trunc` or cast
+  can bring back the digits the spec's `0.333333` needs.
+- **Overflow past the precision is not caught.** `6e37 + 6e37` in
+  `decimal<38, 0>` gives a 39-digit value with no error, because Arrow
+  checks only the integer that holds it (i128 or i256), not the
+  precision. Lowering needs a check after decimal arithmetic: a small UDF
+  over Arrow's `validate_decimal_precision`.
+- **`sum` on `Decimal128` wraps silently.** Five values of `6e37` sum to
+  a negative number. Main needs its own decimal `sum`, accumulating
+  wider and checking the precision at the end, which the `aggregate`
+  adapter below can provide.
+- Division by zero, and overflow past the integer, are errors already.
+
+## The aggregate protocol (spike)
+
+`cargo run -p tbd-exec --example aggregates` runs Rocoto's `mean`
+(`docs/rocoto.md` §7.5) as a DataFusion aggregate. Its four functions,
+`init`, `step`, `merge` and `finish`, are plain Rust here, standing in
+for compiled Rocoto. Its state, the tuple `{ total, n }`, crosses
+partitions as one struct column. Its result, `f64?`, is a filled
+struct.
+
+- **Two adapters**, and both are generic over any implementation of the
+  protocol. `Accumulator` holds one state, and DataFusion makes one for
+  every group. `GroupsAccumulator` holds every group's state in one
+  `Vec`, indexed by group, and turns a row into a state with
+  `step(init(), v)` when DataFusion skips partial aggregation.
+- **Parallel, and correct.** Over 8 partitions, `merge` runs once per
+  group per partition, and every group's mean matches the expected one,
+  for 1, 10 and 50,000 groups. An empty relation gives `none`.
+- **Use `GroupsAccumulator`.** 4M rows over 8 partitions, release, Apple
+  M1 Pro, ms:
+
+  | groups | `Accumulator` | `GroupsAccumulator` | built-in `avg` |
+  |---|---|---|---|
+  | 1 | 3.9 | 4.0 | 4.2 |
+  | 1,000 | 9.4 | 2.6 | 2.9 |
+  | 100,000 | 857 | 16.4 | 11.7 |
+
+  One boxed accumulator per group costs 75x at 100,000 groups. The
+  grouped adapter is within 1.4x of DataFusion's own `avg`, which leaves
+  the cost of the user's `step` itself, compiled or in WASM, as the thing
+  that matters.
+
+**PoC shortcuts:** both probes build DataFusion plans directly; the
+aggregate's functions are Rust, not compiled Rocoto; `FILTER` clauses
+are not supported by the adapter.
+
 ## Storage and MVCC
 
 fjall is used as a plain ordered KV store; we do not use its transactional
