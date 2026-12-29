@@ -57,6 +57,13 @@ has_header() {
   return 1
 }
 
+# The file list goes through a file, not straight into the loop, so that
+# `set -e` sees git fail. A process substitution would hide its exit
+# status, and an empty list would then "pass".
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+git ls-files -z >"$list"
+
 missing=()
 while IFS= read -r -d '' file; do
   case "$file" in
@@ -64,7 +71,7 @@ while IFS= read -r -d '' file; do
     *.json | Cargo.lock | LICENSE-*) continue ;;
   esac
   has_header "$file" || missing+=("$file")
-done < <(git ls-files -z)
+done <"$list"
 
 if ((${#missing[@]})); then
   echo "These files are missing the license header (see CLAUDE.md, \"Every file\"):"

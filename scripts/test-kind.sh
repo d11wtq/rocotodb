@@ -28,21 +28,28 @@ if [[ -z $targets ]]; then
   exit 1
 fi
 has() { grep -qx "$1" <<<"$targets"; }
-# A procedural macro crate is a library too, but cargo calls its target
-# `proc-macro`; `--lib` and `--doc` both accept it.
-has_lib() { has lib || has proc-macro; }
+# A library's target kind is `lib` by default, but a crate that sets
+# `crate-type` gets those names instead, and a procedural macro crate is
+# `proc-macro`. `--lib` runs unit tests in any of them; doc tests only
+# build for the kinds Rust code can link against.
+has_unit_lib() {
+  local k
+  for k in lib rlib dylib cdylib staticlib proc-macro; do has "$k" && return 0; done
+  return 1
+}
+has_doc_lib() { has lib || has rlib || has proc-macro; }
 
 args=()
 case "$kind" in
   unit)
-    if has_lib; then args+=(--lib); fi
+    if has_unit_lib; then args+=(--lib); fi
     if has bin; then args+=(--bins); fi
     ;;
   integration)
     if has test; then args+=(--test '*'); fi
     ;;
   doc)
-    if has_lib; then args+=(--doc); fi
+    if has_doc_lib; then args+=(--doc); fi
     ;;
   *)
     echo "Unknown kind of test: $kind (expected unit, integration or doc)." >&2
