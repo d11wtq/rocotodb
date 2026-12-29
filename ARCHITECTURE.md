@@ -82,6 +82,12 @@ The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a
 `syntax` error rather than overflowing the stack.
 
+Types nest too, through tuple and relation attributes, and the IR
+recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
+nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
+through it, so the limit holds for types from the catalog as well as
+from scripts.
+
 ### Checking
 
 `rocoto-check` turns an AST into typed IR, in passes:

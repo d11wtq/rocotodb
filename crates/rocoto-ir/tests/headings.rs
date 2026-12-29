@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use rocoto_ir::Name;
-use rocoto_ir::types::{Heading, IntType, ScalarType, Type};
+use rocoto_ir::types::{Heading, HeadingError, IntType, ScalarType, Type};
 
 /// A list of attributes, names possibly repeated.
 fn attributes() -> impl Strategy<Value = Vec<(Name, Type)>> {
@@ -33,8 +33,8 @@ proptest! {
         let distinct: BTreeSet<_> = attrs.iter().map(|(n, _)| n.clone()).collect();
         let heading = Heading::new(attrs.clone());
         prop_assert_eq!(heading.is_ok(), distinct.len() == attrs.len());
-        if let Err(dup) = heading {
-            let count = attrs.iter().filter(|(n, _)| *n == dup.name).count();
+        if let Err(HeadingError::DuplicateAttribute { name }) = heading {
+            let count = attrs.iter().filter(|(n, _)| *n == name).count();
             prop_assert!(count > 1);
         }
     }

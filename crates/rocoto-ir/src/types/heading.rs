@@ -23,6 +23,22 @@
 //! found by binary search, and its position is the same in every tuple of
 //! the heading. A tuple can then hold its values in that order, with no
 //! names at all ([`Heading::position`]).
+//!
+//! **Depth.** An attribute can be a tuple or a relation, with attributes
+//! of its own, so a type is a tree, and comparing, hashing, printing and
+//! dropping one recurse down it. A tree deep enough would overflow the
+//! stack and abort the server. So every heading records how deep it is,
+//! and [`Heading::new`] refuses one deeper than [`MAX_TYPE_DEPTH`]:
+//!
+//! ```text
+//!   i64                                   depth 0
+//!   tuple { n: i64 }                      depth 1
+//!   relation { t: tuple { n: i64 } }      depth 2
+//! ```
+//!
+//! Every way to make a nested type goes through `Heading::new`, so the
+//! limit holds however a type is built: from a script, from the catalog,
+//! or in a test.
 
 use std::fmt;
 use std::sync::Arc;
@@ -38,6 +54,11 @@ pub struct Attribute {
     /// Its type.
     pub ty: Type,
 }
+
+/// The deepest a type may nest: how many tuple and relation types may sit
+/// one inside another. Real schemas nest a few levels; this leaves room for
+/// generated ones while keeping recursion far from the stack's limit.
+pub const MAX_TYPE_DEPTH: u32 = 64;
 
 /// A set of attributes, held sorted by name, with no name twice.
 ///
@@ -58,26 +79,32 @@ pub struct Attribute {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Heading {
     attributes: Arc<[Attribute]>,
+    /// One more than the deepest attribute type: see the module docs.
+    depth: u32,
 }
 
 impl Heading {
-    /// The heading with these attributes, in any order, or an error naming
-    /// an attribute that appears twice.
-    pub fn new(
-        attributes: impl IntoIterator<Item = (Name, Type)>,
-    ) -> Result<Self, DuplicateAttribute> {
+    /// The heading with these attributes, in any order, or an error if a
+    /// name appears twice or the heading would nest deeper than
+    /// [`MAX_TYPE_DEPTH`].
+    pub fn new(attributes: impl IntoIterator<Item = (Name, Type)>) -> Result<Self, HeadingError> {
         let mut attributes: Vec<Attribute> = attributes
             .into_iter()
             .map(|(name, ty)| Attribute { name, ty })
             .collect();
         attributes.sort_by(|a, b| a.name.cmp(&b.name));
         if let Some(pair) = attributes.windows(2).find(|p| p[0].name == p[1].name) {
-            return Err(DuplicateAttribute {
+            return Err(HeadingError::DuplicateAttribute {
                 name: pair[0].name.clone(),
             });
         }
+        let depth = 1 + attributes.iter().map(|a| a.ty.depth()).max().unwrap_or(0);
+        if depth > MAX_TYPE_DEPTH {
+            return Err(HeadingError::TooDeep { depth });
+        }
         Ok(Heading {
             attributes: attributes.into(),
+            depth,
         })
     }
 
@@ -85,7 +112,13 @@ impl Heading {
     pub fn empty() -> Self {
         Heading {
             attributes: Arc::new([]),
+            depth: 1,
         }
+    }
+
+    /// How deep it nests: 1, plus the depth of its deepest attribute type.
+    pub fn depth(&self) -> u32 {
+        self.depth
     }
 
     /// How many attributes it has: its *degree*.
@@ -143,27 +176,44 @@ impl fmt::Display for Heading {
     }
 }
 
-/// Two attributes of one heading had the same name.
+/// Why a heading could not be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DuplicateAttribute {
-    /// The name given twice.
-    pub name: Name,
+pub enum HeadingError {
+    /// Two attributes had the same name.
+    DuplicateAttribute {
+        /// The name given twice.
+        name: Name,
+    },
+    /// The heading would nest deeper than [`MAX_TYPE_DEPTH`].
+    TooDeep {
+        /// How deep it would have been.
+        depth: u32,
+    },
 }
 
-impl fmt::Display for DuplicateAttribute {
+impl fmt::Display for HeadingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the attribute `{}` appears twice", self.name)
+        match self {
+            HeadingError::DuplicateAttribute { name } => {
+                write!(f, "the attribute `{name}` appears twice")
+            }
+            HeadingError::TooDeep { depth } => write!(
+                f,
+                "a type nests {depth} tuples or relations deep, \
+                 more than the {MAX_TYPE_DEPTH} allowed"
+            ),
+        }
     }
 }
 
-impl std::error::Error for DuplicateAttribute {}
+impl std::error::Error for HeadingError {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::{IntType, ScalarType};
 
-    fn heading(attrs: &[(&str, Type)]) -> Result<Heading, DuplicateAttribute> {
+    fn heading(attrs: &[(&str, Type)]) -> Result<Heading, HeadingError> {
         Heading::new(attrs.iter().map(|(n, t)| (Name::from(*n), t.clone())))
     }
 
@@ -184,7 +234,7 @@ mod tests {
             ("a", ScalarType::Str.into()),
         ])
         .unwrap_err();
-        assert_eq!(err.name.as_str(), "a");
+        assert_eq!(err, HeadingError::DuplicateAttribute { name: "a".into() });
         assert_eq!(err.to_string(), "the attribute `a` appears twice");
     }
 
@@ -204,5 +254,33 @@ mod tests {
         assert_eq!(empty.len(), 0);
         assert_eq!(empty, heading(&[]).unwrap());
         assert_eq!(empty.to_string(), "{}");
+        assert_eq!(empty.depth(), 1);
+    }
+
+    /// `tuple { t: tuple { t: ... i64 } }`, `depth` levels deep.
+    fn nested(depth: u32) -> Result<Type, HeadingError> {
+        let mut ty = Type::from(IntType::I64);
+        for _ in 0..depth {
+            ty = Type::Tuple(heading(&[("t", ty)])?);
+        }
+        Ok(ty)
+    }
+
+    #[test]
+    fn nesting_stops_at_the_limit() {
+        assert_eq!(nested(MAX_TYPE_DEPTH).unwrap().depth(), MAX_TYPE_DEPTH);
+        let err = nested(MAX_TYPE_DEPTH + 1).unwrap_err();
+        assert_eq!(err, HeadingError::TooDeep { depth: 65 });
+        assert_eq!(
+            err.to_string(),
+            "a type nests 65 tuples or relations deep, more than the 64 allowed"
+        );
+    }
+
+    #[test]
+    fn depth_follows_the_deepest_attribute() {
+        let deep = nested(3).unwrap();
+        let h = heading(&[("a", IntType::I8.into()), ("b", deep)]).unwrap();
+        assert_eq!(h.depth(), 4);
     }
 }

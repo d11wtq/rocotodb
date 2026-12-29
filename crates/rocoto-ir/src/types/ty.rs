@@ -17,10 +17,9 @@
 //! ```
 //!
 //! An attribute can have any type, a relation included, so types nest,
-//! and comparing, printing or dropping one recurses. The parser limits
-//! how deep a script's types can go (ARCHITECTURE.md), so a type built
-//! from a script is shallow enough. Anything else that builds types from
-//! outside input, such as reading the catalog, must limit depth too.
+//! and comparing, printing or dropping one recurses. The heading is where
+//! a type nests, so [`Heading::new`] limits the depth, however the type
+//! is built ([`crate::types::heading`]).
 //!
 //! **Not yet:** arrays, user-defined types, enums and `option` (§3.2,
 //! §3.5), which need names resolved first.
@@ -55,6 +54,16 @@ impl fmt::Display for Type {
             Type::Scalar(t) => t.fmt(f),
             Type::Tuple(h) => write!(f, "tuple {h}"),
             Type::Relation(h) => write!(f, "relation {h}"),
+        }
+    }
+}
+
+impl Type {
+    /// How deeply tuple and relation types nest in it: 0 for a scalar.
+    pub fn depth(&self) -> u32 {
+        match self {
+            Type::Scalar(_) => 0,
+            Type::Tuple(h) | Type::Relation(h) => h.depth(),
         }
     }
 }
