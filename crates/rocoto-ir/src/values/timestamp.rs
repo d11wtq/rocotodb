@@ -9,8 +9,8 @@
 //! two timestamps of one precision are equal exactly when they are the
 //! same instant, wherever they were written. Timestamps of different
 //! precisions are of different types, and so different values even at
-//! the same instant: `timestamp<3>` 0 is not `timestamp<6>` 0. The type
-//! checker converts one to the other's precision before they meet.
+//! the same instant: `timestamp<3>` 0 is not `timestamp<6>` 0. How, or
+//! whether, one converts to the other's precision is still open (§3.1).
 //!
 //! Every `i64` is a valid count, so the precision sets the range. Only
 //! nanoseconds bring the ends near:
