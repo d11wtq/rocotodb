@@ -27,7 +27,10 @@ must be able to add without changing what is already decided.
 
 ## 2. Lexical structure
 
-- **Identifiers** are written in `snake_case`. A name may end in `?` by
+- **Identifiers** are written in `snake_case`, with two exceptions: type
+  and shape parameters are written in `UpperCamelCase`, usually one letter
+  (`T`, `S`), and constants in `UPPER_SNAKE_CASE` (`MAX_MARK`, `DEE`). A
+  name may end in `?` by
   convention for a predicate (`empty?`). A name ending in `!` marks a
   procedure (§10), and that ending is enforced.
 - **Raw identifiers:** `r#type` names an attribute or variable `type`
@@ -61,7 +64,7 @@ stored virtual key foreign in by of order limit offset group ungroup
 rename traverse except join compose union intersect transaction begin
 commit rollback tuple relation shape type constraint default desc asc as
 left full derives has set cascade namespace role owner database roles
-with
+with enum
 ```
 
 ## 3. Types
@@ -104,7 +107,9 @@ types.
 
   The scale never shrinks, so no digits are lost silently. A precision
   above 76 is capped at 76, and a result that does not fit is a run-time
-  error, as integer overflow is.
+  error, as integer overflow is. A result whose scale would be above 76,
+  as for `decimal<40, 40> * decimal<40, 40>`, is a type error: round an
+  operand first.
 - `x.round(2)` gives scale 2, rounding half away from zero. Its argument
   must be a constant, because it decides the result type.
 - Widening, to a type with at least as many digits before and after the
@@ -142,7 +147,7 @@ A type is a base type, optionally restricted by `where`, with an optional
 default. Inside `where`, `self` is the value.
 
 ```
-stored type qty = i32 where self >= 0 default qty(0);
+stored type qty = i32 where self >= 0 derives { ordered, numeric } default qty(0);
 
 stored type address = tuple { street: str, postcode: str }
   where self.postcode.len() = 4;
@@ -174,8 +179,8 @@ stored type distance = enum {
 
 Enums replace Tutorial D's POSSREPs, but they mean something different. Two
 possreps describe the *same* value (`DISTANCE(M := 1000)` equals
-`DISTANCE(KM := 1)`). Two enum variants are different values: `kilometres(1)`
-is not `metres(1000)`. Use functions to convert between units.
+`DISTANCE(KM := 1)`). Two enum variants are different values: `kilometres(0)`
+is not `metres(0.0)`. Use functions to convert between units.
 
 A variant with no fields is a value by itself, written without parentheses,
 as in Rust: `arrow::flint`, `priority::high`. `arrow::flint()` is an error,
@@ -423,6 +428,11 @@ impl ordered for version {
 - `impl` gives a protocol's operators for a type. `derives` asks for the
   obvious implementation. For an enum, that orders variants as they are
   declared. For a restricted type such as `qty`, it reuses the base type's.
+- **Open:** deriving `discrete` for a restricted type. The base type's
+  `first` and `next` can give values its `where` rejects, as `i32`'s
+  `first()` does for `qty`. Skipping rejected values works in general but
+  can be slow, and the compiler can compute bounds only for simple
+  conditions such as `self >= 0`.
 - A restricted type gets no operators from its base type unless it asks.
   `qty` can derive `ordered` and `numeric`, but a type such as `user_id = i64`
   should not get arithmetic just because `i64` has it.
@@ -442,8 +452,8 @@ impl ordered for version {
 | `enumerable<T>` | Values of `T` in order: `for`, `map`, `filter`, `find`, `fold` (§3.8) |
 
 `discrete` means every value but the last has a definite next one, and every
-value but the first a definite previous one. Integers, dates and enums are
-discrete; floats and strings are ordered but not discrete. The names avoid
+value but the first a definite previous one. Integers, dates and enums that
+derive it are discrete; floats and strings are ordered but not discrete. The names avoid
 `ord`, `ordinal` and `num`: the first two read as one word and its prefix,
 and whole words are clearer.
 
@@ -548,8 +558,8 @@ for i in 0..<count(a) { ... }
 ```
 
 - A range is finite, because both ends are required. There is no `a..` or
-  `..b`: everything Rocoto runs must end, and an open end gives nothing to
-  loop over. Ranges over types that are only `ordered`, such as floats, are
+  `..b`: a loop over a range always ends, and an open end gives no last
+  value. Ranges over types that are only `ordered`, such as floats, are
   left out for the same reason.
 - A range is an ordinary value, with `contains`, `count`, `first` and
   `last`. `first` and `last` give `T?`, because a range can be empty.
@@ -900,7 +910,7 @@ A group is never empty, so a supplier with no shipments has no tuple here.
 To include it, group first and then use a left join (§7.1):
 
 ```
-s left join (sp group items by { sno })
+(s left join (sp group items by { sno }))
   { sno, total: match items { some(i) => sum(i, qty), none => qty(0) } }
 ```
 
@@ -951,13 +961,13 @@ protocol aggregate<T, R> {
   fn over<S: shape>(r: relation { ...S }, f: fn(tuple { ...S }) -> T) -> R { ... }
 }
 
-type mean = tuple { total: f64, n: f64 };
+type mean = tuple { total: i64, n: i64 };
 
-impl aggregate<f64, f64?> for mean {
-  fn init() -> mean { { total: 0.0, n: 0.0 } }
-  fn step(acc: mean, v: f64) -> mean { { total: acc.total + v, n: acc.n + 1.0 } }
+impl aggregate<i64, f64?> for mean {
+  fn init() -> mean { { total: 0, n: 0 } }
+  fn step(acc: mean, v: i64) -> mean { { total: acc.total + v, n: acc.n + 1 } }
   fn merge(a: mean, b: mean) -> mean { { total: a.total + b.total, n: a.n + b.n } }
-  fn finish(acc: mean) -> f64? { if acc.n = 0.0 { none } else { acc.total / acc.n } }
+  fn finish(acc: mean) -> f64? { if acc.n = 0 { none } else { f64::from(acc.total) / f64::from(acc.n) } }
 }
 ```
 
@@ -966,7 +976,9 @@ impl aggregate<f64, f64?> for mean {
 - A relation has no order, so the result must not depend on one: `step`
   and `merge` must give the same result whatever order values arrive in.
   The compiler cannot check this, so it is the implementer's promise.
-  Floating-point addition keeps it only approximately.
+  Floating-point addition keeps it only approximately, so a float sum can
+  differ in its last digits between runs. `mean` sums integers, which is
+  exact.
 - The protocol maps directly onto the engine's own accumulators, so a
   user-defined aggregate runs in parallel like a built-in one.
 
@@ -1036,8 +1048,12 @@ An ordering is not a relation, so `order by` returns an array:
   on every call, so it is a procedure (§10.1), allowed only where `!` is.
   `to_relation` (§3.8) goes the other way, from an array to a relation.
 
-An array may be produced lazily. Functions are pure, so no code can tell a
-lazy array from a built one, only time and memory can. The engine streams an
+An array is evaluated on demand: a value in it is computed only when
+something reads it, and at most once. So `[1, 0].map(|x| 1 / x).take(1)`
+is `[1]`, and never divides by zero. Reading every value, as `count` or a
+whole fold does, computes every value, and panics if one does. Within those
+rules the engine chooses how to run it, and no code can tell, only time
+and memory can. The engine streams an
 array to whatever reads it from front to back, as `limit`, a `for` loop or
 the client does, and builds it in full only when code needs random access
 (`a[i]`) or its length, or keeps it and reads it more than once. So there
@@ -1097,7 +1113,7 @@ update s set { status: 0 };            // every tuple
 
 s := s where status >= 20;             // relational assignment
 s := s where status >= 20,             // multiple assignment: every right-hand
-sp := sp =~ s;                         // side is evaluated first, then all are assigned
+sp := sp =~ (s where status >= 20);    // side is evaluated first, then all are assigned
 ```
 
 `update` needs `set` to end its condition: without it,
@@ -1271,7 +1287,7 @@ alter sp drop { qty };
 alter sp rename { sno -> supplier_id };
 alter const MAX_TAGS = 500;
 alter sp add { updated_at: timestamp default now() } {
-  created_at: updated_at,      // optional: initial values for each new attribute, per tuple
+  updated_at: created_at,      // optional: initial values for each new attribute, per tuple
 };
 ```
 
@@ -1732,9 +1748,10 @@ insert portal::projects [ { pno: pno(7), name: "Launch" } ];
 - A role in `tenant_users` with no tuple in `app::tenant_roles` gets an
   error from `sole`, not every tenant's rows. The view fails
   closed.
-- `app::current_tenant()` reads a relvar. That is safe in a function for
-  the same reason `now()` is: within a transaction it always gives the same
-  answer.
+- `app::current_tenant()` reads a relvar, which a function may do. Unlike
+  `now()`, it is not fixed for the transaction: a statement after an update
+  to `app::tenant_roles` sees that update, as every read does. Within one
+  statement it gives one answer.
 - There is one schema and one migration for every tenant. This suits many
   tenants.
 - The foreign key into `sys::roles` (§12.4) means alice's role cannot be
@@ -1893,7 +1910,10 @@ db.eval("users where email = $email and created > $since",
 - A parameter used in two places must get the same type from both.
 - So a script needs no declarations, and is one statement when its query
   is. It can be prepared once, type-checked, and run many times with
-  different values, as Flight SQL's prepared statements are.
+  different values, as Flight SQL's prepared statements are. Preparing
+  happens before any value is sent, so every parameter must then get its
+  type from where it is used: `$a + $b` alone can be run, but not
+  prepared.
 - Parameters exist only for the request, so no stored object can use them
   (§9).
 
@@ -1959,7 +1979,10 @@ contract: messages can change.
 - The first five are found before anything runs, so nothing has changed.
   The rest happen while the request runs, and it is undone.
 - `transaction.conflict` is the one error a client should simply retry.
-  Under MVCC it is common, so a driver can retry it automatically.
+  Under MVCC it is common, so a driver can retry it automatically, but only
+  if the request committed nothing before the conflict. A request that
+  commits one transaction and then conflicts in a later one must not be
+  replayed whole, because the first would then be applied twice.
 
 Every error carries:
 
