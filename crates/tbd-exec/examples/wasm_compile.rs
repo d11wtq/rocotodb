@@ -434,6 +434,49 @@ fn negate_fn() -> Func {
     }
 }
 
+/// `fn ratio(a: f64, b: f64) -> f64 { a / b }`
+fn ratio_fn() -> Func {
+    Func {
+        name: "ratio",
+        params: vec![Ty::F64, Ty::F64],
+        locals: vec![],
+        ret: Ty::F64,
+        body: vec![],
+        result: R::Val(bin(Op::Div, p(0), p(1))),
+    }
+}
+
+/// `fn diff(a: f64, b: f64) -> f64 { a - b }`
+fn diff_fn() -> Func {
+    Func {
+        name: "diff",
+        params: vec![Ty::F64, Ty::F64],
+        locals: vec![],
+        ret: Ty::F64,
+        body: vec![],
+        result: R::Val(bin(Op::Sub, p(0), p(1))),
+    }
+}
+
+/// `fn count_to(from: i64, to: i64) -> i64 { let c = 0; for i in from..=to { c := c + 1 } c }`
+fn count_to_fn() -> Func {
+    Func {
+        name: "count_to",
+        params: vec![Ty::I64, Ty::I64],
+        locals: vec![Ty::I64, Ty::I64],
+        ret: Ty::I64,
+        body: vec![S::For {
+            var: 1,
+            from: p(0),
+            to: p(1),
+            inclusive: true,
+            step: 1,
+            body: vec![S::Set(0, bin(Op::Add, l(0), E::I(1)))],
+        }],
+        result: R::Val(l(0)),
+    }
+}
+
 /// `fn square(n: i64) -> i64 { n * n }`: overflows past 3037000499.
 fn square_fn() -> Func {
     Func {
@@ -497,6 +540,7 @@ struct Checks {
 const ERR_OVERFLOW: i32 = 1;
 const ERR_DIV_ZERO: i32 = 2;
 const ERR_BOUNDS: i32 = 3;
+const ERR_NAN: i32 = 4;
 
 const GLOBAL_BUDGET: u32 = 0;
 const GLOBAL_ERR: u32 = 1;
@@ -752,14 +796,13 @@ impl<'a> Gen<'a> {
             }
             E::Bin(op, a, b) => match self.ty(a) {
                 Ty::I64 => self.i64_op(*op, a, b),
+                Ty::F64 if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div) => {
+                    self.f64_op(*op, a, b)
+                }
                 Ty::F64 => {
                     self.expr(a);
                     self.expr(b);
                     self.emit(match op {
-                        Op::Add => I::F64Add,
-                        Op::Sub => I::F64Sub,
-                        Op::Mul => I::F64Mul,
-                        Op::Div => I::F64Div,
                         Op::Lt => I::F64Lt,
                         Op::Le => I::F64Le,
                         Op::Gt => I::F64Gt,
@@ -781,6 +824,40 @@ impl<'a> Gen<'a> {
                 t => unimplemented!("{op:?} on {t:?}"),
             },
         }
+    }
+
+    /// Float arithmetic, under §4's rules: dividing by zero (either
+    /// sign) panics, and so does a NaN result (`inf - inf`, `0 * inf`).
+    /// Infinities are allowed.
+    fn f64_op(&mut self, op: Op, a: &E, b: &E) {
+        let (tb, tr) = (self.local(ValType::F64), self.local(ValType::F64));
+        self.expr(a);
+        self.expr(b);
+        if matches!(op, Op::Div) {
+            // `-0.0 = 0.0` in IEEE, so one comparison covers both zeros.
+            self.emit(I::LocalTee(tb));
+            self.emit(I::F64Const(Ieee64::from(0.0)));
+            self.emit(I::F64Eq);
+            self.block(I::If(BlockType::Empty), Frame::Other);
+            self.fail(ERR_DIV_ZERO);
+            self.end();
+            self.emit(I::LocalGet(tb));
+        }
+        self.emit(match op {
+            Op::Add => I::F64Add,
+            Op::Sub => I::F64Sub,
+            Op::Mul => I::F64Mul,
+            Op::Div => I::F64Div,
+            _ => unreachable!(),
+        });
+        // NaN is the only value not equal to itself.
+        self.emit(I::LocalTee(tr));
+        self.emit(I::LocalGet(tr));
+        self.emit(I::F64Ne);
+        self.block(I::If(BlockType::Empty), Frame::Other);
+        self.fail(ERR_NAN);
+        self.end();
+        self.emit(I::LocalGet(tr));
     }
 
     fn i64_op(&mut self, op: Op, a: &E, b: &E) {
@@ -971,6 +1048,16 @@ impl<'a> Gen<'a> {
                 self.block(I::Block(BlockType::Empty), Frame::Continue);
                 self.stmts(body);
                 self.end();
+                // Is there a next value? Here `v` is in the range, so
+                // `last - v` fits in a u64; comparing it with the step,
+                // rather than adding first, cannot wrap at i64::MAX.
+                assert!(*step > 0, "ranges count up");
+                self.emit(I::LocalGet(last));
+                self.emit(I::LocalGet(v));
+                self.emit(I::I64Sub);
+                self.emit(I::I64Const(*step));
+                self.emit(if *inclusive { I::I64LtU } else { I::I64LeU });
+                self.emit(I::BrIf(self.depth(Frame::Break)));
                 self.emit(I::LocalGet(v));
                 self.emit(I::I64Const(*step));
                 self.emit(I::I64Add);
@@ -1245,6 +1332,7 @@ enum Fail {
     Overflow,
     DivZero,
     Bounds,
+    NaN,
     OverBudget,
     Timeout,
     Other(String),
@@ -1255,6 +1343,8 @@ struct Compiled {
     f: Func,
     module: Module,
     epochs: bool,
+    /// Whether the module counts steps, and so needs a budget to run.
+    steps: bool,
     budget: Option<Arc<Budget>>,
     deadline: Option<Instant>,
 }
@@ -1268,6 +1358,7 @@ impl Compiled {
             f,
             module,
             epochs,
+            steps: checks.steps,
             budget: None,
             deadline: None,
         }
@@ -1286,6 +1377,14 @@ impl Compiled {
     /// Runs one batch: lay out buffers, call `run` until every row is done.
     fn call(&self, args: &[ArrayRef]) -> Result<ArrayRef, Fail> {
         let n = args.first().map_or(0, |a| a.len());
+        if self.steps && self.budget.is_none() {
+            return Err(Fail::Other("step checks need a budget".into()));
+        }
+        // A batch that starts after the deadline fails at once, rather
+        // than being given another tick.
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(Fail::Timeout);
+        }
         let mut store = Store::new(self.module.engine(), ());
         if self.epochs {
             let ticks = match self.deadline {
@@ -1389,6 +1488,7 @@ impl Compiled {
                             ERR_OVERFLOW => Fail::Overflow,
                             ERR_DIV_ZERO => Fail::DivZero,
                             ERR_BOUNDS => Fail::Bounds,
+                            ERR_NAN => Fail::NaN,
                             c => Fail::Other(format!("error code {c}")),
                         }
                     }
@@ -1770,6 +1870,74 @@ async fn checks() -> Vec<(&'static str, Outcome)> {
             Err(e) => Err(format!("WRONG: {e:?}")),
         },
     ));
+    let floats = |v: &[f64]| -> ArrayRef { Arc::new(Float64Array::from(v.to_vec())) };
+    let inf = f64::INFINITY;
+    out.push((
+        "f64: x / 0.0 and x / -0.0 panic",
+        expect_fail(
+            ratio_fn(),
+            &[floats(&[1.0, 1.0]), floats(&[0.0, -0.0])],
+            Fail::DivZero,
+        ),
+    ));
+    out.push((
+        "f64: inf - inf (NaN) panics",
+        expect_fail(diff_fn(), &[floats(&[inf]), floats(&[inf])], Fail::NaN),
+    ));
+    out.push((
+        "f64: infinities are allowed",
+        match run_one(diff_fn(), &[floats(&[inf, 1e308]), floats(&[1.0, -1e308])]) {
+            Ok(a)
+                if a.as_primitive::<Float64Type>()
+                    .values()
+                    .iter()
+                    .all(|v| v.is_infinite()) =>
+            {
+                Ok(String::new())
+            }
+            r => Err(format!("WRONG: {r:?}")),
+        },
+    ));
+    let (froms, tos) = (
+        [i64::MAX - 1, i64::MAX, i64::MIN, 5, 5],
+        [i64::MAX, i64::MAX, i64::MIN + 2, 5, 4],
+    );
+    let r = Compiled::new(count_to_fn(), ALL, false)
+        .with_budget(Arc::new(Budget::new(100)))
+        .call(&[ints(froms), ints(tos)]);
+    out.push((
+        "ranges at the ends of i64 do not wrap",
+        match r {
+            Ok(a) if a.as_primitive::<Int64Type>().values().to_vec() == vec![2, 1, 3, 1, 0] => {
+                Ok(String::new())
+            }
+            r => Err(format!("WRONG: {r:?}")),
+        },
+    ));
+    out.push((
+        "step checks without a budget fail rather than spin",
+        match Compiled::new(steps_fn(), ALL, false).call(&[ints([5])]) {
+            Err(Fail::Other(_)) => Ok(String::new()),
+            r => Err(format!("WRONG: {r:?}")),
+        },
+    ));
+    let late = Compiled::new(
+        steps_fn(),
+        Checks {
+            overflow: true,
+            steps: false,
+        },
+        true,
+    )
+    .with_timeout(Duration::from_millis(1));
+    std::thread::sleep(Duration::from_millis(5));
+    out.push((
+        "a batch after the deadline times out",
+        match late.call(&[ints([5])]) {
+            Err(Fail::Timeout) => Ok(String::new()),
+            r => Err(format!("WRONG: {r:?}")),
+        },
+    ));
     out.push((
         "division by zero panics",
         expect_fail(inverse_fn(), &[ints([5, 0])], Fail::DivZero),
@@ -2057,10 +2225,18 @@ async fn main() {
         return;
     }
     println!();
+    let mut failed = 0;
     for (name, r) in checks().await {
         match r {
             Ok(note) => println!("{name:<58}ok     {note}"),
-            Err(e) => println!("{name:<58}{e}"),
+            Err(e) => {
+                failed += 1;
+                println!("{name:<58}{e}")
+            }
         }
+    }
+    if failed > 0 {
+        println!("\n{failed} checks failed");
+        std::process::exit(1);
     }
 }

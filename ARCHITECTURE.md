@@ -516,7 +516,13 @@ return n
 - **Panics are traps.** Checked `+`, `-` and `*` (§3.1), division by
   zero, `MIN / -1` and an out-of-range byte index each set an error code
   in a global, then hit `unreachable`. The host maps the code to a
-  Rocoto panic.
+  Rocoto panic. WASM floats don't trap, so §4's rules are generated
+  too. Dividing by `0.0` or `-0.0` (one `f64.eq`) panics, and so does
+  any NaN result, such as `inf - inf` (`x != x`). Infinities pass.
+- **A range loop tests for a next value before stepping.** `v + step`
+  wraps on a range ending at `i64::MAX`, so the loop exits when
+  `(last - v) as u64 < step` instead. The subtraction can't overflow
+  while `v` is in the range.
 - **The step budget is per statement, and deterministic.** Batches and
   partitions reserve slices of the budget from one shared pool. They
   return what they don't use. A row is charged only when it completes,
