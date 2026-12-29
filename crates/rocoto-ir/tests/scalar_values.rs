@@ -69,11 +69,14 @@ proptest! {
     }
 
     #[test]
-    fn ints_of_one_type_order_as_their_numbers(ty in int_type(), a: i64, b: i64) {
-        let (a, b) = (i128::from(a), i128::from(b));
-        if let (Some(x), Some(y)) = (IntValue::new(ty, a), IntValue::new(ty, b)) {
-            prop_assert_eq!(x.cmp(&y), a.cmp(&b));
-        }
+    fn ints_of_one_type_order_as_their_numbers(
+        (ty, a, b) in int_type().prop_flat_map(|ty| {
+            (Just(ty), ty.min()..=ty.max(), ty.min()..=ty.max())
+        }),
+    ) {
+        let x = IntValue::new(ty, a).unwrap();
+        let y = IntValue::new(ty, b).unwrap();
+        prop_assert_eq!(x.cmp(&y), a.cmp(&b));
     }
 
     #[test]
