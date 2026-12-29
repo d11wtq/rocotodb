@@ -13,8 +13,8 @@ use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
 
 use proptest::prelude::*;
-use rocoto_ir::types::IntType;
-use rocoto_ir::values::{FloatValue, IntValue, ScalarValue, Uuid};
+use rocoto_ir::types::{DecimalType, IntType};
+use rocoto_ir::values::{DecimalValue, FloatValue, I256, IntValue, ScalarValue, Uuid};
 
 /// Any integer type.
 fn int_type() -> impl Strategy<Value = IntType> {
@@ -42,6 +42,10 @@ fn scalar_value() -> impl Strategy<Value = ScalarValue> {
             IntValue::new(ty, n).map(ScalarValue::from)
         }),
         float_value().prop_map(ScalarValue::from),
+        (1u32..3, -3i128..3).prop_filter_map("fits", |(p, n)| {
+            let ty = DecimalType::new(p, 0).unwrap();
+            DecimalValue::new(ty, I256::new(n)).map(ScalarValue::from)
+        }),
         "[ab]{0,2}".prop_map(|s| ScalarValue::Str(s.into())),
         proptest::collection::vec(0u8..2, 0..3).prop_map(|b| ScalarValue::Bytes(b.into())),
         (0u8..2).prop_map(|b| ScalarValue::from(Uuid::from_bytes([b; 16]))),
