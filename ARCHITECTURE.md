@@ -327,6 +327,90 @@ walking DataFusion's plan trees (`LogicalPlan` is an enum; each
 `ExecutionPlan` node has `children()`, `metrics()` and a concrete type to
 downcast to) rather than printing them.
 
+## Sum types in the engine (spike)
+
+Rocoto has enums and `option<T>` (`docs/rocoto.md` §3.2, §3.5), and the
+PoC has neither. `cargo run -p tbd-exec --example sum_types` checks how
+DataFusion 56 handles each way of holding them in a column. The enum under
+test is `enum { fists, crossbow(i64), rifle { caliber: f64, auto: bool } }`:
+
+```text
+union    Arrow dense union, one child per variant
+tagged   Struct{ tag: u8, crossbow: Struct{0}?, rifle: Struct{..}? }
+         where the children of the variants not taken are null
+filled   the same struct, but those children hold zero values, so
+         nothing in it is null
+nullable (option<T> only) a nullable T column, none = Arrow null
+flat     filled's fields as separate top-level columns (timings only)
+```
+
+| | union | tagged | filled | nullable |
+|---|---|---|---|---|
+| variant test, field read, `=` with a literal or column | ok | ok | ok | `=` wrong, see below |
+| distinct, group by, union, intersect, except, semi/anti join | ok | ok | ok | ok |
+| inner join on the attribute | **wrong** | ok | ok | needs `NullEqualsNull` |
+| order by gives the derived order | ok | ok | ok | ok (nulls first) |
+| left join can build the value | **no** | ok | ok | ok |
+| Arrow IPC (Flight) round trip | ok | ok | ok | ok |
+
+- **Unions are out for the engine.** DataFusion's `can_hash` does not
+  list `Union`, and a join on a union key is planned as a plain cross
+  join, with the key dropped. It gives wrong answers with no error.
+  Nothing builds a union value from an expression, so a left join cannot
+  produce `none`/`some(..)` without a UDF. They are also ~50x slower to
+  group (below). Unions can still be the wire form (§13), converted at the
+  edge, since IPC handles them.
+- **Filled structs work with plain operators.** Equality, hashing and
+  sorting compare a struct field by field, tag first, which is exactly
+  the derived order: variants in declaration order, then fields. A left
+  join builds the value with `named_struct` and `coalesce`. With no nulls
+  anywhere, the PoC's rule that a null in a result is an internal error
+  still holds. Tagged structs passed too, but nulls inside a value are a
+  standing risk for no gain.
+- **Nullable options are fastest but need rewriting.** `=` must lower to
+  `IS NOT DISTINCT FROM`, `= none` to `IS NULL`, and joins must pass
+  `NullEqualsNull`; each of these gave wrong answers when written the
+  plain way. They also cannot hold `some(none)`, so nested options need
+  another form anyway.
+- **Recursive types** (`tree<T>`, §3.5) cannot be any of these, because
+  Arrow schemas are finite. The storage key encoding below, held as a
+  `Binary` column, would hash, compare and sort correctly; reading fields
+  would need UDFs.
+
+Rough timings for `option<i64>`, 4M rows in 8192-row batches, against a
+100-row table for the join (`BENCH=1`, release, Apple M1 Pro, ms):
+
+| | group by | join | distinct |
+|---|---|---|---|
+| union | 652 | 460 (wrong) | 644 |
+| filled | 14.2 | 48.3 | 13.1 |
+| flat | 7.6 | 31.7 | 6.6 |
+| nullable | 3.9 | 33.3 | 2.8 |
+
+Structs go through DataFusion's row format, which costs 2-4x over flat
+primitive columns. Flat keeps filled's meaning (no nulls, the same
+order) at about nullable's join speed, but lowering must then treat one
+attribute as several columns.
+
+**Storage keys** for enums follow the existing scheme: the variant's tag
+byte (declaration order), then its fields in their own encodings. Given
+the tag, the rest is a fixed sequence of types, so the key is
+prefix-free, and bytes compare tag first, then fields: the derived
+order. The probe checks both over every pair of sample values, for
+`weapon` and `option<weapon>`. That includes an order-preserving `f64`
+key (flip the sign bit of a positive, every bit of a negative), which the
+PoC lacks, with `-0.0` stored as `0.0` (§4).
+
+**For main:** hold enums and options as filled structs everywhere at
+first, because they are correct with no special cases. Flat columns, and
+nullable columns for a non-nested `option`, are optimisations that
+lowering can add later, since only `tbd-exec` sees the representation.
+Unions appear only at the client edge, if at all.
+
+**PoC shortcut:** the probe builds DataFusion plans directly, not
+through the language or storage, and its key encoding is a copy for
+testing, not in `tbd-storage`.
+
 ## Storage and MVCC
 
 fjall is used as a plain ordered KV store; we do not use its transactional
