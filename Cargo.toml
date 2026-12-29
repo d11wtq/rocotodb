@@ -23,6 +23,9 @@ publish = false
 [workspace.dependencies]
 # Property-based tests (CLAUDE.md, "Tests"), as a dev-dependency only.
 proptest = "1.12"
+# 256-bit integers, for decimals of more than 38 digits (rocoto-ir).
+# No default features, so no dependencies.
+ethnum = { version = "1.5", default-features = false }
 
 [workspace.lints.rust]
 # Every public item has a doc comment (CLAUDE.md, "Every file").

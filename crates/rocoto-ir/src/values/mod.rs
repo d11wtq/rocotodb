@@ -13,6 +13,7 @@
 //!   Bool(true)               ── ty() ──▶ Bool
 //!   Int(IntValue::U8(7))     ── ty() ──▶ Int(IntType::U8)
 //!   Float(FloatValue)        ── ty() ──▶ Float(F32 or F64)     never NaN
+//!   Decimal(DecimalValue)    ── ty() ──▶ Decimal(decimal<p, s>)
 //!   Str("S1"), Bytes([..])   ── ty() ──▶ Str, Bytes
 //!   Uuid(..)                 ── ty() ──▶ Uuid
 //! ```
@@ -33,15 +34,17 @@
 //! Text and bytes are held behind an `Arc`, so cloning a value, which a
 //! tuple of them does often, never copies the text.
 //!
-//! **Not yet:** values of `decimal`, `date`, `time`, `timestamp` and
-//! `duration`, which come in the next changes.
+//! **Not yet:** values of `date`, `time`, `timestamp` and `duration`,
+//! which come in the next change.
 
 use std::sync::Arc;
 
+pub mod decimal;
 pub mod float;
 pub mod int;
 pub mod uuid;
 
+pub use decimal::{DecimalValue, I256};
 pub use float::{FloatValue, NanError};
 pub use int::IntValue;
 pub use uuid::Uuid;
@@ -66,6 +69,8 @@ pub enum ScalarValue {
     Int(IntValue),
     /// A float, never NaN.
     Float(FloatValue),
+    /// An exact decimal.
+    Decimal(DecimalValue),
     /// A `str`: UTF-8 text.
     Str(Arc<str>),
     /// A `bytes`: any sequence of bytes.
@@ -81,6 +86,7 @@ impl ScalarValue {
             ScalarValue::Bool(_) => ScalarType::Bool,
             ScalarValue::Int(v) => ScalarType::Int(v.ty()),
             ScalarValue::Float(v) => ScalarType::Float(v.ty()),
+            ScalarValue::Decimal(v) => ScalarType::Decimal(v.ty()),
             ScalarValue::Str(_) => ScalarType::Str,
             ScalarValue::Bytes(_) => ScalarType::Bytes,
             ScalarValue::Uuid(_) => ScalarType::Uuid,
@@ -106,6 +112,12 @@ impl From<FloatValue> for ScalarValue {
     }
 }
 
+impl From<DecimalValue> for ScalarValue {
+    fn from(v: DecimalValue) -> Self {
+        ScalarValue::Decimal(v)
+    }
+}
+
 impl From<Uuid> for ScalarValue {
     fn from(v: Uuid) -> Self {
         ScalarValue::Uuid(v)
@@ -115,14 +127,19 @@ impl From<Uuid> for ScalarValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{FloatType, IntType};
+    use crate::types::{DecimalType, FloatType, IntType};
 
     #[test]
     fn every_value_knows_its_type() {
-        let cases: [(ScalarValue, ScalarType); 6] = [
+        let money = DecimalType::new(6, 2).unwrap();
+        let cases: [(ScalarValue, ScalarType); 7] = [
             (true.into(), ScalarType::Bool),
             (IntValue::U64(1).into(), IntType::U64.into()),
             (FloatValue::f32(1.5).unwrap().into(), FloatType::F32.into()),
+            (
+                DecimalValue::new(money, I256::ONE).unwrap().into(),
+                money.into(),
+            ),
             (ScalarValue::Str("x".into()), ScalarType::Str),
             (ScalarValue::Bytes([1, 2].into()), ScalarType::Bytes),
             (Uuid::from_bytes([0; 16]).into(), ScalarType::Uuid),
