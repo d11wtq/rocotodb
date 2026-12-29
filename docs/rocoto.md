@@ -1605,7 +1605,12 @@ use shared::email;     // then `email` alone names shared::email
   then in the standard library. An explicit import always wins, so a name
   the standard library adds later cannot take over a name a script
   imported. A `use` that hides an object in the current namespace draws a
-  warning. There is no search path like Postgres's
+  warning.
+- A stored object's names are resolved once, when it is declared, with
+  the `use`s and the namespace in effect there, and the catalog keeps the
+  full paths. A caller's `use`s never reach into a view, function,
+  procedure or constraint, so no caller can redirect a name that runs
+  with its owner's privileges (§12.2). There is no search path like Postgres's
   `search_path`, which tries namespaces in order and lets an object in one
   of them hijack a name meant for another.
 - An object can use objects in other namespaces. The dependency rules
@@ -2012,6 +2017,10 @@ contract: messages can change.
   if the request committed nothing before the conflict. A request that
   commits one transaction and then conflicts in a later one must not be
   replayed whole, because the first would then be applied twice.
+- Nor can a driver retry a request alone when it ran inside a transaction
+  that an earlier request began. The conflict undoes that whole
+  transaction (§14.1), earlier requests included, so the driver reports
+  the conflict, and the caller replays the transaction from its `begin`.
 
 Every error carries:
 
