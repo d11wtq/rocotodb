@@ -433,10 +433,14 @@ and `Decimal256`, against the rules of `docs/rocoto.md` §3.1.
   `a * b` is `decimal<p1 + p2 + 1, s1 + s2>` and its division keeps
   scale 6. Lowering casts every result to the spec's type.
 - **A cast to a smaller scale rounds**, but the spec's division
-  truncates. DataFusion's division itself truncates, at its own scale,
-  and `trunc(x, s)` keeps the decimal type, so
-  `cast(trunc(a / b, s), decimal<p, s>)` gives the spec's result with
-  built-in functions only.
+  truncates. DataFusion's division itself truncates, at a scale of its
+  own choosing, and `trunc(x, s)` keeps the decimal type. So the spec's
+  result, at scale `s = max(s1, s2)`, is
+  `cast(trunc(cast(a, decimal<p, s>) / b, s), decimal<p, s>)`, with
+  built-in functions only. Widening the dividend to `s` first matters
+  when the scales differ: `1 / 3.000000` (scales 0 and 6) divides at
+  scale 4 in DataFusion, giving `0.3333`, and no later `trunc` or cast
+  can bring back the digits the spec's `0.333333` needs.
 - **Overflow past the precision is not caught.** `6e37 + 6e37` in
   `decimal<38, 0>` gives a 39-digit value with no error, because Arrow
   checks only the integer that holds it (i128 or i256), not the

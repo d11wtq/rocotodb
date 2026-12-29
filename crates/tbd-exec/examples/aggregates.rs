@@ -207,8 +207,10 @@ impl Accumulator for Acc {
     }
 }
 
-/// Every group's state, indexed by group. Works for any implementation of
-/// the protocol: only `init`, `step`, `merge` and `finish` are called.
+/// Every group's state, indexed by group. The state type is `Mean` here,
+/// but nothing else about `mean` is: the state is only ever touched
+/// through `init`, `step`, `merge` and `finish`, so main can make this
+/// generic over the protocol's state type.
 #[derive(Debug)]
 struct Groups(Vec<Mean>);
 
@@ -386,7 +388,7 @@ async fn check(
         )
         .map_err(|e| format!("ERR plan: {e}"))?;
     let batches = df.collect().await.map_err(|e| format!("ERR run: {e}"))?;
-    let mut seen = 0;
+    let mut seen = std::collections::HashSet::new();
     for b in &batches {
         let k = b.column(0).as_primitive::<Int64Type>();
         let m = b.column(1).as_struct();
@@ -407,11 +409,13 @@ async fn check(
                     some.value(i)
                 ));
             }
-            seen += 1;
+            if !seen.insert(k.value(i)) {
+                return Err(format!("WRONG: key {} returned twice", k.value(i)));
+            }
         }
     }
-    if seen != keys {
-        return Err(format!("WRONG: {seen} groups, expected {keys}"));
+    if seen.len() as i64 != keys {
+        return Err(format!("WRONG: {} groups, expected {keys}", seen.len()));
     }
     Ok(format!("{} merges", MERGES.load(Ordering::Relaxed)))
 }

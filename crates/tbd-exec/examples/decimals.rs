@@ -244,6 +244,50 @@ async fn checks(w: Width) -> Vec<(&'static str, Outcome)> {
         )
         .await,
     ));
+    // Unequal scales: the spec gives scale max(0, 6) = 6, so 1 / 3.000000
+    // is 0.333333. DataFusion divides at a scale of its own choosing,
+    // which can be below 6; digits lost there cannot be recovered.
+    let tdiv = |e: Expr, s: i64, ty: DataType| {
+        cast(datafusion::functions::expr_fn::trunc(vec![e, lit(s)]), ty)
+    };
+    out.push((
+        "1 / 3.000000, DataFusion's own type",
+        values(
+            calc(w.lit(10, 0, 1) / w.lit(10, 6, 3_000_000)).await,
+            "r",
+            "0.333333, 0.333333, 0.333333, 0.333333, 0.333333",
+        )
+        .await,
+    ));
+    out.push((
+        "1 / 3.000000 with trunc, then cast",
+        values(
+            calc(tdiv(
+                w.lit(10, 0, 1) / w.lit(10, 6, 3_000_000),
+                6,
+                w.ty(mp, 6),
+            ))
+            .await,
+            "r",
+            "0.333333, 0.333333, 0.333333, 0.333333, 0.333333",
+        )
+        .await,
+    ));
+    // Widening the dividend to the result's scale first keeps the digits.
+    out.push((
+        "1 / 3.000000, dividend widened to scale 6",
+        values(
+            calc(tdiv(
+                cast(w.lit(10, 0, 1), w.ty(16, 6)) / w.lit(10, 6, 3_000_000),
+                6,
+                w.ty(mp, 6),
+            ))
+            .await,
+            "r",
+            "0.333333, 0.333333, 0.333333, 0.333333, 0.333333",
+        )
+        .await,
+    ));
     out.push((
         "2.00 / 3.00, DataFusion's own type",
         values(
