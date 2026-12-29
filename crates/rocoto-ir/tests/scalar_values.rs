@@ -13,8 +13,11 @@ use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
 
 use proptest::prelude::*;
-use rocoto_ir::types::{DecimalType, IntType};
-use rocoto_ir::values::{DecimalValue, FloatValue, I256, IntValue, ScalarValue, Uuid};
+use rocoto_ir::types::{DecimalType, IntType, TimePrecision};
+use rocoto_ir::values::{
+    DateValue, DecimalValue, DurationValue, FloatValue, I256, IntValue, ScalarValue, TimeValue,
+    TimestampValue, Uuid,
+};
 
 /// Any integer type.
 fn int_type() -> impl Strategy<Value = IntType> {
@@ -49,7 +52,17 @@ fn scalar_value() -> impl Strategy<Value = ScalarValue> {
         "[ab]{0,2}".prop_map(|s| ScalarValue::Str(s.into())),
         proptest::collection::vec(0u8..2, 0..3).prop_map(|b| ScalarValue::Bytes(b.into())),
         (0u8..2).prop_map(|b| ScalarValue::from(Uuid::from_bytes([b; 16]))),
+        (-1i32..2).prop_map(|d| ScalarValue::from(DateValue::from_days(d))),
+        (precision(), 0i64..2).prop_map(|(p, n)| TimeValue::new(p, n).unwrap().into()),
+        (precision(), -1i64..2).prop_map(|(p, n)| TimestampValue::new(p, n).into()),
+        (precision(), -1i64..2).prop_map(|(p, n)| DurationValue::new(p, n).into()),
     ]
+}
+
+/// Two of the time precisions, so that equal counts in different
+/// precisions come up.
+fn precision() -> impl Strategy<Value = TimePrecision> {
+    proptest::sample::select(vec![TimePrecision::Millis, TimePrecision::Micros])
 }
 
 fn hash_of<T: Hash>(state: &RandomState, value: &T) -> u64 {

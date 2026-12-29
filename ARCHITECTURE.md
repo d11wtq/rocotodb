@@ -59,7 +59,7 @@ runs, so a request that fails with one has changed nothing.
 
 Built so far: the Cargo workspace, and in `rocoto-ir`, source spans and
 the scalar types of §3.1, with decimal arithmetic's result types and the
-time types' precisions, and values of the scalar types other than times.
+time types' precisions, and values of every scalar type.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -214,6 +214,13 @@ adds what is missing:
   `-0.0` becomes `0.0` before it is stored. Infinities are allowed.
 - **Integers:** overflow is an error. Each operator's behaviour is
   checked, not assumed, and the differential tests check the results.
+- **Times:** a `timestamp<p>` or `duration<p>` value is any `i64` count
+  of its units, so its range is the `i64` range, and leaving it is an
+  error, as integer overflow is. The check belongs to the arithmetic,
+  with checked `i64` operations, not to the values. A `time<p>` must be
+  before midnight, and its constructor checks that. Which operations
+  times have, and conversions between precisions, are still open in
+  §3.1, so none is built yet.
 
 ### Aggregates
 

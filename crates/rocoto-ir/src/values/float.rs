@@ -163,6 +163,17 @@ mod tests {
     }
 
     #[test]
+    fn both_zeros_hash_alike_in_both_widths() {
+        use std::hash::{BuildHasher, RandomState};
+        let state = RandomState::new();
+        let h = |v: FloatValue| state.hash_one(v);
+        let (z32, n32) = (FloatValue::f32(0.0), FloatValue::f32(-0.0));
+        let (z64, n64) = (FloatValue::f64(0.0), FloatValue::f64(-0.0));
+        assert_eq!(h(z32.unwrap()), h(n32.unwrap()));
+        assert_eq!(h(z64.unwrap()), h(n64.unwrap()));
+    }
+
+    #[test]
     fn infinities_are_values_at_the_ends() {
         let v = |x| FloatValue::f64(x).unwrap();
         assert!(v(f64::NEG_INFINITY) < v(f64::MIN));
@@ -176,6 +187,7 @@ mod tests {
         assert_ne!(a, b);
         assert!(a < b && b > a);
         assert_eq!(b.as_f32(), None);
+        assert_eq!((a.ty(), b.ty()), (FloatType::F32, FloatType::F64));
         assert_eq!(a.as_f64(), 1.0);
     }
 }
