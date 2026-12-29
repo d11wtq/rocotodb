@@ -1929,6 +1929,13 @@ ok(5)                              { kind: "ok", fields: [5] }
   }
   ```
 
+  Positional fields are named by position, `0`, `1` and so on, as in
+  `crossbow: Struct { 0: i64 }`. No identifier can be a number, so a reader
+  can always tell positional fields from named ones, and turn them into the
+  array of the tagged form. A field that is itself an enum is that enum's
+  own struct, so `weapon::crossbow(arrow::flint)` nests one inside the
+  other.
+
   An enum whose variants have no fields is just its `kind`. This matches
   the tagged form above: `kind` is `kind`, and the child of `fields` that
   is not null is `fields`. Variant names sit one level below `kind`, so a
