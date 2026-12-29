@@ -1906,8 +1906,27 @@ ok(5)                              { kind: "ok", fields: [5] }
 - The form describes itself. A reader needs no type to tell a unit
   variant from the others, or positional fields from named ones, and a
   field's name can never clash with `kind`.
-- On the wire an enum is an Arrow dense union, with one child for each
-  variant, and the metadata gives its Rocoto type.
+- On the wire an enum is an Arrow struct, and the metadata gives its
+  Rocoto type. Its `kind` field is the variant's name, dictionary-encoded.
+  Each variant with fields has a child of that name, which holds its fields
+  and is null unless that variant was taken:
+
+  ```
+  Struct {
+    kind:     Dictionary<u8, Utf8>                // "fists" | "crossbow" | "rifle"
+    crossbow: Struct { 0: i64 }?                  // null unless kind = "crossbow"
+    rifle:    Struct { caliber: f64, auto: bool }?
+  }
+  ```
+
+  An enum whose variants have no fields is just its `kind`. This matches
+  the tagged form above: `kind` is `kind`, and the child that is not null
+  is `fields`. Any Arrow reader shows it sensibly without knowing Rocoto's
+  types, and it is close to how the engine holds enums, so sending one
+  copies no values. A null child is not a value, only a variant not taken,
+  so the rule of no nulls (§1) still holds. Arrow's union type was
+  considered, but it is less widely supported and costs a conversion in
+  each direction.
 - `some(none)` and `none` stay different, so a value read from one result
   can be sent back as a parameter (§13.1) and mean the same thing.
 - A client library can offer conveniences on top, such as a method that
