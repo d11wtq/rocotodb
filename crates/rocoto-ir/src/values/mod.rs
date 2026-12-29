@@ -15,6 +15,10 @@
 //!   Float(FloatValue)        ── ty() ──▶ Float(F32 or F64)     never NaN
 //!   Decimal(DecimalValue)    ── ty() ──▶ Decimal(decimal<p, s>)
 //!   Str("S1"), Bytes([..])   ── ty() ──▶ Str, Bytes
+//!   Date(DateValue)          ── ty() ──▶ Date                  days since 1970
+//!   Time(TimeValue)          ── ty() ──▶ Time(p)               units since midnight
+//!   Timestamp(..)            ── ty() ──▶ Timestamp(p)          units since 1970, UTC
+//!   Duration(..)             ── ty() ──▶ Duration(p)           units, can be negative
 //!   Uuid(..)                 ── ty() ──▶ Uuid
 //! ```
 //!
@@ -33,20 +37,25 @@
 //!
 //! Text and bytes are held behind an `Arc`, so cloning a value, which a
 //! tuple of them does often, never copies the text.
-//!
-//! **Not yet:** values of `date`, `time`, `timestamp` and `duration`,
-//! which come in the next change.
 
 use std::sync::Arc;
 
+pub mod date;
 pub mod decimal;
+pub mod duration;
 pub mod float;
 pub mod int;
+pub mod time;
+pub mod timestamp;
 pub mod uuid;
 
+pub use date::DateValue;
 pub use decimal::{DecimalValue, I256};
+pub use duration::DurationValue;
 pub use float::{FloatValue, NanError};
 pub use int::IntValue;
+pub use time::TimeValue;
+pub use timestamp::TimestampValue;
 pub use uuid::Uuid;
 
 use crate::types::ScalarType;
@@ -75,6 +84,14 @@ pub enum ScalarValue {
     Str(Arc<str>),
     /// A `bytes`: any sequence of bytes.
     Bytes(Arc<[u8]>),
+    /// A `date`: a calendar day.
+    Date(DateValue),
+    /// A `time<p>`: a time of day.
+    Time(TimeValue),
+    /// A `timestamp<p>`: an instant.
+    Timestamp(TimestampValue),
+    /// A `duration<p>`: a length of time.
+    Duration(DurationValue),
     /// A `uuid`.
     Uuid(Uuid),
 }
@@ -89,6 +106,10 @@ impl ScalarValue {
             ScalarValue::Decimal(v) => ScalarType::Decimal(v.ty()),
             ScalarValue::Str(_) => ScalarType::Str,
             ScalarValue::Bytes(_) => ScalarType::Bytes,
+            ScalarValue::Date(_) => ScalarType::Date,
+            ScalarValue::Time(v) => ScalarType::Time(v.precision()),
+            ScalarValue::Timestamp(v) => ScalarType::Timestamp(v.precision()),
+            ScalarValue::Duration(v) => ScalarType::Duration(v.precision()),
             ScalarValue::Uuid(_) => ScalarType::Uuid,
         }
     }
@@ -118,6 +139,30 @@ impl From<DecimalValue> for ScalarValue {
     }
 }
 
+impl From<DateValue> for ScalarValue {
+    fn from(v: DateValue) -> Self {
+        ScalarValue::Date(v)
+    }
+}
+
+impl From<TimeValue> for ScalarValue {
+    fn from(v: TimeValue) -> Self {
+        ScalarValue::Time(v)
+    }
+}
+
+impl From<TimestampValue> for ScalarValue {
+    fn from(v: TimestampValue) -> Self {
+        ScalarValue::Timestamp(v)
+    }
+}
+
+impl From<DurationValue> for ScalarValue {
+    fn from(v: DurationValue) -> Self {
+        ScalarValue::Duration(v)
+    }
+}
+
 impl From<Uuid> for ScalarValue {
     fn from(v: Uuid) -> Self {
         ScalarValue::Uuid(v)
@@ -127,12 +172,13 @@ impl From<Uuid> for ScalarValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{DecimalType, FloatType, IntType};
+    use crate::types::{DecimalType, FloatType, IntType, TimePrecision};
 
     #[test]
     fn every_value_knows_its_type() {
         let money = DecimalType::new(6, 2).unwrap();
-        let cases: [(ScalarValue, ScalarType); 7] = [
+        let (ms, ns) = (TimePrecision::Millis, TimePrecision::Nanos);
+        let cases: [(ScalarValue, ScalarType); 11] = [
             (true.into(), ScalarType::Bool),
             (IntValue::U64(1).into(), IntType::U64.into()),
             (FloatValue::f32(1.5).unwrap().into(), FloatType::F32.into()),
@@ -142,6 +188,10 @@ mod tests {
             ),
             (ScalarValue::Str("x".into()), ScalarType::Str),
             (ScalarValue::Bytes([1, 2].into()), ScalarType::Bytes),
+            (DateValue::from_days(0).into(), ScalarType::Date),
+            (TimeValue::new(ms, 0).unwrap().into(), ScalarType::Time(ms)),
+            (TimestampValue::new(ns, 0).into(), ScalarType::Timestamp(ns)),
+            (DurationValue::new(ms, 0).into(), ScalarType::Duration(ms)),
             (Uuid::from_bytes([0; 16]).into(), ScalarType::Uuid),
         ];
         for (value, ty) in cases {

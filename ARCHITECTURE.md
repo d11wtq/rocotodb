@@ -59,7 +59,7 @@ runs, so a request that fails with one has changed nothing.
 
 Built so far: the Cargo workspace, and in `rocoto-ir`, source spans and
 the scalar types of §3.1, with decimal arithmetic's result types and the
-time types' precisions, and values of the scalar types other than times.
+time types' precisions, and values of every scalar type.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
