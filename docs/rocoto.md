@@ -1575,8 +1575,11 @@ use shared::email;     // then `email` alone names shared::email
 - A namespace holds stored objects. A path such as `app::users` names one.
   `a::b::c` is allowed, but it is only a longer name: a namespace gives no
   special access to the ones under it.
-- A name is looked up in the current namespace, then in the standard
-  library, then through `use`. There is no search path like Postgres's
+- A name is looked up through `use` first, then in the current namespace,
+  then in the standard library. An explicit import always wins, so a name
+  the standard library adds later cannot take over a name a script
+  imported. A `use` that hides an object in the current namespace draws a
+  warning. There is no search path like Postgres's
   `search_path`, which tries namespaces in order and lets an object in one
   of them hijack a name meant for another.
 - An object can use objects in other namespaces. The dependency rules
