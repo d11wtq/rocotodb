@@ -48,7 +48,7 @@ pub mod ty;
 
 pub use decimal::{DecimalType, DecimalTypeError, MAX_DECIMAL_PRECISION};
 pub use float::FloatType;
-pub use heading::{Attribute, Heading, HeadingError, MAX_TYPE_DEPTH};
+pub use heading::{Attribute, Heading, HeadingError, MAX_TYPE_DEPTH, MAX_TYPE_SIZE};
 pub use int::IntType;
 pub use time::{TimePrecision, TimePrecisionError};
 pub use ty::Type;

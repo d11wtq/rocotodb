@@ -65,6 +65,7 @@ pub use uuid::Uuid;
 pub use value::{MAX_VALUE_SIZE, Value, ValueTooLarge};
 
 use crate::types::ScalarType;
+use crate::values::value::BYTES_PER_SIZE_UNIT;
 
 /// One value of a built-in scalar type.
 ///
@@ -118,6 +119,18 @@ impl ScalarValue {
             ScalarValue::Duration(v) => ScalarType::Duration(v.precision()),
             ScalarValue::Uuid(_) => ScalarType::Uuid,
         }
+    }
+
+    /// The work a walk over it does ([`value`]): 1, plus 1 for every 64
+    /// bytes of a `str` or `bytes`, since hashing or comparing one reads
+    /// them all.
+    pub fn size(&self) -> u64 {
+        let len = match self {
+            ScalarValue::Str(s) => s.len(),
+            ScalarValue::Bytes(b) => b.len(),
+            _ => 0,
+        };
+        1 + len as u64 / BYTES_PER_SIZE_UNIT
     }
 }
 
@@ -211,6 +224,14 @@ mod tests {
         // 'Z' (U+005A) < 'a' (U+0061) < 'é' (U+00E9): no collation, no case folding.
         assert!(s("Z") < s("a") && s("a") < s("é"));
         assert!(s("") < s("a") && s("a") < s("ab"));
+    }
+
+    #[test]
+    fn text_and_bytes_count_their_length() {
+        assert_eq!(ScalarValue::from(true).size(), 1);
+        assert_eq!(ScalarValue::Str("a".repeat(63).into()).size(), 1);
+        assert_eq!(ScalarValue::Str("a".repeat(64).into()).size(), 2);
+        assert_eq!(ScalarValue::Bytes(vec![0; 640].into()).size(), 11);
     }
 
     #[test]

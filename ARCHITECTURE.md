@@ -90,12 +90,23 @@ nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
 through it, so the limit holds for types from the catalog as well as
 from scripts.
 
-Values have a size limit as well as a depth limit. A tuple or relation
-shares its parts through `Arc`s, so `{ a: t, b: t }` doubles a value's
-size while barely adding to its memory, and thirty such steps would
-make hashing or comparing it take billions of steps. So each tuple and
-relation records its size, counting each part every time it appears,
-and refuses to grow past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`).
+Depth does not bound the work, though. Headings, tuples and relations
+share their parts through `Arc`s, so a value whose two attributes hold
+the same smaller value doubles in size while barely adding to its
+memory, and thirty such steps would make hashing or comparing it take
+billions of steps. So types and values also record their *size*, the
+work a walk over them does, counting each part every time it appears:
+
+- a heading counts 1, and 1 plus its type's size for each attribute.
+  `Heading::new` refuses one past 2^16 (`MAX_TYPE_SIZE`);
+- a tuple or relation counts its heading, and its values. A `str` or
+  `bytes` counts 1 for every 64 bytes, since a walk reads them all.
+  Construction refuses a value past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`),
+  about 16 million scalars or 1 GiB of text.
+
+These limit values held in memory: constants, nested relations and the
+reference interpreter's. Relvars and query results stream as Arrow
+batches, and never meet them.
 
 ### Checking
 

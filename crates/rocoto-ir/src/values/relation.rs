@@ -24,7 +24,7 @@
 //! a tuple in another relation. The body sits behind an `Arc`, so copying
 //! a relation is cheap, and changing a copy copies the set only then.
 //!
-//! A relation also records its size, 1 plus its tuples' sizes, and
+//! A relation also records its size, its heading's plus its rows', and
 //! refuses to grow past [`crate::values::MAX_VALUE_SIZE`]
 //! ([`crate::values::value`] explains why).
 //!
@@ -57,17 +57,19 @@ use crate::values::{MAX_VALUE_SIZE, Row, Tuple, ValueTooLarge};
 pub struct Relation {
     heading: Heading,
     body: Arc<BTreeSet<Row>>,
-    /// 1, plus its tuples' sizes. A function of the body, so it is last.
+    /// Its heading's size, plus its rows'. A function of the rest, so it
+    /// is last.
     size: u64,
 }
 
 impl Relation {
     /// The relation of `heading` with no tuples.
     pub fn empty(heading: Heading) -> Self {
+        let size = heading.size();
         Relation {
             heading,
             body: Arc::default(),
-            size: 1,
+            size,
         }
     }
 
@@ -133,8 +135,8 @@ impl Relation {
         self.body.len()
     }
 
-    /// How many values it is made of, itself included, counting each part
-    /// every time it appears ([`crate::values::value`]).
+    /// The work a walk over it does: its heading's size, plus its rows'
+    /// ([`crate::values::value`]).
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -203,7 +205,7 @@ mod tests {
         assert_eq!(r.len(), 1);
         // A tuple it already has adds nothing to its size, so inserting
         // one never fails for size.
-        assert_eq!(r.size(), 3); // the relation, one tuple, one value
+        assert_eq!(r.size(), 3 + 1); // the heading `{ n: i64 }`, one value
     }
 
     #[test]
@@ -222,7 +224,7 @@ mod tests {
     fn dee_has_one_tuple_and_dum_none() {
         let (dee, dum) = (Relation::dee(), Relation::dum());
         assert_eq!(dee.len(), 1);
-        assert_eq!((dee.size(), dum.size()), (2, 1));
+        assert_eq!((dee.size(), dum.size()), (1, 1));
         assert!(dee.contains(&Tuple::empty()));
         assert!(dum.is_empty() && dum.heading().is_empty());
         assert_ne!(dee, dum);

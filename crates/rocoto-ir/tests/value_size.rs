@@ -3,95 +3,127 @@
 
 //! Regression tests for value size (`rocoto_ir::values::value`).
 //!
-//! A tuple whose two attributes are both the previous tuple doubles in
-//! size at each step while its memory grows by one tuple, because the two
-//! attributes share one `Arc`. Thirty steps would make a value that takes
-//! billions of steps to hash or compare. These check that building stops
-//! at `MAX_VALUE_SIZE`, so a hostile script can't get there, and that the
-//! values that are allowed compare and hash alike whether their parts are
-//! shared or built separately.
+//! Tuples, relations and headings share their parts through `Arc`s, so
+//! a value can need far more work to hash or compare than the memory it
+//! takes. Here are three ways to build one, each in a few small steps:
+//!
+//! - a relation whose two tuples both hold the previous relation, which
+//!   doubles in size at each step;
+//! - a tuple whose two attributes are both the previous tuple, whose
+//!   *type* doubles too;
+//! - many tuples sharing one long string, which hashing reads every time.
+//!
+//! These check that each is refused at its limit, so a hostile script
+//! can't get there, and that values within the limits compare and hash
+//! alike whether their parts are shared or built separately.
 
 use std::hash::{BuildHasher, RandomState};
 
+use rocoto_ir::types::{HeadingError, MAX_TYPE_SIZE};
 use rocoto_ir::values::{
-    IntValue, MAX_VALUE_SIZE, Relation, RelationError, Tuple, TupleError, Value, ValueTooLarge,
+    IntValue, MAX_VALUE_SIZE, Relation, RelationError, ScalarValue, Tuple, TupleError, Value,
 };
 
-/// `{ a: t, b: t }`, sharing `t`.
-fn double(t: Value) -> Result<Value, TupleError> {
-    Tuple::from_pairs([("a".into(), t.clone()), ("b".into(), t)]).map(Value::from)
+fn int(n: i64) -> Value {
+    IntValue::I64(n).into()
 }
 
-/// `levels` doublings of the leaf `n`. Its size is `2^(levels + 1) - 1`.
-fn tower(levels: u32, n: i64) -> Result<Value, TupleError> {
-    let mut v = Value::from(IntValue::I64(n));
-    for _ in 0..levels {
-        v = double(v)?;
-    }
-    Ok(v)
+/// `relation [{ n: 0, r }, { n: 1, r }]`, sharing `r`.
+fn double(r: &Relation) -> Result<Relation, String> {
+    let t = |n| Tuple::from_pairs([("n".into(), int(n)), ("r".into(), r.clone().into())]);
+    let (a, b) = (
+        t(0).map_err(|e| e.to_string())?,
+        t(1).map_err(|e| e.to_string())?,
+    );
+    Relation::new(a.heading().clone(), [a, b]).map_err(|e| e.to_string())
 }
 
 #[test]
-fn doubling_stops_at_the_limit() {
-    // 2^24 - 1 fits; the next doubling, 2^25 - 1, does not.
-    let largest = tower(23, 0).unwrap();
-    assert_eq!(largest.size(), MAX_VALUE_SIZE - 1);
-    let err = double(largest).unwrap_err();
-    assert_eq!(
-        err,
-        TupleError::TooLarge(ValueTooLarge {
-            size: 2 * MAX_VALUE_SIZE - 1
-        })
-    );
-    assert!(
-        err.to_string()
-            .starts_with("a value made of 33554431 parts")
-    );
+fn doubling_a_relation_stops_at_the_value_limit() {
+    let mut r = Relation::dee();
+    let mut levels = 0;
+    let err = loop {
+        match double(&r) {
+            Ok(next) => {
+                assert!(next.size() > 2 * r.size());
+                r = next;
+                levels += 1;
+            }
+            Err(e) => break e,
+        }
+    };
+    // Its type grows by one level a step, so the value limit, not the
+    // type limits, is what stops it.
+    assert!(r.size() <= MAX_VALUE_SIZE);
+    assert!((20..24).contains(&levels), "{levels}");
+    assert!(err.ends_with("larger than the 16777216 allowed"), "{err}");
+    // A tuple holding the largest relation twice is too large as well.
+    let pairs = [("a".into(), r.clone().into()), ("b".into(), r.into())];
+    let err = Tuple::from_pairs(pairs).unwrap_err();
+    assert!(matches!(err, TupleError::TooLarge(_)), "{err:?}");
+    assert!(err.to_string().starts_with("a value of size "));
+}
+
+#[test]
+fn doubling_a_tuple_stops_at_the_type_limit() {
+    let mut t = int(0);
+    let err = loop {
+        match Tuple::from_pairs([("a".into(), t.clone()), ("b".into(), t.clone())]) {
+            Ok(next) => t = next.into(),
+            Err(e) => break e,
+        }
+    };
+    assert!(t.size() <= MAX_VALUE_SIZE);
+    let TupleError::Heading(HeadingError::TooLarge { size }) = err else {
+        panic!("{err:?}")
+    };
+    assert!(size > MAX_TYPE_SIZE);
 }
 
 #[test]
 fn shared_and_separately_built_values_agree() {
     let state = RandomState::new();
-    let shared = tower(12, 7).unwrap();
-    // The same value, with no part shared: every node built afresh.
-    fn unshared(levels: u32) -> Value {
-        if levels == 0 {
-            return IntValue::I64(7).into();
-        }
-        let pairs = [
-            ("a".into(), unshared(levels - 1)),
-            ("b".into(), unshared(levels - 1)),
-        ];
-        Tuple::from_pairs(pairs).unwrap().into()
+    let mut shared = Relation::dee();
+    for _ in 0..8 {
+        shared = double(&shared).unwrap();
     }
-    let separate = unshared(12);
+    // The same value, with no part shared: every relation built afresh.
+    fn unshared(levels: u32) -> Relation {
+        if levels == 0 {
+            return Relation::dee();
+        }
+        let t = |n| {
+            let pairs = [
+                ("n".into(), int(n)),
+                ("r".into(), unshared(levels - 1).into()),
+            ];
+            Tuple::from_pairs(pairs).unwrap()
+        };
+        let (a, b) = (t(0), t(1));
+        Relation::new(a.heading().clone(), [a, b]).unwrap()
+    }
+    let separate = unshared(8);
     assert_eq!(shared, separate);
     assert_eq!(state.hash_one(&shared), state.hash_one(&separate));
-    assert!(tower(12, 8).unwrap() > separate);
+    assert_eq!(shared.size(), separate.size());
 }
 
 #[test]
-fn a_relation_stops_growing_at_the_limit() {
-    // Tuples of 2^23 - 1 parts: two fit, with the relation's own 1, and a
-    // third does not.
-    let big = |n| match tower(22, n).unwrap() {
-        Value::Tuple(t) => t,
-        _ => unreachable!(),
+fn a_shared_string_counts_every_time_it_appears() {
+    // One 1 MiB string, in every tuple: 16,385 units each time.
+    let text = Value::from(ScalarValue::Str("x".repeat(1 << 20).into()));
+    let tuple = |i| Tuple::from_pairs([("i".into(), int(i)), ("t".into(), text.clone())]);
+    let mut r = Relation::empty(tuple(0).unwrap().heading().clone());
+    let mut i = 0;
+    let err = loop {
+        match r.insert(tuple(i).unwrap()) {
+            Ok(added) => assert!(added),
+            Err(e) => break e,
+        }
+        i += 1;
     };
-    let mut r = Relation::empty(big(0).heading().clone());
-    assert_eq!(r.insert(big(0)), Ok(true));
-    assert_eq!(r.insert(big(1)), Ok(true));
-    assert_eq!(r.size(), MAX_VALUE_SIZE - 1);
-    let err = r.insert(big(2)).unwrap_err();
-    assert_eq!(
-        err,
-        RelationError::TooLarge(ValueTooLarge {
-            size: MAX_VALUE_SIZE - 1 + (MAX_VALUE_SIZE / 2 - 1)
-        })
-    );
-    assert_eq!(r.len(), 2);
-    assert!(
-        err.to_string()
-            .ends_with("larger than the 16777216 allowed")
-    );
+    // About 2^24 / 16,386 tuples fit: about 1,000, not millions.
+    assert_eq!(i, 1023);
+    assert!(r.size() <= MAX_VALUE_SIZE);
+    assert!(matches!(err, RelationError::TooLarge(_)), "{err:?}");
 }

@@ -51,21 +51,23 @@ pub type Row = Arc<[Value]>;
 pub struct Tuple {
     heading: Heading,
     row: Row,
-    /// 1, plus the sizes of its values. A function of the row, so it is
+    /// The sizes of its values, added up. A function of the row, so it is
     /// last, and comparing it never decides an order.
-    size: u64,
+    row_size: u64,
 }
 
-/// The size of a tuple with this row: 1, plus the sizes of its values.
-fn size_of(row: &[Value]) -> u64 {
-    row.iter().fold(1, |sum, v| sum.saturating_add(v.size()))
+/// The sizes of a row's values, added up.
+pub(crate) fn row_size(row: &[Value]) -> u64 {
+    row.iter().fold(0, |sum, v| sum.saturating_add(v.size()))
 }
 
-/// The size of a tuple with this row, or an error if it is too large.
-fn checked_size(row: &[Value]) -> Result<u64, TupleError> {
-    let size = size_of(row);
-    if size > MAX_VALUE_SIZE {
-        return Err(TupleError::TooLarge(ValueTooLarge { size }));
+/// The size of a row, or an error if a tuple of `heading` with it would be
+/// too large.
+fn checked_row_size(heading: &Heading, row: &[Value]) -> Result<u64, TupleError> {
+    let size = row_size(row);
+    let total = heading.size().saturating_add(size);
+    if total > MAX_VALUE_SIZE {
+        return Err(TupleError::TooLarge(ValueTooLarge { size: total }));
     }
     Ok(size)
 }
@@ -92,8 +94,12 @@ impl Tuple {
                 });
             }
         }
-        let size = checked_size(&row)?;
-        Ok(Tuple { heading, row, size })
+        let row_size = checked_row_size(&heading, &row)?;
+        Ok(Tuple {
+            heading,
+            row,
+            row_size,
+        })
     }
 
     /// The tuple with these attributes, in any order, its heading taken
@@ -104,8 +110,12 @@ impl Tuple {
         let heading = Heading::new(pairs.iter().map(|(n, v)| (n.clone(), v.ty())))?;
         pairs.sort_by(|a, b| a.0.cmp(&b.0));
         let row: Row = pairs.into_iter().map(|(_, v)| v).collect();
-        let size = checked_size(&row)?;
-        Ok(Tuple { heading, row, size })
+        let row_size = checked_row_size(&heading, &row)?;
+        Ok(Tuple {
+            heading,
+            row,
+            row_size,
+        })
     }
 
     /// `()`, the tuple with no attributes: `DEE`'s one tuple (§5).
@@ -113,7 +123,7 @@ impl Tuple {
         Tuple {
             heading: Heading::empty(),
             row: Arc::new([]),
-            size: 1,
+            row_size: 0,
         }
     }
 
@@ -127,10 +137,10 @@ impl Tuple {
         &self.row
     }
 
-    /// How many values it is made of, itself included, counting each part
-    /// every time it appears ([`crate::values::value`]).
+    /// The work a walk over it does: its heading's size, plus its values'
+    /// sizes ([`crate::values::value`]).
     pub fn size(&self) -> u64 {
-        self.size
+        self.heading.size().saturating_add(self.row_size)
     }
 
     /// The value of the attribute `name`, if it has one.
@@ -142,13 +152,17 @@ impl Tuple {
     /// whose rows all passed [`Tuple::new`] or came from a tuple, calls
     /// this.
     pub(crate) fn from_parts(heading: Heading, row: Row) -> Self {
-        let size = size_of(&row);
-        Tuple { heading, row, size }
+        let row_size = row_size(&row);
+        Tuple {
+            heading,
+            row,
+            row_size,
+        }
     }
 
-    /// Splits it into its heading, row and size.
+    /// Splits it into its heading, row and row size.
     pub(crate) fn into_parts(self) -> (Heading, Row, u64) {
-        (self.heading, self.row, self.size)
+        (self.heading, self.row, self.row_size)
     }
 }
 
@@ -276,10 +290,12 @@ mod tests {
     }
 
     #[test]
-    fn size_counts_every_value_and_the_tuple() {
+    fn size_counts_the_heading_and_every_value() {
+        // The heading is 5: itself, and 1 and 1 for each attribute.
         let t = Tuple::new(heading(), [int(1), true.into()]).unwrap();
-        assert_eq!(t.size(), 3);
+        assert_eq!(t.size(), 5 + 2);
+        // `{ t: tuple {...} }`: 1, then 1 and 5 for `t`, then t's 7.
         let outer = Tuple::from_pairs([("t".into(), t.into())]).unwrap();
-        assert_eq!(outer.size(), 4);
+        assert_eq!(outer.size(), (1 + 1 + 5) + 7);
     }
 }
