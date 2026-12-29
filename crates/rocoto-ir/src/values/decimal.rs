@@ -18,8 +18,16 @@
 //! The unscaled value has at most `p` digits, so its size must stay under
 //! `10^p`. With `p` up to 76 that is too big for an `i128`, which holds
 //! only 38 digits, so it is an [`I256`], a 256-bit integer from the
-//! `ethnum` crate. Arrow's `Decimal128` and `Decimal256` store exactly
-//! this integer, so `rocoto-exec` copies the bytes and converts nothing.
+//! `ethnum` crate. Arrow's `Decimal128` and `Decimal256` hold the same
+//! unscaled integer, though in their own types, so `rocoto-exec` changes
+//! only how it is held, never what it means:
+//!
+//! ```text
+//!   p <= 38   Decimal128, an i128:  narrow the I256, which always fits,
+//!             since 10^38 < 2^127; widening back extends the sign
+//!   p >  38   Decimal256, Arrow's own i256: the same 32 bytes, passed
+//!             through to_le_bytes and from_le_bytes
+//! ```
 //!
 //! Two decimals of different types are different values, as two integers
 //! of different types are: `decimal<4, 2>` `1.00` is not
