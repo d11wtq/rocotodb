@@ -18,14 +18,16 @@
 //! pieces everything else shares, such as source spans. It depends on
 //! no other rocotodb crate, so any crate can use it.
 //!
-//! So far it holds [`Span`] and the built-in scalar types
-//! ([`types`]). Values and the IR itself come next; `ARCHITECTURE.md`
-//! describes the plan.
+//! So far it holds [`Span`], the built-in scalar types ([`types`]) and
+//! most of their values ([`values`]). The rest of the values, and the IR
+//! itself, come next; `ARCHITECTURE.md` describes the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most crates need are re-exported here too.
 pub mod span;
 pub mod types;
+pub mod values;
 
 pub use span::{MAX_SOURCE_LEN, Span};
 pub use types::ScalarType;
+pub use values::ScalarValue;

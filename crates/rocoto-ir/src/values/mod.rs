@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Scalar values: one value of a built-in scalar type (§3.1).
+//!
+//! [`crate::types`] says what values a type allows; this module holds the
+//! values themselves. Each [`ScalarValue`] variant matches a
+//! [`ScalarType`] variant, and [`ScalarValue::ty`] goes from one to the
+//! other:
+//!
+//! ```text
+//!   ScalarValue                          ScalarType
+//!   Bool(true)               ── ty() ──▶ Bool
+//!   Int(IntValue::U8(7))     ── ty() ──▶ Int(IntType::U8)
+//!   Float(FloatValue)        ── ty() ──▶ Float(F32 or F64)     never NaN
+//!   Str("S1"), Bytes([..])   ── ty() ──▶ Str, Bytes
+//!   Uuid(..)                 ── ty() ──▶ Uuid
+//! ```
+//!
+//! These values are for constants, literals, the reference interpreter
+//! and tests: one value at a time. Execution works on whole Arrow arrays
+//! instead, and never builds a `ScalarValue` per row.
+//!
+//! **Equality is always an equivalence** (§4), so every value is `Eq`,
+//! `Ord` and `Hash`, floats included, and relations can be sets of them.
+//! Within one type, `Ord` is the natural order: numbers by size, `false`
+//! before `true`, text and bytes by their bytes, which for UTF-8 is the
+//! order of code points. Values of different types are ordered by type,
+//! in the order of the variants. The type checker never compares those,
+//! so that order exists only to let mixed collections, such as a test's,
+//! be sorted.
+//!
+//! Text and bytes are held behind an `Arc`, so cloning a value, which a
+//! tuple of them does often, never copies the text.
+//!
+//! **Not yet:** values of `decimal`, `date`, `time`, `timestamp` and
+//! `duration`, which come in the next changes.
+
+use std::sync::Arc;
+
+pub mod float;
+pub mod int;
+pub mod uuid;
+
+pub use float::{FloatValue, NanError};
+pub use int::IntValue;
+pub use uuid::Uuid;
+
+use crate::types::ScalarType;
+
+/// One value of a built-in scalar type.
+///
+/// ```
+/// use rocoto_ir::types::{IntType, ScalarType};
+/// use rocoto_ir::values::{IntValue, ScalarValue};
+///
+/// let status = ScalarValue::from(IntValue::I32(20));
+/// assert_eq!(status.ty(), ScalarType::Int(IntType::I32));
+/// assert!(ScalarValue::Str("S1".into()) < ScalarValue::Str("S2".into()));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ScalarValue {
+    /// A `bool`.
+    Bool(bool),
+    /// An integer.
+    Int(IntValue),
+    /// A float, never NaN.
+    Float(FloatValue),
+    /// A `str`: UTF-8 text.
+    Str(Arc<str>),
+    /// A `bytes`: any sequence of bytes.
+    Bytes(Arc<[u8]>),
+    /// A `uuid`.
+    Uuid(Uuid),
+}
+
+impl ScalarValue {
+    /// Its type.
+    pub fn ty(&self) -> ScalarType {
+        match self {
+            ScalarValue::Bool(_) => ScalarType::Bool,
+            ScalarValue::Int(v) => ScalarType::Int(v.ty()),
+            ScalarValue::Float(v) => ScalarType::Float(v.ty()),
+            ScalarValue::Str(_) => ScalarType::Str,
+            ScalarValue::Bytes(_) => ScalarType::Bytes,
+            ScalarValue::Uuid(_) => ScalarType::Uuid,
+        }
+    }
+}
+
+impl From<bool> for ScalarValue {
+    fn from(b: bool) -> Self {
+        ScalarValue::Bool(b)
+    }
+}
+
+impl From<IntValue> for ScalarValue {
+    fn from(v: IntValue) -> Self {
+        ScalarValue::Int(v)
+    }
+}
+
+impl From<FloatValue> for ScalarValue {
+    fn from(v: FloatValue) -> Self {
+        ScalarValue::Float(v)
+    }
+}
+
+impl From<Uuid> for ScalarValue {
+    fn from(v: Uuid) -> Self {
+        ScalarValue::Uuid(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{FloatType, IntType};
+
+    #[test]
+    fn every_value_knows_its_type() {
+        let cases: [(ScalarValue, ScalarType); 6] = [
+            (true.into(), ScalarType::Bool),
+            (IntValue::U64(1).into(), IntType::U64.into()),
+            (FloatValue::f32(1.5).unwrap().into(), FloatType::F32.into()),
+            (ScalarValue::Str("x".into()), ScalarType::Str),
+            (ScalarValue::Bytes([1, 2].into()), ScalarType::Bytes),
+            (Uuid::from_bytes([0; 16]).into(), ScalarType::Uuid),
+        ];
+        for (value, ty) in cases {
+            assert_eq!(value.ty(), ty, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn text_orders_by_code_point() {
+        let s = |t: &str| ScalarValue::Str(t.into());
+        // 'Z' (U+005A) < 'a' (U+0061) < 'é' (U+00E9): no collation, no case folding.
+        assert!(s("Z") < s("a") && s("a") < s("é"));
+        assert!(s("") < s("a") && s("a") < s("ab"));
+    }
+
+    #[test]
+    fn false_comes_before_true() {
+        assert!(ScalarValue::from(false) < ScalarValue::from(true));
+    }
+}
