@@ -40,7 +40,11 @@ must be able to add without changing what is already decided.
   procedure (§10), and that ending is enforced.
 - **Raw identifiers:** `r#type` names an attribute or variable `type`
   despite the keyword.
-- **Strings** use double quotes. `"#{expr}"` interpolates a value.
+- **Strings** use double quotes. `"#{expr}"` interpolates a value. See
+  "Literals" below, for strings and for numbers and bytes.
+- **Labels** are written `'name`, as in Rust (§11). A single quote is used
+  for nothing else: Rocoto has no character type, so a string is never
+  single-quoted.
 - **Comments** are written `// ...`.
 - **Parameters** are written `$name` (§13.1).
 - **Ranges** are written `a..b`, or `a..<b` to leave out the end (§3.7).
@@ -50,6 +54,12 @@ lexer depend on context: after a value, `/` means division, and `//` would
 be both an empty pattern and the start of a comment. A prefixed string such
 as `re"pattern"` would have neither problem, and still marks the value as a
 regex and not a string.
+
+**Deferred:** display labels, such as "Unit price" for an attribute
+`unit_price`. They would be given in a presentation step at the output and
+sent as Arrow field metadata. The attribute keeps its name, so joins,
+keys and patterns never see the label. Backticks are kept unused, in case
+quoted names such as `` `unit price` `` are wanted as well.
 
 ### Keywords
 
@@ -71,6 +81,59 @@ commit rollback tuple relation shape type constraint default desc asc as
 left full derives has set cascade namespace role owner database roles
 with enum
 ```
+
+### Literals
+
+Numbers are written as in Rust, and strings as in Ruby, which has the same
+`#{}` interpolation.
+
+**Integers:** `42`, `1_000_000`, `0xff`, `0o17`, `0b1010`. An underscore
+may sit between any two digits.
+
+- A literal takes the type it is expected to have, as a decimal literal
+  does (§3.1). It is an error if its value does not fit that type, so `300`
+  where a `u8` is expected is a type error, not a run-time one.
+- There are no suffixes such as Rust's `5u8`. Where nothing gives a type,
+  as in `let n = 5;`, an integer literal is an `i64`, and `i32::from(5)`
+  asks for another.
+- An integer literal also fits an expected decimal type, or a float type
+  when the float holds its value exactly.
+- A `-` written directly before a literal is part of it. So `-128` is an
+  `i8`, though `128` alone is not.
+
+**Numbers with a point or an exponent:** `12.50`, `0.5`, `2.5e-3`, `1e6`.
+There must be a digit on each side of the point.
+
+- With a point and no exponent, a literal is exact. Where nothing gives a
+  type it is the decimal its digits spell: `12.50` is a
+  `decimal<4, 2>`, so money written out stays exact.
+- With an exponent, a literal is a float, and an `f64` where nothing gives
+  a type.
+- Either kind may take an expected float type. It is rounded to the
+  nearest float, as in Rust, because few decimal fractions are exact in
+  binary.
+
+**Strings:** `"…"`. A string may span lines. These are its escapes:
+
+| Escape | Means |
+|---|---|
+| `\n`, `\r`, `\t`, `\0` | newline, carriage return, tab, the zero character |
+| `\\`, `\"` | a backslash, a double quote |
+| `\#` | a `#`, so that `"\#{x}"` is the text `#{x}`, not an interpolation |
+| `\u{1F600}` | the character with that code point: 1 to 6 hex digits, and not a surrogate |
+
+Any other backslash is a lexical error. `#{expr}` interpolates the value of
+`expr`.
+
+**Raw strings:** `r"…"`, as in Rust. They have no escapes and no
+interpolation, so `r"C:\temp"` is seven characters. To put a `"` in one,
+put the same number of `#`s on each side: `r#"a "quoted" word"#`. A raw
+identifier, `r#type`, differs because a letter, not a `"`, follows the
+`#`.
+
+**Bytes:** `b"…"`, as in Rust, and `br"…"` raw. Their characters must be
+ASCII. They take the escapes of strings except `\u` and `\#`, and add
+`\x7f`, one byte by its two hex digits. There is no interpolation.
 
 ## 3. Types
 
@@ -158,9 +221,6 @@ other `p` is a type error. **`p` defaults to 6**, so `timestamp` is
 - Showing a timestamp in a time zone is an explicit conversion, for
   display. It is not part of the type, and there is no session zone that
   changes what a value means.
-- **Open:** how time literals are written, conversions between
-  precisions, and arithmetic on times (such as `timestamp - timestamp`
-  giving a `duration`).
 - **Deferred:**
   - A wall-clock timestamp, with no zone: "9am", wherever it is read.
   - A zoned timestamp that keeps its zone with each value, as Java's
@@ -168,7 +228,116 @@ other `p` is a type error. **`p` defaults to 6**, so `timestamp` is
     so this would be a struct of an instant and a zone name, which costs
     space in every value. That is why it is not the default.
   - Calendar periods, such as "one month", which a `duration` cannot
-    hold.
+    hold. Notes for when they come up:
+    - A `period` would hold months and days, written in ISO 8601's date
+      part: `period("P1Y2M10D")`, or `months(3)`. A year is 12 months.
+    - Two periods are equal exactly when their months and their days
+      are, so `P12M` is `P1Y` but `P1M` is not `P30D`. That keeps `=` an
+      equivalence. Postgres's `interval` instead treats a month as 30 days
+      when comparing, so two intervals it calls equal can give different
+      dates when added to one. Periods are not ordered.
+    - `date + period` needs no zone. It adds the months, then the days,
+      and a day past the end of a month becomes its last day:
+      2026-01-31 plus `P1M` is 2026-02-28.
+    - `timestamp + period` needs a time zone, because a month later in
+      London may be a different number of hours away. It comes with zones
+      (below).
+    - A period might also carry an exact part, as ISO 8601's `P1MT12H`
+      and JavaScript's `Temporal.Duration` do, so that one stored value
+      can say "a month and twelve hours". The parts would apply in order,
+      months, days, then the exact time, which is also what
+      `t + months(1) + hours(12)` does. This would be `period` with a
+      precision, not a third type.
+  - Conversions that need a time zone: the date or the time of day of a
+    timestamp in a zone, and showing one in a zone. They need the time
+    zone database, which is a question for the standard library.
+  - Text formats other than the ones below.
+
+**Writing times.** Each time type has a text form, from ISO 8601. Its
+constructor takes the text, as `uuid("…")` does, and a value prints as it.
+A literal string is checked at compile time, and any other string at run
+time.
+
+| Type | Constructor | Text form |
+|---|---|---|
+| `date` | `date("2026-12-30")` | `YYYY-MM-DD` |
+| `time<p>` | `time("12:30:05.250")` | `HH:MM:SS`, then `p` digits after a point |
+| `timestamp<p>` | `timestamp("2026-12-30T12:30:05Z")` | a date, `T`, a time, then `Z` |
+| `duration<p>` | `duration("PT1H30M")` | `PT`, then hours, minutes and seconds |
+
+- The precision comes from the expected type, as a decimal literal's does,
+  and is 6 where nothing gives one. Text with more digits after the second
+  than `p` allows is an error, as `"12:30:05.1234"` is for a `time<3>`.
+  Fewer digits are filled with zeros.
+- A timestamp's text must end with an offset: `Z`, or one such as
+  `+01:00` or `-05:00`, which is converted to UTC. Text without one would
+  be a wall-clock time, which is deferred. A timestamp prints in UTC, with
+  `Z`.
+- Years are four digits. A year outside 0000 to 9999 is written in ISO
+  8601's expanded form, with a sign and at least five digits:
+  `+10000-01-01`, `-00001-12-31`.
+- Times and timestamps print exactly `p` digits after the second, as a
+  decimal prints its scale's digits: a `timestamp<3>` prints as
+  `2026-12-30T12:30:05.000Z`. `time<0>` and `timestamp<0>` have no point.
+
+**Durations** use only ISO 8601's time part: `PT1H30M`, `PT90S`,
+`PT0.250S`, `-PT5M`.
+
+- The hours, minutes and seconds are each optional, but there must be one.
+  Each is a whole number of any size, so `PT36H` and `PT90M` are fine.
+  Only the seconds may have a fraction, of at most `p` digits.
+- ISO 8601's `Y`, `W`, `D`, and `M` before the `T`, are refused. They are
+  calendar units, which are periods (deferred, above), and a duration is
+  exact. The error says so, and suggests hours where they fit, as `PT48H`
+  for `P2D`.
+- A leading `-` makes it negative, as in ISO 8601-2 and Java.
+- A duration prints in its shortest form: largest units first, parts that
+  are zero left out, and trailing zeros of the fraction dropped. So 5,400
+  seconds prints as `PT1H30M`, and zero as `PT0S`. Unlike a timestamp, a
+  duration names its parts, so leaving out a zero part loses nothing.
+- The standard library also has `hours(n)`, `minutes(n)`, `seconds(n)`,
+  `millis(n)`, `micros(n)` and `nanos(n)`, which build a duration from an
+  integer: `minutes(5) + seconds(30)`. As with text, the expected type
+  gives the precision. A unit finer than it, such as `millis(n)` for a
+  `duration<0>`, is a type error.
+
+**Precisions.** A value of one precision becomes another only by an
+explicit conversion, except where nothing can be lost:
+
+- A `time<p>` coerces to a finer precision (§3.6): a `time<3>` passes
+  where a `time<6>` is expected. A day is the same length in any unit, so
+  this cannot fail.
+- A `timestamp` or `duration` does not, because a finer unit has less
+  range: `timestamp<0>` reaches 292 billion years from 1970, and
+  `timestamp<6>` only 292 thousand. `timestamp<9>::from(t)` converts
+  explicitly, and a value outside the range is a run-time error, as
+  integer overflow is.
+- `t.trunc(3)` converts to a coarser precision, here 3. Its argument must
+  be a constant, because it decides the result type, as `round`'s does for
+  decimals. A time or timestamp truncates toward the past, as a clock
+  does: `12:30:05.999` becomes `12:30:05`, before 1970 as after. A
+  duration truncates toward zero, as integer division does, so
+  `-PT1.5S` becomes `-PT1S`.
+
+**Arithmetic.** Both operands must have the same precision; convert one
+first if they do not. A result outside its type's range is a run-time
+error.
+
+| Operation | Result |
+|---|---|
+| `timestamp<p> - timestamp<p>` | `duration<p>`, from the second to the first |
+| `timestamp<p> + duration<p>`, `timestamp<p> - duration<p>` | `timestamp<p>` |
+| `duration<p> + duration<p>`, `duration<p> - duration<p>`, `-duration<p>` | `duration<p>` |
+| `duration<p> * n`, `n * duration<p>`, for any integer `n` | `duration<p>` |
+| `duration<p> / n` | `duration<p>`, truncated toward zero; dividing by zero is an error |
+| `date - date` | `i32`, a count of days |
+| `date + n`, `date - n`, for an `i32` `n` | `date`, `n` days later or earlier |
+
+- Every time type is ordered, earliest or shortest first.
+- `now()` (§10.1) is a `timestamp<6>`.
+- A `time` has no arithmetic. `time("23:00:00") + hours(2)` would pass
+  midnight, and whether that is the next day is a question for wall-clock
+  times, which are deferred.
 
 **Deferred:** a `json` type. It is a large undertaking, so it is not in
 version 1, but it is likely to follow soon after: Postgres's `jsonb` is
