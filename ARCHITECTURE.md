@@ -100,7 +100,8 @@ work a walk over them does, counting each part every time it appears:
 - a heading counts 1, and 1 plus its type's size for each attribute.
   `Heading::new` refuses one past 2^16 (`MAX_TYPE_SIZE`);
 - a tuple or relation counts its heading, and its values. A `str` or
-  `bytes` counts 1 for every 64 bytes, since a walk reads them all.
+  `bytes` counts 1, plus 1 for every complete 64 bytes, since a walk
+  reads them all.
   Construction refuses a value past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`),
   about 16 million scalars or 1 GiB of text.
 

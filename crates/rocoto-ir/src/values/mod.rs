@@ -121,9 +121,9 @@ impl ScalarValue {
         }
     }
 
-    /// The work a walk over it does ([`value`]): 1, plus 1 for every 64
-    /// bytes of a `str` or `bytes`, since hashing or comparing one reads
-    /// them all.
+    /// The work a walk over it does ([`value`]): 1, plus 1 for every
+    /// complete 64 bytes of a `str` or `bytes`, since hashing or comparing
+    /// one reads them all.
     pub fn size(&self) -> u64 {
         let len = match self {
             ScalarValue::Str(s) => s.len(),

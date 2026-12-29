@@ -239,8 +239,8 @@ impl fmt::Display for HeadingError {
             ),
             HeadingError::TooLarge { size } => write!(
                 f,
-                "a type of {size} attributes, counting nested ones each time \
-                 they appear, is larger than the {MAX_TYPE_SIZE} allowed"
+                "a type of size {size}, counting nested types each time they \
+                 appear, is larger than the {MAX_TYPE_SIZE} allowed"
             ),
         }
     }

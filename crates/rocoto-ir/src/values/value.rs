@@ -34,7 +34,7 @@
 //! time they appear:
 //!
 //! ```text
-//!   a str or bytes      1, plus 1 for every 64 bytes, since a walk reads them
+//!   a str or bytes      1, plus 1 per complete 64 bytes, as a walk reads them
 //!   any other scalar    1
 //!   a tuple             its heading's size, plus its values' sizes
 //!   a relation          its heading's size, plus its tuples' values' sizes
