@@ -6,7 +6,11 @@
 //! An instant is held as a signed 64-bit count of its precision's units
 //! since the Unix epoch, 1970-01-01T00:00:00Z. That is Arrow's
 //! `Timestamp` with the zone `"UTC"`. No zone is stored with a value, so
-//! two timestamps are equal exactly when they are the same instant.
+//! two timestamps of one precision are equal exactly when they are the
+//! same instant, wherever they were written. Timestamps of different
+//! precisions are of different types, and so different values even at
+//! the same instant: `timestamp<3>` 0 is not `timestamp<6>` 0. The type
+//! checker converts one to the other's precision before they meet.
 //!
 //! Every `i64` is a valid count, so the precision sets the range. Only
 //! nanoseconds bring the ends near:

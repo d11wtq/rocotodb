@@ -214,6 +214,13 @@ adds what is missing:
   `-0.0` becomes `0.0` before it is stored. Infinities are allowed.
 - **Integers:** overflow is an error. Each operator's behaviour is
   checked, not assumed, and the differential tests check the results.
+- **Times:** a `timestamp<p>` or `duration<p>` value is any `i64` count
+  of its units, so its range is the `i64` range, and leaving it is an
+  error, as integer overflow is. The check belongs to the arithmetic,
+  with checked `i64` operations, not to the values. A `time<p>` must be
+  before midnight, and its constructor checks that. Which operations
+  times have, and conversions between precisions, are still open in
+  §3.1, so none is built yet.
 
 ### Aggregates
 
