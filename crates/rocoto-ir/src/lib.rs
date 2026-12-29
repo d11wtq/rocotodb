@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! The vocabulary every rocotodb crate after the front end speaks.
+//!
+//! A Rocoto script passes through a pipeline of crates. Each one turns
+//! its input into something closer to execution:
+//!
+//! ```text
+//!  text ──▶ rocoto-syntax ──▶ AST ──▶ rocoto-check ──▶ IR ──▶ rocoto-exec
+//!                                                       │
+//!                                                       └──▶ rocoto-wasm
+//! ```
+//!
+//! The *IR* (intermediate representation) is the typed, fully resolved
+//! form of a program: every name already looked up, and every
+//! expression's type known. This crate defines it, together with the
+//! pieces everything else shares, such as source spans. It depends on
+//! no other rocotodb crate, so any crate can use it.
+//!
+//! So far it holds only [`Span`]. Types, values and the IR itself come
+//! next; `ARCHITECTURE.md` describes the plan.
+
+// Modules are public, so their explanatory docs appear in rustdoc; the
+// items most crates need are re-exported here too.
+pub mod span;
+
+pub use span::{MAX_SOURCE_LEN, Span};

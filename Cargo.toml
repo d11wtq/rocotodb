@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# The rocotodb workspace. Each crate lives in `crates/<name>` and takes its
+# package metadata, dependency versions and lints from here, so they stay
+# the same everywhere. ARCHITECTURE.md describes the crates.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/d11wtq/rocotodb"
+# Nothing is published to crates.io until there is a release to publish.
+publish = false
+
+# Every dependency's version is set here once; crates name it with
+# `dep.workspace = true`.
+[workspace.dependencies]
+
+[workspace.lints.rust]
+# Every public item has a doc comment (CLAUDE.md, "Every file").
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# `unsafe` needs a `// SAFETY:` comment (CLAUDE.md, "Writing code").
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"

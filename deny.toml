@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# cargo-deny checks every dependency, direct or not, before it can land:
+# that its license lets us ship rocotodb as MIT OR Apache-2.0, that it
+# has no known security advisory, and that it comes from crates.io.
+# Run it with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Advisories come from the RustSec database. A yanked crate fails too:
+# its author withdrew it, usually for a reason.
+yanked = "deny"
+
+[licenses]
+# Licenses compatible with shipping rocotodb under MIT OR Apache-2.0.
+# Add one only after checking that it is: copyleft licenses such as the
+# GPL are not.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+# The list is what we accept, not what we use today, so a license no
+# dependency has yet is fine.
+unused-allowed-license = "allow"
+
+# Our own crates aren't published, and their license is the workspace's.
+[licenses.private]
+ignore = true
+
+[bans]
+# Two versions of one crate build twice and can disagree at run time
+# (two arrows, say). Warn, since it is sometimes unavoidable.
+multiple-versions = "warn"
+# A `*` version could resolve to anything. Path dependencies between our
+# own crates are fine.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
