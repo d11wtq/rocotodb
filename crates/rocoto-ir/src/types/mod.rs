@@ -41,13 +41,17 @@ use std::fmt;
 
 pub mod decimal;
 pub mod float;
+pub mod heading;
 pub mod int;
 pub mod time;
+pub mod ty;
 
 pub use decimal::{DecimalType, DecimalTypeError, MAX_DECIMAL_PRECISION};
 pub use float::FloatType;
+pub use heading::{Attribute, Heading, HeadingError, MAX_TYPE_DEPTH};
 pub use int::IntType;
 pub use time::{TimePrecision, TimePrecisionError};
+pub use ty::Type;
 
 /// One of Rocoto's built-in scalar types (§3.1).
 ///
@@ -58,7 +62,11 @@ pub use time::{TimePrecision, TimePrecisionError};
 /// let money = DecimalType::new(12, 2).unwrap();
 /// assert_eq!(ScalarType::Decimal(money).to_string(), "decimal<12, 2>");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+///
+/// Types are ordered, so that headings, and the tuples that carry them,
+/// can be sorted. The order is the variants' and then their parameters',
+/// and means nothing more than that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ScalarType {
     /// `bool`: `true` or `false`.
     Bool,

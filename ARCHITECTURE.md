@@ -57,9 +57,13 @@ runs, so a request that fails with one has changed nothing.
 | `rocoto-client` | The driver library, and the `rocoto` CLI and REPL | arrow-flight |
 | `rocoto-reference` | A slow, obviously correct interpreter, for tests | ir, check |
 
-Built so far: the Cargo workspace, and in `rocoto-ir`, source spans and
-the scalar types of §3.1, with decimal arithmetic's result types and the
-time types' precisions, and values of every scalar type.
+Built so far: the Cargo workspace, and in `rocoto-ir`:
+
+- source spans and names;
+- the scalar types of §3.1, with decimal arithmetic's result types and
+  the time types' precisions, and a value type for each;
+- headings, sorted by name, and the tuple and relation types made from
+  them.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -77,6 +81,12 @@ parsing gives the same AST, and property tests check that.
 The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a
 `syntax` error rather than overflowing the stack.
+
+Types nest too, through tuple and relation attributes, and the IR
+recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
+nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
+through it, so the limit holds for types from the catalog as well as
+from scripts.
 
 ### Checking
 

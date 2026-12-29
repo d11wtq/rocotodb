@@ -57,7 +57,10 @@ pub const MAX_DECIMAL_PRECISION: u32 = 76;
 /// assert!(DecimalType::new(77, 0).is_err());   // too many digits
 /// assert!(DecimalType::new(4, 5).is_err());    // more after the point than in all
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+///
+/// The derived order, by precision and then scale, exists so that types
+/// can be sorted. Widening is the order that means something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DecimalType {
     precision: u8,
     scale: u8,
