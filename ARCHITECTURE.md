@@ -63,7 +63,9 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 - the scalar types of §3.1, with decimal arithmetic's result types and
   the time types' precisions, and a value type for each;
 - headings, sorted by name, and the tuple and relation types made from
-  them.
+  them, with their values: a tuple as its heading and a row of values in
+  the heading's order, and a relation as its heading and a sorted set of
+  rows.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.

@@ -45,18 +45,24 @@ pub mod decimal;
 pub mod duration;
 pub mod float;
 pub mod int;
+pub mod relation;
 pub mod time;
 pub mod timestamp;
+pub mod tuple;
 pub mod uuid;
+pub mod value;
 
 pub use date::DateValue;
 pub use decimal::{DecimalValue, I256};
 pub use duration::DurationValue;
 pub use float::{FloatValue, NanError};
 pub use int::IntValue;
+pub use relation::{HeadingMismatch, Relation};
 pub use time::TimeValue;
 pub use timestamp::TimestampValue;
+pub use tuple::{Row, Tuple, TupleError};
 pub use uuid::Uuid;
+pub use value::Value;
 
 use crate::types::ScalarType;
 
