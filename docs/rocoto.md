@@ -297,8 +297,15 @@ computed types are equal, which Rust has left unstable for years
 
 ```
 type pair<T> = tuple { left: T, right: T };
-type tree<T> = enum { leaf(T), node { left: tree<T>, right: tree<T> } };
+type extent<T> = enum { point(T), between { from: T, to: T } };
 ```
+
+**Deferred:** recursive types, such as
+`type tree<T> = enum { leaf(T), node { left: tree<T>, right: tree<T> } }`.
+The engine holds values as Arrow columns, whose types are finite, so a
+type that contains itself has no column type. In version 1 a type cannot
+refer to itself, directly or through other types. Most trees in a database
+are better as relations, with `traverse` (§7.8) to walk them.
 
 A stored relvar, constraint or view always uses concrete types, such as
 `relation { email: option<str> }`. A generic type is never stored without
@@ -1906,8 +1913,38 @@ ok(5)                              { kind: "ok", fields: [5] }
 - The form describes itself. A reader needs no type to tell a unit
   variant from the others, or positional fields from named ones, and a
   field's name can never clash with `kind`.
-- On the wire an enum is an Arrow dense union, with one child for each
-  variant, and the metadata gives its Rocoto type.
+- On the wire an enum is an Arrow struct, and the metadata gives its
+  Rocoto type. Its `kind` field is the variant's name, dictionary-encoded.
+  Its `fields` struct has a child for each variant with fields, named
+  after the variant, which holds that variant's fields and is null unless
+  that variant was taken:
+
+  ```
+  Struct {
+    kind:   Dictionary<u8, Utf8>                    // "fists" | "crossbow" | "rifle"
+    fields: Struct {
+      crossbow: Struct { 0: i64 }?                  // null unless kind = "crossbow"
+      rifle:    Struct { caliber: f64, auto: bool }?
+    }
+  }
+  ```
+
+  Positional fields are named by position, `0`, `1` and so on, as in
+  `crossbow: Struct { 0: i64 }`. No identifier can be a number, so a reader
+  can always tell positional fields from named ones, and turn them into the
+  array of the tagged form. A field that is itself an enum is that enum's
+  own struct, so `weapon::crossbow(arrow::flint)` nests one inside the
+  other.
+
+  An enum whose variants have no fields is just its `kind`. This matches
+  the tagged form above: `kind` is `kind`, and the child of `fields` that
+  is not null is `fields`. Variant names sit one level below `kind`, so a
+  variant may itself be called `kind` or `fields`. Any Arrow reader shows it sensibly without knowing Rocoto's
+  types, and it is close to how the engine holds enums, so sending one
+  copies no values. A null child is not a value, only a variant not taken,
+  so the rule of no nulls (§1) still holds. Arrow's union type was
+  considered, but it is less widely supported and costs a conversion in
+  each direction.
 - `some(none)` and `none` stay different, so a value read from one result
   can be sent back as a parameter (§13.1) and mean the same thing.
 - A client library can offer conveniences on top, such as a method that
