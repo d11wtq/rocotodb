@@ -428,11 +428,22 @@ impl ordered for version {
 - `impl` gives a protocol's operators for a type. `derives` asks for the
   obvious implementation. For an enum, that orders variants as they are
   declared. For a restricted type such as `qty`, it reuses the base type's.
-- **Open:** deriving `discrete` for a restricted type. The base type's
-  `first` and `next` can give values its `where` rejects, as `i32`'s
-  `first()` does for `qty`. Skipping rejected values works in general but
-  can be slow, and the compiler can compute bounds only for simple
-  conditions such as `self >= 0`.
+- A derived operator that returns `self` checks its result against the
+  type's `where`, as a constructor does, so it can never make an invalid
+  value. At worst it panics: `qty(1) - qty(2)` does, as overflow does.
+- Whether that is an acceptable meaning depends on the protocol. For
+  `ordered` it never arises, because `cmp` returns an `ordering`. For
+  `numeric` it is right. For `discrete` it is not: `next` should give the
+  next valid value, and a derived `first()` on `qty` would be `i32`'s, and
+  panic on every call. So a type with a `where` cannot derive `discrete`.
+  It can implement it with `impl discrete for qty`.
+- A type without a `where` holds exactly its base type's values, so it can
+  derive any protocol its base implements, even if the base is
+  restricted: `type stock = qty derives { discrete }` works once `qty`
+  implements `discrete`.
+- Which protocols can be derived across a `where` is stated for each
+  built-in protocol. User-defined protocols (below) will need a way to
+  declare it.
 - A restricted type gets no operators from its base type unless it asks.
   `qty` can derive `ordered` and `numeric`, but a type such as `user_id = i64`
   should not get arithmetic just because `i64` has it.
@@ -1048,13 +1059,27 @@ An ordering is not a relation, so `order by` returns an array:
   on every call, so it is a procedure (§10.1), allowed only where `!` is.
   `to_relation` (§3.8) goes the other way, from an array to a relation.
 
-An array is evaluated on demand: a value in it is computed only when
-something reads it, and at most once. So `[1, 0].map(|x| 1 / x).take(1)`
-is `[1]`, and never divides by zero. Literals are no exception: in
-`[1, 1 / 0][0]`, the second value is never computed. Reading every value, as `count` or a
-whole fold does, computes every value, and panics if one does. Within those
-rules the engine chooses how to run it, and no code can tell, only time
-and memory can. The engine streams an
+Code is evaluated where it is written, but the operations of `enumerable`
+(§3.8) compute their values only when something reads them:
+
+```
+[1, 1 / 0]                          // panics: a literal's values are computed
+[1, 0].map(|x| 1 / x).take(1)       // [1]: `map` only ever runs on 1
+```
+
+- Everything written directly is computed where it stands: a literal's
+  values, a `let`, the body of a `for` loop.
+- A value that `map`, `filter`, `take` or another `enumerable` operation
+  produces is computed when it is read, and at most once. One that is
+  never read is never computed, so a panic in it never happens.
+- Reading every value, as `count` or a whole fold does, computes every
+  value, and panics if one does.
+- This is one type, not an array and a separate iterator as in Rust. The
+  only thing laziness changes is which panics happen, and only in
+  functions passed to an operation.
+
+Within those rules the engine chooses how to run it, and no code can tell,
+only time and memory can. The engine streams an
 array to whatever reads it from front to back, as `limit`, a `for` loop or
 the client does, and builds it in full only when code needs random access
 (`a[i]`) or its length, or keeps it and reads it more than once. So there
