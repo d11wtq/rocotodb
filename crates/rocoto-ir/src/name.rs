@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Names: of attributes, and later of variables, types and relvars.
+//!
+//! By the time a name reaches the IR, the lexer has checked that it is a
+//! valid identifier (§2). A raw identifier has also lost its `r#`: the
+//! attribute written `r#type` is named `type`, because `r#` only gets a
+//! keyword past the parser. So a [`Name`] is just its text, and the IR
+//! never asks whether the text is a keyword.
+//!
+//! Names are compared by their bytes, which for UTF-8 is by code point.
+//! That order is the canonical order of a heading's attributes
+//! ([`crate::types::Heading`]), so it must never change: it decides the
+//! order of the fields in every Arrow struct, and of the attributes in
+//! every stored tuple.
+//!
+//! The text sits behind an `Arc`, so a name copied into every tuple of a
+//! relation is one allocation, shared.
+
+use std::borrow::Borrow;
+use std::fmt;
+use std::sync::Arc;
+
+/// A name, such as an attribute's.
+///
+/// ```
+/// use rocoto_ir::Name;
+///
+/// let city = Name::new("city");
+/// assert_eq!(city.as_str(), "city");
+/// assert!(Name::new("City") < city);   // by code point: 'C' < 'c'
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(Arc<str>);
+
+impl Name {
+    /// The name with this text.
+    pub fn new(text: impl Into<Arc<str>>) -> Self {
+        Name(text.into())
+    }
+
+    /// Its text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Lets a sorted list of names be searched with a plain `&str`. This is
+/// sound because a `Name` compares, hashes and orders exactly as its text.
+impl Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Name {
+    fn from(text: &str) -> Self {
+        Name::new(text)
+    }
+}
+
+/// Prints the bare name, with no `r#`.
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prints_and_borrows_as_its_text() {
+        let name = Name::from("type");
+        assert_eq!(name.to_string(), "type");
+        let text: &str = name.borrow();
+        assert_eq!(text, "type");
+    }
+
+    #[test]
+    fn orders_by_code_point() {
+        let mut names = ["é", "b", "a", "B"].map(Name::from);
+        names.sort();
+        assert_eq!(names.map(|n| n.to_string()), ["B", "a", "b", "é"]);
+    }
+}
