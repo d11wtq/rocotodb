@@ -86,7 +86,11 @@ fn merge(a: Mean, b: Mean) -> Mean {
 }
 
 fn finish(acc: Mean) -> Option<f64> {
-    (acc.n != 0).then(|| acc.total as f64 / acc.n as f64)
+    if acc.n == 0 {
+        None
+    } else {
+        Some(acc.total as f64 / acc.n as f64)
+    }
 }
 
 // ---------------------------------------------------------------------------
