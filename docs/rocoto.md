@@ -1,12 +1,14 @@
 # Rocoto language: draft specification
 
-Status: **draft**. Rocoto is the query and programming language for tbd. It
+Status: **draft**. Rocoto is the query and programming language for rocotodb. It
 replaces the PoC's Tutorial D frontend. It follows the relational model as
 *The Third Manifesto* describes it, and borrows syntax from Rust where that
 helps. It is not a superset of Rust.
 
 Each section states the rules decided so far. **Open:** marks a question that
 is not decided yet. **Proposal:** marks a suggestion that is not agreed yet.
+**Deferred:** marks something left for after version 1, which the language
+must be able to add without changing what is already decided.
 
 ## 1. Principles
 
@@ -116,8 +118,9 @@ types.
   operand first, as in `decimal<12, 6>::from(a) / b`. `round` can only
   remove digits, not recover them. Division by zero is an error.
 
-**Open:** a `json` type. It is useful, but a large undertaking, and it is
-out of scope for version 1. Notes for when it comes up:
+**Deferred:** a `json` type. It is a large undertaking, so it is not in
+version 1, but it is likely to follow soon after: Postgres's `jsonb` is
+heavily used. Notes for when it comes up:
 
 - **Storage:** documents would be stored as compact structured data, like
   Postgres's `jsonb`, not as text, so they can be queried without being
@@ -721,7 +724,7 @@ relation { sno: sno } []                       // an empty relation
 
 #### Punning
 
-**Proposal:** in every brace form, a bare name `a` means `a: a`. There is
+In every brace form, a bare name `a` means `a: a`. There is
 one rule, not one per construct:
 
 | Form | Written | Means |
@@ -804,9 +807,9 @@ chains:
 characters where weapon is weapon::rifle { caliber, auto: true, ... } and caliber > 12.0
 ```
 
-**Open:** whether a `where ... is` test should narrow a later `match`, so
-that the excluded arms can be left out. That is flow typing, and it is not
-planned for version 1.
+**Deferred until after the first release:** whether a `where ... is` test
+should narrow a later `match`, so that the excluded arms can be left out.
+That is flow typing.
 
 ## 7. Relational expressions
 
@@ -969,11 +972,13 @@ impl aggregate<f64, f64?> for mean {
 
 #### Percentiles
 
-**Proposal:** `percentile(r, e, p)` and `median(r, e)` are built-in
+**Deferred:** `percentile(r, e, p)` and `median(r, e)`, as built-in
 aggregates over any type that implements `ordered`. They give the value at
 rank `p` (from `0.0` to `1.0`), with no interpolation, so they work on
 dates and strings as well as numbers. They return `T?`, which is `none` for
 an empty relation.
+They are ordinary functions to the language, so adding them later needs no
+change to it.
 
 These are built in, not written with `aggregate`, because an exact
 percentile has to see every value. The engine can do that without holding
@@ -1049,7 +1054,7 @@ runs as one loop (§3.8).
 - Enum fields are read by pattern matching. `w.caliber` is an error on a
   `weapon`, because only one of its variants has that field.
 
-**Open:** image relations, either as built-in functions or as operators.
+**Deferred:** image relations, either as built-in functions or as operators.
 
 ### 7.8 Traversal
 
@@ -1073,7 +1078,7 @@ mm traverse { major -> minor }
 - It answers questions such as "what does P1 contain, at any depth", "who
   reports to this manager, directly or not" and "can A reach B". The
   engine runs it as one recursive query.
-- **Open:** general recursion, like SQL's `WITH RECURSIVE`, for path
+- **Deferred:** general recursion, like SQL's `WITH RECURSIVE`, for path
   lengths, paths and shortest routes. Unlike `traverse`, it could run
   forever on a cycle, because a computed attribute such as `depth + 1`
   keeps making new tuples.
@@ -1525,9 +1530,8 @@ let added = transaction 'tx {
 
 ## 12. Namespaces and privileges
 
-**Draft.** This section is a starting point for discussion. Authentication
-(how a connection proves which role it is) is out of scope for this
-document. It belongs to the wire protocol, not the language. Notes for when
+Authentication (how a connection proves which role it is) is out of scope
+for this document. It belongs to the wire protocol, not the language. Notes for when
 it comes up:
 
 - It is likely to use public keys, a password exchange, or both, not OAuth.
@@ -1965,7 +1969,7 @@ Every error carries:
   already sent were undone.
 
 Each code has a page of documentation, which the CLI shows with
-`tbd explain constraint.key`, as `rustc --explain` does.
+`rocoto explain constraint.key`, as `rustc --explain` does.
 
 ## 15. Tutorial D coverage
 
@@ -1994,4 +1998,4 @@ Each code has a page of documentation, which the CLI shows with
 | `TCLOSE` | `traverse { a -> b }` (§7.8) |
 | `INSERT`, `D_INSERT` | `s := s \| r`, `insert` (§8) |
 | `I_DELETE` | `delete`, which returns what it removed (§8) |
-| `IMAGE_IN` | open |
+| `IMAGE_IN` | deferred (§7.7) |
