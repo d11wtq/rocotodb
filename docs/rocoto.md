@@ -1050,7 +1050,8 @@ An ordering is not a relation, so `order by` returns an array:
 
 An array is evaluated on demand: a value in it is computed only when
 something reads it, and at most once. So `[1, 0].map(|x| 1 / x).take(1)`
-is `[1]`, and never divides by zero. Reading every value, as `count` or a
+is `[1]`, and never divides by zero. Literals are no exception: in
+`[1, 1 / 0][0]`, the second value is never computed. Reading every value, as `count` or a
 whole fold does, computes every value, and panics if one does. Within those
 rules the engine chooses how to run it, and no code can tell, only time
 and memory can. The engine streams an
