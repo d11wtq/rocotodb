@@ -98,8 +98,10 @@ may sit between any two digits.
   asks for another.
 - An integer literal also fits an expected decimal type, or a float type
   when the float holds its value exactly.
-- A `-` written directly before a literal is part of it. So `-128` is an
-  `i8`, though `128` alone is not.
+- Where an operand begins, a `-` written directly before a literal is
+  part of it. So `-128` is an `i8`, though `128` alone is not. A `-` after
+  an operand subtracts: `5-2` and `n -2` are subtractions, not `5` or `n`
+  followed by `-2`.
 
 **Numbers with a point or an exponent:** `12.50`, `0.5`, `2.5e-3`, `1e6`.
 There must be a digit on each side of the point.
@@ -787,9 +789,9 @@ count(1..10)           // `enumerable::count`: a range (§3.8)
 (§3.6). `a..b` includes its end, and `a..<b` excludes it:
 
 ```
-1..10                              // 1 to 10: range<i32>
+1..10                              // 1 to 10: range<i64>
 0..<n                              // 0 to n - 1
-date(2026, 1, 1)..date(2026, 12, 31)
+date("2026-01-01")..date("2026-12-31")
 priority::low..priority::high      // an enum that derives `discrete`
 
 for i in 0..<count(a) { ... }
@@ -821,8 +823,8 @@ for i in 0..<count(a) { ... }
   `contains`, `count` and equality use the values it holds.
 - There is no classic `for (i = 0; i < n; i++)` loop. A range covers
   counting, and `while` covers the rest.
-- Durations and intervals are not ranges. A `duration` type, or a range of
-  timestamps, can be added later without changing these rules.
+- A `duration` (§3.1) is a length of time, not a range: it has no ends. A
+  range of timestamps can be added later without changing these rules.
 
 A query can join with a range by turning it into a relation, as SQL's
 `generate_series` does. A report with a row for every day, including days
