@@ -44,6 +44,11 @@ env:
   # Warnings fail CI, in code and in doc comments alike.
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
+  # Property tests use a fixed seed in CI, so a run can't pass or fail by
+  # luck, and a failure reproduces. Locally they explore a fresh seed each
+  # run, and a failure is saved to a `.proptest-regressions` file, which
+  # is committed so it is always tested again.
+  PROPTEST_RNG_SEED: "20261229"
 
 jobs:
   headers:

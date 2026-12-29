@@ -174,9 +174,12 @@ isn't finished.
   slow interpreter written from the spec, to be obviously correct. Grow it
   with the language. A feature isn't done until the reference interpreter
   has it and the two agree.
-- **Property tests** (`proptest`, fixed seeds in CI) cover key encoding
+- **Property tests** (`proptest`) cover key encoding
   (order and prefix-freedom), printing then parsing, and the parser and
-  type checker never panicking.
+  type checker never panicking. CI fixes the seed (`PROPTEST_RNG_SEED`
+  in the workflow), so its runs are repeatable; locally each run tries
+  new cases. Commit the `.proptest-regressions` files proptest writes
+  when a case fails, so it is always tested again.
 - **Fuzz targets** (`cargo-fuzz`) cover the parser, the type checker,
   storage decoding and the wire protocol. They run nightly. Every find
   becomes an ordinary regression test.
