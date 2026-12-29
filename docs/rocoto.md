@@ -1136,6 +1136,10 @@ the union adds `new`.
 **Open:** a form for "insert, or update the existing tuple with an
 expression", like SQL's `ON CONFLICT ... DO UPDATE`. With assignment it is
 three parts: the new keys, the untouched tuples and the merged ones.
+Decided so far: like the other updates, it returns the tuples it leaves in
+place of the incoming ones, without saying which were inserted and which
+were merged, because a caller should not need to know. The syntax is still
+to be found, and it should not need a run of new keywords, as SQL's does.
 
 ## 9. Declarations
 
