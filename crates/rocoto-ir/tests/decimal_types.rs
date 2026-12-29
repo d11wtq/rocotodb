@@ -37,6 +37,7 @@ proptest! {
         prop_assert_eq!(sum.scale(), a.scale().max(b.scale()));
         let uncapped = a.integer_digits().max(b.integer_digits()) + sum.scale() + 1;
         if uncapped <= MAX_DECIMAL_PRECISION {
+            prop_assert_eq!(sum.precision(), uncapped);
             prop_assert!(a.widens_to(sum) && b.widens_to(sum));
             prop_assert!(sum.integer_digits() > a.integer_digits().max(b.integer_digits()));
         } else {
@@ -70,8 +71,11 @@ proptest! {
     }
 
     #[test]
-    fn a_column_s_sum_widens_from_the_column(a in decimal()) {
-        prop_assert!(a.widens_to(a.sum_type()));
+    fn a_column_s_sum_has_ten_more_digits(a in decimal()) {
+        let sum = a.sum_type();
+        prop_assert_eq!(sum.precision(), (a.precision() + 10).min(MAX_DECIMAL_PRECISION));
+        prop_assert_eq!(sum.scale(), a.scale());
+        prop_assert!(a.widens_to(sum));
     }
 
     #[test]
