@@ -149,9 +149,11 @@ microseconds or nanoseconds. These are the units Arrow stores; any
 other `p` is a type error. **`p` defaults to 6**, so `timestamp` is
 `timestamp<6>`, microseconds, as in Postgres (§3.5).
 
-- A `timestamp<9>` is a count of nanoseconds in 64 bits, so it reaches
-  only from 1677-09-21 to 2262-04-11. A value outside that range is an
-  error, as integer overflow is. The other precisions reach far past any
+- A `timestamp<9>` is a signed 64-bit count of nanoseconds since
+  1970-01-01T00:00:00Z, so it reaches only from
+  1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z,
+  both included. A value outside that range is an error, as integer
+  overflow is. The other precisions reach far past any
   date in use.
 - Showing a timestamp in a time zone is an explicit conversion, for
   display. It is not part of the type, and there is no session zone that
