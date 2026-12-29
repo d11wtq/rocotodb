@@ -1223,10 +1223,13 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
 - A view (`virtual`) has keys declared in the same way.
 - A view can be updated where the update translates unambiguously into
   updates of the relvars under it.
-- A view is a named expression, evaluated each time it is read. Every name
-  in it is resolved then, against the catalog as it is at that moment:
-  relvars, functions and constants alike. Nothing is captured when the view
-  is declared, so no name in a view is frozen while another is live.
+- A view is a named expression, evaluated each time it is read. Which
+  object each name refers to is fixed when the view is declared (§12.1),
+  but every value is read when the view runs: relvars and constants alike
+  give their current values. So a later `app::rank` cannot take over a
+  `rank` the view found in the standard library, and an `alter const` is
+  still seen the next time the view runs. The dependency rules (§9.1) keep
+  every object a view refers to from being dropped under it.
 - A stored function that returns a relation is a parameterized view. Its
   arguments can be fixed with a literal or a `stored const`:
 
@@ -1351,8 +1354,9 @@ checked like one.
 - Constraints and type `where`s that use the constant are checked again
   with the new value, and the `alter` fails if existing data breaks one.
   Raising a limit always passes; lowering one may not.
-- Views and functions see the new value the next time they run, because
-  names are resolved when read (§9).
+- Views and functions see the new value the next time they run. They refer
+  to the constant itself, fixed when they were declared, and read its value
+  when they run (§9).
 - An `alter` is an error if the constant is a type argument of a stored
   object, as in `decimal<12, SCALE>`, because that would change a stored
   type. Alter the objects that use it instead.
