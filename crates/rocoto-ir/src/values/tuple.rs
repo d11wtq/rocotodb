@@ -20,14 +20,16 @@
 //! its heading put back.
 //!
 //! The constructors check every value's type against its attribute's, so
-//! a `Tuple` always has the type its heading says.
+//! a `Tuple` always has the type its heading says. They also add up its
+//! size, and refuse one past [`crate::values::MAX_VALUE_SIZE`]
+//! ([`crate::values::value`] explains why).
 
 use std::fmt;
 use std::sync::Arc;
 
 use crate::name::Name;
 use crate::types::{Heading, HeadingError, Type};
-use crate::values::Value;
+use crate::values::{MAX_VALUE_SIZE, Value, ValueTooLarge};
 
 /// A row: a tuple's values in its heading's order, without the heading.
 pub type Row = Arc<[Value]>;
@@ -49,6 +51,23 @@ pub type Row = Arc<[Value]>;
 pub struct Tuple {
     heading: Heading,
     row: Row,
+    /// 1, plus the sizes of its values. A function of the row, so it is
+    /// last, and comparing it never decides an order.
+    size: u64,
+}
+
+/// The size of a tuple with this row: 1, plus the sizes of its values.
+fn size_of(row: &[Value]) -> u64 {
+    row.iter().fold(1, |sum, v| sum.saturating_add(v.size()))
+}
+
+/// The size of a tuple with this row, or an error if it is too large.
+fn checked_size(row: &[Value]) -> Result<u64, TupleError> {
+    let size = size_of(row);
+    if size > MAX_VALUE_SIZE {
+        return Err(TupleError::TooLarge(ValueTooLarge { size }));
+    }
+    Ok(size)
 }
 
 impl Tuple {
@@ -73,7 +92,8 @@ impl Tuple {
                 });
             }
         }
-        Ok(Tuple { heading, row })
+        let size = checked_size(&row)?;
+        Ok(Tuple { heading, row, size })
     }
 
     /// The tuple with these attributes, in any order, its heading taken
@@ -84,7 +104,8 @@ impl Tuple {
         let heading = Heading::new(pairs.iter().map(|(n, v)| (n.clone(), v.ty())))?;
         pairs.sort_by(|a, b| a.0.cmp(&b.0));
         let row: Row = pairs.into_iter().map(|(_, v)| v).collect();
-        Ok(Tuple { heading, row })
+        let size = checked_size(&row)?;
+        Ok(Tuple { heading, row, size })
     }
 
     /// `()`, the tuple with no attributes: `DEE`'s one tuple (§5).
@@ -92,6 +113,7 @@ impl Tuple {
         Tuple {
             heading: Heading::empty(),
             row: Arc::new([]),
+            size: 1,
         }
     }
 
@@ -105,6 +127,12 @@ impl Tuple {
         &self.row
     }
 
+    /// How many values it is made of, itself included, counting each part
+    /// every time it appears ([`crate::values::value`]).
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     /// The value of the attribute `name`, if it has one.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.heading.position(name).map(|i| &self.row[i])
@@ -114,12 +142,13 @@ impl Tuple {
     /// whose rows all passed [`Tuple::new`] or came from a tuple, calls
     /// this.
     pub(crate) fn from_parts(heading: Heading, row: Row) -> Self {
-        Tuple { heading, row }
+        let size = size_of(&row);
+        Tuple { heading, row, size }
     }
 
-    /// Splits it into its heading and row.
-    pub(crate) fn into_parts(self) -> (Heading, Row) {
-        (self.heading, self.row)
+    /// Splits it into its heading, row and size.
+    pub(crate) fn into_parts(self) -> (Heading, Row, u64) {
+        (self.heading, self.row, self.size)
     }
 }
 
@@ -135,6 +164,8 @@ pub enum TupleError {
         /// How many values were given.
         found: usize,
     },
+    /// The tuple would be larger than [`MAX_VALUE_SIZE`].
+    TooLarge(ValueTooLarge),
     /// A value's type was not its attribute's.
     WrongType {
         /// The attribute.
@@ -156,6 +187,7 @@ impl fmt::Display for TupleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TupleError::Heading(e) => e.fmt(f),
+            TupleError::TooLarge(e) => e.fmt(f),
             TupleError::WrongCount { expected, found } => {
                 write!(
                     f,
@@ -240,5 +272,14 @@ mod tests {
     fn the_empty_tuple_has_the_empty_heading() {
         assert_eq!(Tuple::empty(), Tuple::from_pairs([]).unwrap());
         assert!(Tuple::empty().heading().is_empty());
+        assert_eq!(Tuple::empty().size(), 1);
+    }
+
+    #[test]
+    fn size_counts_every_value_and_the_tuple() {
+        let t = Tuple::new(heading(), [int(1), true.into()]).unwrap();
+        assert_eq!(t.size(), 3);
+        let outer = Tuple::from_pairs([("t".into(), t.into())]).unwrap();
+        assert_eq!(outer.size(), 4);
     }
 }

@@ -57,12 +57,12 @@ pub use decimal::{DecimalValue, I256};
 pub use duration::DurationValue;
 pub use float::{FloatValue, NanError};
 pub use int::IntValue;
-pub use relation::{HeadingMismatch, Relation};
+pub use relation::{Relation, RelationError};
 pub use time::TimeValue;
 pub use timestamp::TimestampValue;
 pub use tuple::{Row, Tuple, TupleError};
 pub use uuid::Uuid;
-pub use value::Value;
+pub use value::{MAX_VALUE_SIZE, Value, ValueTooLarge};
 
 use crate::types::ScalarType;
 

@@ -24,16 +24,23 @@
 //! a tuple in another relation. The body sits behind an `Arc`, so copying
 //! a relation is cheap, and changing a copy copies the set only then.
 //!
+//! A relation also records its size, 1 plus its tuples' sizes, and
+//! refuses to grow past [`crate::values::MAX_VALUE_SIZE`]
+//! ([`crate::values::value`] explains why).
+//!
 //! This is the representation of the reference interpreter and of
-//! constants: one value, all in memory. Execution streams Arrow batches
-//! instead, and never builds one of these for a relvar.
+//! constants: one value, all in memory. Execution never builds one of
+//! these for a relvar or a query's result. It streams Arrow batches, and
+//! keeps relations sets in other ways: a relvar holds one tuple per key,
+//! and lowering removes duplicates where an operator can make them
+//! (ARCHITECTURE.md).
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
 use crate::types::Heading;
-use crate::values::{Row, Tuple};
+use crate::values::{MAX_VALUE_SIZE, Row, Tuple, ValueTooLarge};
 
 /// A relation value.
 ///
@@ -50,6 +57,8 @@ use crate::values::{Row, Tuple};
 pub struct Relation {
     heading: Heading,
     body: Arc<BTreeSet<Row>>,
+    /// 1, plus its tuples' sizes. A function of the body, so it is last.
+    size: u64,
 }
 
 impl Relation {
@@ -58,15 +67,16 @@ impl Relation {
         Relation {
             heading,
             body: Arc::default(),
+            size: 1,
         }
     }
 
     /// The relation of `heading` with these tuples, each kept once, or an
-    /// error if one has another heading.
+    /// error if one has another heading or they are too large together.
     pub fn new(
         heading: Heading,
         tuples: impl IntoIterator<Item = Tuple>,
-    ) -> Result<Self, HeadingMismatch> {
+    ) -> Result<Self, RelationError> {
         let mut relation = Relation::empty(heading);
         for tuple in tuples {
             relation.insert(tuple)?;
@@ -78,7 +88,9 @@ impl Relation {
     /// `true` for relations: `r join DEE` is `r` (§5).
     pub fn dee() -> Self {
         let mut dee = Relation::empty(Heading::empty());
-        Arc::make_mut(&mut dee.body).insert(Tuple::empty().into_parts().1);
+        let (_, row, size) = Tuple::empty().into_parts();
+        Arc::make_mut(&mut dee.body).insert(row);
+        dee.size += size;
         dee
     }
 
@@ -90,16 +102,25 @@ impl Relation {
 
     /// Adds `tuple`, and says whether it was new. A tuple it already has
     /// changes nothing. It is an error if the tuple's heading is not the
-    /// relation's.
-    pub fn insert(&mut self, tuple: Tuple) -> Result<bool, HeadingMismatch> {
-        let (heading, row) = tuple.into_parts();
+    /// relation's, or if adding it would make the relation too large.
+    pub fn insert(&mut self, tuple: Tuple) -> Result<bool, RelationError> {
+        let (heading, row, size) = tuple.into_parts();
         if heading != self.heading {
-            return Err(HeadingMismatch {
+            return Err(RelationError::HeadingMismatch {
                 expected: self.heading.clone(),
                 found: heading,
             });
         }
-        Ok(Arc::make_mut(&mut self.body).insert(row))
+        if self.body.contains(&row) {
+            return Ok(false);
+        }
+        let grown = self.size.saturating_add(size);
+        if grown > MAX_VALUE_SIZE {
+            return Err(RelationError::TooLarge(ValueTooLarge { size: grown }));
+        }
+        Arc::make_mut(&mut self.body).insert(row);
+        self.size = grown;
+        Ok(true)
     }
 
     /// Its heading.
@@ -110,6 +131,12 @@ impl Relation {
     /// How many tuples it has: its *cardinality*.
     pub fn len(&self) -> usize {
         self.body.len()
+    }
+
+    /// How many values it is made of, itself included, counting each part
+    /// every time it appears ([`crate::values::value`]).
+    pub fn size(&self) -> u64 {
+        self.size
     }
 
     /// Whether it has no tuples.
@@ -130,26 +157,33 @@ impl Relation {
     }
 }
 
-/// A tuple's heading was not the relation's.
+/// Why a tuple could not be added to a relation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeadingMismatch {
-    /// The relation's heading.
-    pub expected: Heading,
-    /// The tuple's heading.
-    pub found: Heading,
+pub enum RelationError {
+    /// The tuple's heading was not the relation's.
+    HeadingMismatch {
+        /// The relation's heading.
+        expected: Heading,
+        /// The tuple's heading.
+        found: Heading,
+    },
+    /// The relation would be larger than [`MAX_VALUE_SIZE`].
+    TooLarge(ValueTooLarge),
 }
 
-impl fmt::Display for HeadingMismatch {
+impl fmt::Display for RelationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "a tuple with heading `{}` cannot be in a relation with heading `{}`",
-            self.found, self.expected
-        )
+        match self {
+            RelationError::HeadingMismatch { expected, found } => write!(
+                f,
+                "a tuple with heading `{found}` cannot be in a relation with heading `{expected}`"
+            ),
+            RelationError::TooLarge(e) => e.fmt(f),
+        }
     }
 }
 
-impl std::error::Error for HeadingMismatch {}
+impl std::error::Error for RelationError {}
 
 #[cfg(test)]
 mod tests {
@@ -167,6 +201,9 @@ mod tests {
         assert_eq!(r.insert(t("n", 1)), Ok(true));
         assert_eq!(r.insert(t("n", 1)), Ok(false));
         assert_eq!(r.len(), 1);
+        // A tuple it already has adds nothing to its size, so inserting
+        // one never fails for size.
+        assert_eq!(r.size(), 3); // the relation, one tuple, one value
     }
 
     #[test]
@@ -185,6 +222,7 @@ mod tests {
     fn dee_has_one_tuple_and_dum_none() {
         let (dee, dum) = (Relation::dee(), Relation::dum());
         assert_eq!(dee.len(), 1);
+        assert_eq!((dee.size(), dum.size()), (2, 1));
         assert!(dee.contains(&Tuple::empty()));
         assert!(dum.is_empty() && dum.heading().is_empty());
         assert_ne!(dee, dum);

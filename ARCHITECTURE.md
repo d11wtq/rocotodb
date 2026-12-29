@@ -90,6 +90,13 @@ nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
 through it, so the limit holds for types from the catalog as well as
 from scripts.
 
+Values have a size limit as well as a depth limit. A tuple or relation
+shares its parts through `Arc`s, so `{ a: t, b: t }` doubles a value's
+size while barely adding to its memory, and thirty such steps would
+make hashing or comparing it take billions of steps. So each tuple and
+relation records its size, counting each part every time it appears,
+and refuses to grow past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`).
+
 ### Checking
 
 `rocoto-check` turns an AST into typed IR, in passes:
