@@ -19,7 +19,13 @@ anything.
   `--doc` (doc tests).
 - Lint: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
   Keep both clean.
-- Coverage: `cargo llvm-cov --workspace`.
+- One kind of test in one crate, as CI runs it:
+  `scripts/test-kind.sh unit|integration|doc <crate>`.
+- Coverage: `cargo llvm-cov --workspace`, or `-p <crate>` as CI does.
+- Docs: `cargo doc --workspace --no-deps --open`. CI builds them with
+  warnings as errors, so broken links fail.
+- License headers: `scripts/check-headers.sh`.
+- Dependencies' licenses and advisories: `cargo deny check` (`deny.toml`).
 - Fuzz (nightly toolchain): `cargo +nightly fuzz run <target>` in `fuzz/`.
 - Toolchain: pinned in `rust-toolchain.toml`, for development and CI
   alike. Bump it in its own PR, fixing whatever new lints it brings.
@@ -83,6 +89,10 @@ license and copyright, before anything else:
 Use the file's own comment syntax: `#` in TOML and YAML, `<!-- -->` in
 Markdown. Files that can't hold comments, such as JSON and `Cargo.lock`,
 go without. Keep the year a file was created; don't bump it.
+
+Make modules `pub` (re-exporting their main items from the crate root
+if that reads better), so their headers appear in rustdoc as well as in
+the source.
 
 **Small and focused.** One idea per file. Split a module up as soon as
 it does two things, even when nothing forces the split. Prefer a
@@ -175,25 +185,31 @@ isn't finished.
 
 ## CI
 
-CI is granular, so a failure shows at a glance which crate and which
-kind of check broke. There is one job per check, and the test jobs are
-split by crate and by kind of test:
+CI (`.github/workflows/ci.yml`) is granular, so a failure shows at a
+glance which crate and which kind of check broke. There is one job per
+check, and the test jobs are split by crate and by kind of test:
 
 ```text
-fmt                                       the whole workspace
-clippy                                    the whole workspace
-unit / <crate>                            cargo test -p <crate> --lib
-integration / <crate>                     cargo test -p <crate> --test '*'
-doc / <crate>                             cargo test -p <crate> --doc
-differential                              engine vs rocoto-reference
+headers, fmt, clippy, rustdoc, deny       the whole workspace
+unit / <crate>                            scripts/test-kind.sh unit <crate>
+integration / <crate>                     scripts/test-kind.sh integration <crate>
+doc / <crate>                             scripts/test-kind.sh doc <crate>
 coverage / <crate>                        cargo llvm-cov -p <crate>
-fuzz / <target>                           nightly, on a schedule
+differential                              engine vs rocoto-reference (to come)
+fuzz / <target>                           nightly, on a schedule (to come)
+ci-ok                                     passes only if every job did
 ```
 
-The per-crate jobs come from a matrix over the workspace's crates, so a
-new crate gets its jobs by being listed there. Every job uses the pinned
-toolchain; the fuzz jobs also use a pinned nightly. A PR merges only when
-all of them pass.
+The per-crate jobs are a matrix over the workspace's members, read from
+`cargo metadata`, so a new crate gets its jobs with no change to the
+workflow. Branch protection requires `ci-ok` alone, which covers every
+other job, new ones included. Every job uses the pinned toolchain; the
+fuzz jobs will also use a pinned nightly. Warnings fail CI.
+
+Dependabot (`.github/dependabot.yml`) opens PRs for stale crates and
+GitHub Actions every Friday. Review them like any other PR. DataFusion,
+`arrow` and `arrow-flight` must move together (above), so merge their
+updates as one.
 
 ## Pull requests
 

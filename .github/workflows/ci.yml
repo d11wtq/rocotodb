@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# CI, split so a failure shows at a glance which crate and which kind of
+# check broke (CLAUDE.md, "CI"):
+#
+#   headers, fmt, clippy, rustdoc,    the whole workspace, one job each
+#   deny
+#   unit / <crate>                    cargo test -p <crate> --lib
+#   integration / <crate>             cargo test -p <crate> --test '*'
+#   doc / <crate>                     cargo test -p <crate> --doc
+#   coverage / <crate>                cargo llvm-cov -p <crate>
+#   ci-ok                             passes only if every job above did
+#
+# The per-crate jobs are a matrix over the workspace's members, read from
+# `cargo metadata`, so a new crate gets its jobs without editing this
+# file. Branch protection should require `ci-ok` alone, which then
+# covers every job, including ones a new crate adds.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR makes an older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Warnings fail CI, in code and in doc comments alike.
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  headers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-headers.sh
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the toolchain and components named in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked
+
+  # Builds the docs, so a broken link or a malformed doc comment fails.
+  rustdoc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps --locked
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
+
+  # The workspace's crates, as a JSON list, for the matrix jobs below.
+  crates:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - id: list
+        run: |
+          list=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -c '[.packages[].name] | sort')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "Crates: $list"
+
+  unit:
+    name: unit / ${{ matrix.crate }}
+    needs: crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.crates.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.crate }}
+      - run: scripts/test-kind.sh unit "${{ matrix.crate }}"
+
+  integration:
+    name: integration / ${{ matrix.crate }}
+    needs: crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.crates.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.crate }}
+      - run: scripts/test-kind.sh integration "${{ matrix.crate }}"
+
+  doc:
+    name: doc / ${{ matrix.crate }}
+    needs: crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.crates.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.crate }}
+      - run: scripts/test-kind.sh doc "${{ matrix.crate }}"
+
+  coverage:
+    name: coverage / ${{ matrix.crate }}
+    needs: crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.crates.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage-${{ matrix.crate }}
+      # The crate's own tests, measured over the crate's own code. The
+      # table goes into the job's summary page.
+      - run: |
+          cargo llvm-cov -p "${{ matrix.crate }}" --locked --summary-only \
+            | tee coverage.txt
+          {
+            echo "### Coverage: ${{ matrix.crate }}"
+            echo '```text'
+            cat coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The one check for branch protection to require. A job that was
+  # skipped because something it needs failed counts as a failure.
+  ci-ok:
+    if: always()
+    needs: [headers, fmt, clippy, rustdoc, deny, crates, unit, integration, doc, coverage]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null

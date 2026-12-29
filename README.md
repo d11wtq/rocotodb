@@ -87,9 +87,11 @@ whatever `docs/rocoto.md` marks **Deferred**.
 
 ## Building
 
-**Not built yet:** there is no code on this branch so far. Once there
-is: `cargo test --workspace` builds everything and runs the tests. The
-toolchain is pinned in `rust-toolchain.toml`.
+`cargo test --workspace` builds everything and runs the tests. The
+toolchain is pinned in `rust-toolchain.toml`, so `rustup` installs the
+right one on first use. So far the workspace holds only the start of
+`rocoto-ir`, so there is nothing to run yet. `CLAUDE.md` lists the other
+commands: linting, coverage, and the checks CI runs.
 
 ## Documents
 

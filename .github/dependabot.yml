@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# Dependabot opens PRs for stale dependencies every Friday: Cargo crates,
+# and the GitHub Actions the workflows use. Minor and patch updates come
+# grouped in one PR per ecosystem; a major update comes on its own, since
+# it can break things. The Rust toolchain isn't covered: bump
+# rust-toolchain.toml by hand, in its own PR (CLAUDE.md).
+
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+    open-pull-requests-limit: 10
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
