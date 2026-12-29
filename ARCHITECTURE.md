@@ -358,8 +358,9 @@ flat     filled's fields as separate top-level columns (timings only)
   join, with the key dropped. It gives wrong answers with no error.
   Nothing builds a union value from an expression, so a left join cannot
   produce `none`/`some(..)` without a UDF. They are also ~50x slower to
-  group (below). Unions can still be the wire form (§13), converted at the
-  edge, since IPC handles them.
+  group (below). They are not the wire form either: `docs/rocoto.md` §13
+  sends the tagged struct, with `kind` dictionary-encoded as the variant's
+  name and the children of the variants not taken null.
 - **Filled structs work with plain operators.** Equality, hashing and
   sorting compare a struct field by field, tag first, which is exactly
   the derived order: variants in declaration order, then fields. A left
@@ -405,7 +406,9 @@ PoC lacks, with `-0.0` stored as `0.0` (§4).
 first, because they are correct with no special cases. Flat columns, and
 nullable columns for a non-nested `option`, are optimisations that
 lowering can add later, since only `tbd-exec` sees the representation.
-Unions appear only at the client edge, if at all.
+At the client edge, a filled struct becomes the wire form by giving its
+tag a dictionary of variant names and its children null masks, with no
+values copied.
 
 **PoC shortcut:** the probe builds DataFusion plans directly, not
 through the language or storage, and its key encoding is a copy for
