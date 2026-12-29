@@ -1,0 +1,369 @@
+<!--
+SPDX-License-Identifier: MIT OR Apache-2.0
+Copyright (c) 2026 The rocotodb authors
+-->
+
+# rocotodb architecture
+
+rocotodb is a relational database in the sense of the relational model.
+Relations are sets, there are no nulls, every relvar has a key, and
+queries are relational algebra. Its language is Rocoto, specified in
+`docs/rocoto.md`. Section numbers (§n) below refer to that document.
+
+This document describes the design. Most of it isn't built yet. It
+draws on a proof of concept in Tutorial D, and on spikes into the parts
+that were riskiest. Both are on the `poc/*` branches, with their
+measurements in `poc/main`'s ARCHITECTURE.md. As each part is built, its
+section here becomes a description of the code, and ends with a list of
+its shortcuts.
+
+## Request path
+
+```text
+ rocoto (CLI, drivers)
+   │ Arrow Flight (gRPC): script text, parameters ─▶   ◀─ results, errors
+   ▼
+ rocoto-server ── one session per connection: its transaction, its role
+   │
+   ▼
+ rocoto-syntax ── text ─▶ AST with spans                syntax.*
+   │
+   ▼
+ rocoto-check ─── resolve names, check types and        name.*, type.*,
+   │              privileges, bind parameters ─▶ IR     param.*, privilege.*
+   ▼
+ rocoto-exec ──── IR ─▶ DataFusion plans; functions     constraint.*, runtime.*,
+   │       │      that need loops ─▶ rocoto-wasm        transaction.*
+   │       ▼
+   │    rocoto-wasm ── IR ─▶ WASM modules, run in wasmtime
+   ▼
+ rocoto-storage ─ MVCC over fjall: versions, transactions, catalog
+```
+
+Errors in the first four categories (§14.3) are found before anything
+runs, so a request that fails with one has changed nothing.
+
+## Crates
+
+| crate | role | depends on |
+|---|---|---|
+| `rocoto-ir` | Types, values, headings, the typed IR, error codes | — |
+| `rocoto-syntax` | Lexer, parser, AST with spans, printer | ir (for spans and codes only) |
+| `rocoto-check` | Name resolution, type checking, AST ─▶ IR | ir, syntax |
+| `rocoto-storage` | Key and value encodings, MVCC, the stored catalog | ir |
+| `rocoto-wasm` | Compiles IR functions to WASM, and runs them under limits | ir |
+| `rocoto-exec` | Lowers IR to DataFusion, sessions, constraints | ir, storage, wasm |
+| `rocoto-server` | The Flight service, `rocotod` | all of the above |
+| `rocoto-client` | The driver library, and the `rocoto` CLI and REPL | arrow-flight |
+| `rocoto-reference` | A slow, obviously correct interpreter, for tests | ir, check |
+
+The client depends on nothing server-side: it speaks only the protocol
+(§13), as a driver in any other language would.
+
+## Front end
+
+### Syntax
+
+`rocoto-syntax` lexes and parses a script into an AST that keeps every
+span, and can print an AST back as text. The AST is not the IR. Rocoto
+has sugar (§7.3), punning, and names that mean nothing until they are
+resolved, so the AST stays close to what was written. Printing then
+parsing gives the same AST, and property tests check that.
+
+The parser is hand-written, with precedence climbing for operators. Its
+recursion has a depth limit, so a deeply nested script fails with a
+`syntax` error rather than overflowing the stack.
+
+### Checking
+
+`rocoto-check` turns an AST into typed IR, in passes:
+
+```text
+AST ─▶ resolve names ─▶ check types ─▶ check privileges ─▶ bind params ─▶ IR
+       use, namespace,   protocols,     §12.2             §13.1
+       then std (§12.1)  generics,
+                         bare calls
+```
+
+- **Names** are looked up through `use` first, then the current
+  namespace, then the standard library. A stored object's names are
+  resolved when it is declared, and stored as full paths, so a later
+  declaration can't take one over (§9, §12.1).
+- **Types:** every expression gets its type here. Calls resolve by
+  argument type, then by expected type, otherwise they must be qualified.
+  Protocol `impl`s are found here, so execution sees concrete functions.
+  Desugaring happens here too. For example, `for` becomes `fold_until`
+  (§3.8).
+- **Parameters** take their types from where they are used. A request
+  that leaves one without a type can run, but can't be prepared (§13.1).
+- Everything a user can get wrong is caught here or in the syntax, with
+  a code and spans. Execution reports only what happens at run time.
+
+## The IR
+
+`rocoto-ir` is what everything after the front end speaks. It is typed,
+and its names are resolved, so nothing after it looks anything up by
+text. It has three parts:
+
+- **Relational expressions:** the operators of §7 over relvars,
+  literals and views, with headings sorted.
+- **Scalar expressions:** the operators and calls of §6, each call to
+  one resolved function.
+- **Statements:** the bodies of functions and procedures (§10),
+  assignments and updates (§8), transaction blocks (§11.1).
+
+## Execution
+
+DataFusion is the physical engine only. Its SQL frontend is never built
+(`default-features = false`). `rocoto-exec` lowers IR to DataFusion's
+logical plans, and enforces the relational model as it does:
+
+- every plan's columns are unqualified, and named exactly after the
+  heading's attributes;
+- projection and union remove duplicates, because relations are sets;
+- `join`, `=~` and `!~` are inner, semi and anti joins on all the common
+  attributes. Set operators match columns by name, and use the distinct
+  forms: DataFrame's `intersect` and `except` keep duplicates;
+- every schema is non-nullable, and a null in any result is
+  `system.internal`;
+- stacked restrictions become one filter whose conjunction is a balanced
+  tree: DataFusion's `push_down_filter` recurses once per filter, and a
+  few dozen overflow a debug build's stack. DataFusion's
+  `recursive_protection` feature stays on.
+
+Relvars are read by a streaming `TableProvider`. It reads one storage
+snapshot, fixed when the statement starts, so a statement that writes a
+relvar it reads sees no change mid-way. Reading runs on a blocking
+thread, because fjall's reads are synchronous. It sends batches through
+a channel that holds two, so memory stays bounded and reading stops when
+the consumer does. Restrictions on key attributes become key ranges.
+
+### Values in Arrow
+
+| Rocoto | Arrow |
+|---|---|
+| `bool`, integers, `f32`, `f64` | the same primitives |
+| `decimal<p, s>` | `Decimal128(p, s)` to `p = 38`, then `Decimal256` |
+| `str`, `bytes` | `Utf8`, `Binary` |
+| `uuid` | `FixedSizeBinary(16)`, with the `arrow.uuid` extension |
+| tuple | `Struct`, its fields sorted by name |
+| enum, `option`, `result` | a filled struct (below) |
+| relation-valued attribute, array | to be decided |
+
+**Enums are filled structs.** A tag, then one child for each variant
+that has fields. The children of the variants not taken hold zero
+values, not nulls:
+
+```text
+enum weapon { fists, crossbow(i64), rifle { caliber: f64, auto: bool } }
+
+Struct {
+  tag:    u8                                  0 fists, 1 crossbow, 2 rifle
+  fields: Struct {
+    crossbow: Struct { 0: i64 }               zeros unless tag = 1
+    rifle:    Struct { caliber: f64, auto: bool }
+  }
+}
+```
+
+The spike tried this against Arrow's dense unions, structs with null
+children, and nullable columns for `option`. Filled structs were the one
+form that was correct with no special cases. Equality, hashing and
+sorting compare field by field, tag first, which is exactly the derived
+order (§4). A left join builds one with `named_struct` and `coalesce`.
+The other forms failed in these ways:
+
+- **Unions:** a join on a union key was planned as a cross join, with
+  the key dropped, giving wrong answers with no error. Grouping was ~50x
+  slower, and nothing builds a union from an expression.
+- **Nullable options:** they're 2–4x faster, but `=` has to become
+  `IS NOT DISTINCT FROM` and joins need `NullEqualsNull`. Written the plain
+  way, each gave wrong answers. They also can't hold `some(none)`.
+
+Flat columns, and nullable columns for a non-nested `option`, can come
+later as optimisations, since only `rocoto-exec` sees the form. At the
+client edge, a filled struct becomes the wire form (§13) without copying
+values. The tag gets a dictionary of variant names, and the children get
+null masks.
+
+### Arithmetic
+
+DataFusion's arithmetic doesn't follow §3.1 and §4 by itself. Lowering
+adds what is missing:
+
+- **Result types:** lowering casts every decimal result to the type the
+  spec gives it. DataFusion picks its own, such as scale 6 for division.
+- **Decimal precision:** Arrow checks only the integer under a decimal,
+  not its precision. So `6e37 + 6e37` in `decimal<38, 0>` gives 39 digits
+  with no error. A check runs after every decimal operation.
+- **Decimal division truncates,** but casting down a scale rounds. The
+  spec's result at `s = max(s1, s2)` is
+  `cast(trunc(cast(a, decimal<p, s>) / b, s), decimal<p, s>)`. Widening
+  the dividend first matters when the scales differ.
+- **`sum` on decimals:** DataFusion's `Decimal128` sum wraps silently.
+  Ours accumulates wider, and checks the precision at the end.
+- **Floats:** division by zero, and any NaN, are `runtime` errors.
+  `-0.0` becomes `0.0` before it is stored. Infinities are allowed.
+- **Integers:** overflow is an error. Each operator's behaviour is
+  checked, not assumed, and the differential tests check the results.
+
+### Aggregates
+
+`aggregate` implementations (§7.5) run through one generic adapter over
+DataFusion's `GroupsAccumulator`. It holds every group's state in one
+vector, indexed by group. The spike measured it within 1.4x of DataFusion's
+own `avg`. One `Accumulator` per group was 75x slower at 100,000 groups.
+State crosses partitions as one struct column.
+
+### EXPLAIN
+
+`explain` describes plans in relational terms, walking DataFusion's plan
+trees, never printing them. DataFusion's text would be the one place its
+internals reached users.
+
+## Functions
+
+A function whose body is a single expression is inlined into the plan
+that calls it, so DataFusion optimises straight through it. Inlining has
+limits on nesting, depth and the size it adds. An argument the body never
+uses is still evaluated, so its errors still surface.
+
+A body with loops or local state compiles to WASM in `rocoto-wasm`:
+
+```text
+run(n, start, buffers...) -> row     one call per Arrow batch
+  for row in start..n:
+    left = budget                    one step for the row
+    load the row's arguments         str: offsets, then UTF-8 bytes
+    body                             one step at each loop head;
+                                     if left < 0: return row (not charged)
+    store the result                 enum: tag, then fields
+    budget = left                    charge the finished row
+  return n
+```
+
+- **Code is generated from the IR** with `wasm-encoder`. A call costs
+  ~17 ns, so calls are per batch, never per row. The spike's generated
+  loops ran within 1.4x of hand-written WASM, and Collatz ran at about
+  2x native Rust with every check on.
+- **Panics are traps.** The generated code checks integer overflow,
+  division by zero, float NaN and indexing (§14.1). It sets an error code
+  in a global, then hits `unreachable`, and the host turns the code into
+  the error. A range loop checks for a next value before stepping, so a
+  range ending at `i64::MAX` ends.
+- **A deterministic step budget** bounds every function in a constraint
+  or a type's `where`. Batches and partitions reserve slices from one
+  pool per statement, and return what they don't use. A row is charged
+  only once it finishes. So the total charged doesn't depend on batching
+  or parallelism, and a commit succeeds or fails the same way every time.
+  The counter cost about 1% in the spike. Fuel, which the PoC used,
+  cost 3.8 ns a row even on a one-line function.
+- **A wall-clock timeout** bounds queries: wasmtime's epoch
+  interruption, with a ticker thread. A statement can have both limits.
+- **A fresh instance per batch,** with a memory cap, so nothing leaks
+  between batches. Wasmtime's pooling allocator halves the cost of making
+  one.
+- **Copy only what a batch uses.** DataFusion's batches are slices that
+  share their parent's buffers.
+- A function's result for a row depends only on that row. That is what
+  lets DataFusion treat it as immutable, and code compiled from pure
+  Rocoto meets it by construction.
+
+## Storage and MVCC
+
+fjall is a plain ordered key-value store here; its own transactions are
+not used. One keyspace holds every version of every tuple:
+
+```text
+key   = relvar id: u64 BE │ the key's values, encoded │ !commit_ts: u64 BE
+value = 0x00 (deleted) │ 0x01, then the non-key attributes, encoded
+```
+
+**Key encodings** are order-preserving and prefix-free, so byte order is
+value order, and no key is a prefix of another:
+
+- Integers are big-endian, with the sign bit flipped for signed types.
+- An `f64` flips its sign bit when positive, and every bit when negative.
+  `-0.0` is stored as `0.0`.
+- Strings and bytes escape each `00` byte as `00 FF`, and end with `00 00`.
+- An enum is its tag byte, then the encodings of that variant's fields.
+  Given the tag, the rest is a fixed sequence of types, so the key stays
+  prefix-free and sorts in the derived order.
+
+Keys are limited to fjall's 64 KiB, and a longer one is an error.
+
+**Transactions** use snapshot isolation to begin with. A transaction
+reads at `read_ts`, the last commit when it began. Its writes are
+buffered, and reads lay them over the snapshot. Scans stream committed
+versions in key order, merged with the buffered writes. Commit runs under
+a commit lock:
+
+```text
+1. conflict?   any written key has a version newer than read_ts
+               ─▶ transaction.conflict
+2. validate    every constraint, against the latest committed state
+               plus this transaction's writes
+3. write       every version at commit_ts = last + 1, in one fsynced batch
+4. publish     last_committed = commit_ts
+```
+
+Step 2 is what keeps database constraints true despite write skew under
+snapshot isolation. Constraints are checked at commit (§12.3). Nested
+transactions are savepoints, kept in the transaction's buffer (§11).
+
+**The catalog** is stored the same way, as system relvars, so a
+declaration is transactional, and visible to the rest of its transaction.
+A definition holds trees, such as expressions and types, which the tuple
+encoding can't hold. So each entry is serialized in a compact versioned
+format. The `sys` relvars users read (§12.4) are views computed from the
+decoded definitions, so the format never shows.
+
+**Format versions:** the store and every catalog entry carry a version.
+A build refuses a store that is newer than it, and migrates an older one
+when it opens it.
+
+## The wire protocol
+
+Arrow Flight over gRPC. A handshake opens a session. A request carries a
+script and its parameters (§13.1), and its results stream back one per
+top-level statement, as record batches. Metadata gives each result's
+kind (scalar, tuple, array, relation or `{}`) and its Rocoto type.
+Enums use the tagged form of §13. An error carries its code, message,
+spans, help, details, and which statement failed and what was undone
+(§14.3).
+
+Authentication comes before the server listens on anything but loopback
+(§12).
+
+## Testing
+
+`CLAUDE.md` gives the rules. The design behind them:
+
+- **The reference interpreter** (`rocoto-reference`) evaluates IR
+  directly, over relations as sorted sets of tuples, with no planning, no
+  batches and no parallelism. Differential tests generate a schema, data
+  and queries, then run them through both. Results must match, and so
+  must error codes. This is the main defence against the engine giving
+  wrong answers with no error, which the spikes found DataFusion doing.
+- **Property tests:** key encodings sort as their values do and are
+  prefix-free; an AST prints and parses back to itself; the parser and
+  checker never panic, and their spans fall inside the input.
+- **Fuzzing:** the parser and checker, storage decoding, and Flight
+  messages and batches. Runs nightly; finds become regression tests.
+- **Later, with serializable isolation:** random concurrent histories,
+  checked for serializability as Elle does.
+
+## Not decided yet
+
+- Serializable isolation (SSI), and explicit locking.
+- Replication: Raft with a single primary, and maybe an eventually
+  consistent mode with several writers.
+- How arrays and relation-valued attributes are held in Arrow.
+- Garbage collection of old versions, and secondary indexes.
+- QUIC transport.
+- Everything the spec marks **Open** or **Deferred**.
+
+## Shortcuts
+
+None yet. Each one taken goes here, with a `Shortcut:` comment in the
+code where it is.
