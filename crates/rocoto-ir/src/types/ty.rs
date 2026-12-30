@@ -66,6 +66,15 @@ impl Type {
             Type::Tuple(h) | Type::Relation(h) => h.depth(),
         }
     }
+
+    /// The work a walk over it does: 1 for a scalar, and its heading's
+    /// size for a tuple or relation type.
+    pub fn size(&self) -> u64 {
+        match self {
+            Type::Scalar(_) => 1,
+            Type::Tuple(h) | Type::Relation(h) => h.size(),
+        }
+    }
 }
 
 impl From<ScalarType> for Type {

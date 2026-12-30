@@ -45,18 +45,24 @@ pub mod decimal;
 pub mod duration;
 pub mod float;
 pub mod int;
+pub mod relation;
 pub mod time;
 pub mod timestamp;
+pub mod tuple;
 pub mod uuid;
+pub mod value;
 
 pub use date::DateValue;
 pub use decimal::{DecimalValue, I256};
 pub use duration::DurationValue;
 pub use float::{FloatValue, NanError};
 pub use int::IntValue;
+pub use relation::{Relation, RelationError};
 pub use time::TimeValue;
 pub use timestamp::TimestampValue;
+pub use tuple::{Row, Tuple, TupleError};
 pub use uuid::Uuid;
+pub use value::{MAX_VALUE_SIZE, Value, ValueTooLarge};
 
 use crate::types::ScalarType;
 
@@ -112,6 +118,18 @@ impl ScalarValue {
             ScalarValue::Duration(v) => ScalarType::Duration(v.precision()),
             ScalarValue::Uuid(_) => ScalarType::Uuid,
         }
+    }
+
+    /// The work a walk over it does ([`value`]): 1, plus 1 for every
+    /// complete 64 bytes of a `str` or `bytes`, since hashing or comparing
+    /// one reads them all ([`crate::size`]).
+    pub fn size(&self) -> u64 {
+        let len = match self {
+            ScalarValue::Str(s) => s.len(),
+            ScalarValue::Bytes(b) => b.len(),
+            _ => 0,
+        };
+        crate::size::text_size(len)
     }
 }
 
@@ -205,6 +223,14 @@ mod tests {
         // 'Z' (U+005A) < 'a' (U+0061) < 'é' (U+00E9): no collation, no case folding.
         assert!(s("Z") < s("a") && s("a") < s("é"));
         assert!(s("") < s("a") && s("a") < s("ab"));
+    }
+
+    #[test]
+    fn text_and_bytes_count_their_length() {
+        assert_eq!(ScalarValue::from(true).size(), 1);
+        assert_eq!(ScalarValue::Str("a".repeat(63).into()).size(), 1);
+        assert_eq!(ScalarValue::Str("a".repeat(64).into()).size(), 2);
+        assert_eq!(ScalarValue::Bytes(vec![0; 640].into()).size(), 11);
     }
 
     #[test]

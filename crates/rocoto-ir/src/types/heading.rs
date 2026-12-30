@@ -36,8 +36,18 @@
 //!   relation { t: tuple { n: i64 } }      depth 2
 //! ```
 //!
-//! Every way to make a nested type goes through `Heading::new`, so the
-//! limit holds however a type is built: from a script, from the catalog,
+//! **Size.** Depth alone does not bound the work. Headings share their
+//! attribute types through `Arc`s, so a heading whose attributes `a` and
+//! `b` are both the previous heading's relation type doubles at each
+//! level while its memory barely grows. Thirty levels are well inside
+//! the depth limit, yet hashing one would take billions of steps. So
+//! every heading also records its *size*, the work a walk over it does:
+//! 1, plus for each attribute its name's size ([`crate::size`]: 1 for
+//! a short name) and its type's size, where a scalar
+//! type's is 1. `Heading::new` refuses one larger than [`MAX_TYPE_SIZE`].
+//!
+//! Every way to make a nested type goes through `Heading::new`, so both
+//! limits hold however a type is built: from a script, from the catalog,
 //! or in a test.
 
 use std::fmt;
@@ -60,6 +70,11 @@ pub struct Attribute {
 /// generated ones while keeping recursion far from the stack's limit.
 pub const MAX_TYPE_DEPTH: u32 = 64;
 
+/// The largest a type may be, counting each attribute every time it
+/// appears (see the module docs). A relvar of a thousand attributes is
+/// far inside it.
+pub const MAX_TYPE_SIZE: u64 = 1 << 16;
+
 /// A set of attributes, held sorted by name, with no name twice.
 ///
 /// ```
@@ -81,12 +96,14 @@ pub struct Heading {
     attributes: Arc<[Attribute]>,
     /// One more than the deepest attribute type: see the module docs.
     depth: u32,
+    /// The work a walk over it does: see the module docs.
+    size: u64,
 }
 
 impl Heading {
     /// The heading with these attributes, in any order, or an error if a
-    /// name appears twice or the heading would nest deeper than
-    /// [`MAX_TYPE_DEPTH`].
+    /// name appears twice, or the heading would nest deeper than
+    /// [`MAX_TYPE_DEPTH`] or be larger than [`MAX_TYPE_SIZE`].
     pub fn new(attributes: impl IntoIterator<Item = (Name, Type)>) -> Result<Self, HeadingError> {
         let mut attributes: Vec<Attribute> = attributes
             .into_iter()
@@ -102,9 +119,17 @@ impl Heading {
         if depth > MAX_TYPE_DEPTH {
             return Err(HeadingError::TooDeep { depth });
         }
+        let size = attributes.iter().fold(1u64, |sum, a| {
+            sum.saturating_add(a.name.size())
+                .saturating_add(a.ty.size())
+        });
+        if size > MAX_TYPE_SIZE {
+            return Err(HeadingError::TooLarge { size });
+        }
         Ok(Heading {
             attributes: attributes.into(),
             depth,
+            size,
         })
     }
 
@@ -113,12 +138,19 @@ impl Heading {
         Heading {
             attributes: Arc::new([]),
             depth: 1,
+            size: 1,
         }
     }
 
     /// How deep it nests: 1, plus the depth of its deepest attribute type.
     pub fn depth(&self) -> u32 {
         self.depth
+    }
+
+    /// The work a walk over it does: 1, plus for each attribute its name's
+    /// size and its type's.
+    pub fn size(&self) -> u64 {
+        self.size
     }
 
     /// How many attributes it has: its *degree*.
@@ -189,6 +221,11 @@ pub enum HeadingError {
         /// How deep it would have been.
         depth: u32,
     },
+    /// The heading would be larger than [`MAX_TYPE_SIZE`].
+    TooLarge {
+        /// How large it would have been, or `u64::MAX` if larger still.
+        size: u64,
+    },
 }
 
 impl fmt::Display for HeadingError {
@@ -201,6 +238,11 @@ impl fmt::Display for HeadingError {
                 f,
                 "a type nests {depth} tuples or relations deep, \
                  more than the {MAX_TYPE_DEPTH} allowed"
+            ),
+            HeadingError::TooLarge { size } => write!(
+                f,
+                "a type of size {size}, counting nested types each time they \
+                 appear, is larger than the {MAX_TYPE_SIZE} allowed"
             ),
         }
     }
@@ -275,6 +317,62 @@ mod tests {
             err.to_string(),
             "a type nests 65 tuples or relations deep, more than the 64 allowed"
         );
+    }
+
+    #[test]
+    fn size_counts_each_attribute_every_time_it_appears() {
+        let pair = heading(&[("a", IntType::I8.into()), ("b", IntType::I8.into())]).unwrap();
+        assert_eq!(pair.size(), 5);
+        // Both attributes share `pair`'s type, and each counts it.
+        let r = Type::Relation(pair);
+        let twice = heading(&[("a", r.clone()), ("b", r)]).unwrap();
+        assert_eq!(twice.size(), 1 + 2 * (1 + 5));
+    }
+
+    #[test]
+    fn a_long_name_counts_every_time_it_appears() {
+        // One 64 KiB name, shared by both attributes of every level.
+        let long = Name::new("n".repeat(1 << 16));
+        assert_eq!(long.size(), 1025);
+        let one = Heading::new([(long.clone(), IntType::I8.into())]).unwrap();
+        assert_eq!(one.size(), 1 + 1025 + 1);
+        let mut h = one;
+        let mut levels = 0;
+        let err = loop {
+            let r = Type::Relation(h.clone());
+            let attrs = [
+                (long.clone(), r.clone()),
+                (Name::new(format!("{levels}")), r),
+            ];
+            match Heading::new(attrs) {
+                Ok(next) => h = next,
+                Err(e) => break e,
+            }
+            levels += 1;
+        };
+        // Charged per name, it stops after a handful of levels, not 13.
+        assert!(levels < 6, "{levels}");
+        assert!(matches!(err, HeadingError::TooLarge { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn doubling_a_heading_stops_at_the_size_limit() {
+        // Each level's `a` and `b` share the level below: 2^k growth, in
+        // k levels of depth, far inside the depth limit.
+        let mut h = Heading::empty();
+        let err = loop {
+            let r = Type::Relation(h.clone());
+            match heading(&[("a", r.clone()), ("b", r)]) {
+                Ok(next) => h = next,
+                Err(e) => break e,
+            }
+        };
+        assert!(h.size() <= MAX_TYPE_SIZE && h.depth() < 20);
+        let HeadingError::TooLarge { size } = err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(size, 1 + 2 * (1 + h.size()));
+        assert!(err.to_string().ends_with("larger than the 65536 allowed"));
     }
 
     #[test]

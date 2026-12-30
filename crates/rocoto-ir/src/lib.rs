@@ -19,13 +19,14 @@
 //! no other rocotodb crate, so any crate can use it.
 //!
 //! So far it holds [`Span`], [`Name`], the built-in scalar types and the
-//! tuple and relation types built from headings ([`types`]), and scalar
-//! values ([`values`]). Tuple and relation values, and the IR itself, come
-//! next; `ARCHITECTURE.md` describes the plan.
+//! tuple and relation types built from headings ([`types`]), and values of
+//! all of them ([`values`]). The IR itself comes next; `ARCHITECTURE.md`
+//! describes the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most crates need are re-exported here too.
 pub mod name;
+pub mod size;
 pub mod span;
 pub mod types;
 pub mod values;
@@ -33,4 +34,4 @@ pub mod values;
 pub use name::Name;
 pub use span::{MAX_SOURCE_LEN, Span};
 pub use types::{Heading, ScalarType, Type};
-pub use values::ScalarValue;
+pub use values::{Relation, ScalarValue, Tuple, Value};
