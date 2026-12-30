@@ -74,11 +74,13 @@ impl<E: Engine> Transaction<'_, E> {
     }
 }
 
-/// A commit failed. Nothing was committed.
+/// A commit failed. Every error but [`CommitError::Engine`] is found
+/// before anything is written, so nothing was committed.
 #[derive(Debug)]
 pub enum CommitError {
     /// Another transaction committed a write to a key this one wrote,
-    /// after this one began. Retrying it may succeed.
+    /// after this one began. Nothing was committed, and retrying may
+    /// succeed.
     Conflict,
     /// An earlier commit failed part way, so the store must be reopened
     /// before anything more is committed.
@@ -87,7 +89,10 @@ pub enum CommitError {
     OutOfTimestamps,
     /// A stored key is not what any write made.
     Corrupt(DecodeError),
-    /// The engine failed.
+    /// The engine failed, during the conflict check or the write. A
+    /// failed write's outcome is unknown: the engine may have kept the
+    /// whole batch, so after a reopen the commit may turn out to have
+    /// happened. Retrying could apply it twice.
     Engine(EngineError),
 }
 

@@ -413,7 +413,9 @@ carry their commit timestamps, and readers skip any newer than theirs,
 so a scan that sees later writes is harmless. Each engine also says how
 long a key and a value it can store, and a batch with a key that is
 empty or too long, or a value too long, is refused before the store
-sees it, since fjall panics on them. `Fjall` is the engine on disk, and `Memory`, a
+sees it, since fjall panics on them. One store writes to an engine at
+a time, since it numbers commits itself: a second writer could stamp
+versions at a timestamp a reader already reads at. `Fjall` is the engine on disk, and `Memory`, a
 `BTreeMap`, is for tests; both pass the same conformance property tests
 (`rocoto-storage/tests/engines.rs`). The transaction layer takes the
 engine as a type parameter, not `dyn Engine`, so it is compiled for the
@@ -442,11 +444,14 @@ write skew under snapshot isolation. Constraints are checked at commit
 (§12.3); step 2 is built once there are constraints. Nested
 transactions are savepoints, kept in the transaction's buffer (§11).
 
-A transaction's writes are held in memory until it commits. That keeps
-every version in the store committed, so readers need no commit log,
-at the cost of a large transaction's memory. Writes are checked as they
-are made, against the relvar's headings and the engine's limits, so a
-commit fails only on a conflict or the engine.
+A transaction's writes are held in memory until it commits, up to a
+limit of 256 MiB, encoded, by default. That keeps every version in the
+store committed, so readers need no commit log, at the cost of a large
+transaction's memory. Writes are checked as they are made, against the
+relvar's headings, the engine's limits and the transaction's, so a
+commit fails only on a conflict or the engine. Every failure but the
+engine's is found before anything is written; an engine that fails a
+write may have kept the batch, so that commit's outcome is unknown.
 
 The commit timestamp and the store's format version are kept under
 relvar 0, which the catalog never gives out, in keys of nine bytes,

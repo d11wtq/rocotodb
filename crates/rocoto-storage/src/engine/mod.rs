@@ -27,6 +27,9 @@
 //! 3. Apply a [`WriteBatch`] atomically: after a crash, all of it or none.
 //! 4. Make a batch durable before [`Engine::write`] returns.
 //!
+//! An engine is written to by one store at a time, which numbers its
+//! commits; nothing else may write to the same data while it is open.
+//!
 //! And what it need not do: snapshots, transactions or conflict checks.
 //! Versions carry their own commit timestamps, and readers skip any
 //! newer than their own, so a scan that sees writes made after it began

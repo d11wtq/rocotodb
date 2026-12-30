@@ -110,10 +110,10 @@ proptest! {
         let mut txs: Vec<Option<(Transaction<'_, Memory>, ModelTx)>> = vec![None, None, None];
         for (i, op) in schedule {
             let (tx, mtx) = txs[i].get_or_insert_with(|| {
-                let tx = store.begin();
-                let read_ts = tx.read_ts().0;
-                (tx, ModelTx { read_ts, writes: BTreeMap::new() })
+                let read_ts = model.states.len() as u64 - 1;
+                (store.begin(), ModelTx { read_ts, writes: BTreeMap::new() })
             });
+            prop_assert_eq!(tx.read_ts().0, mtx.read_ts);
             match op {
                 Op::Put(k, v) => {
                     tx.put(&layout, &int_tuple("k", k), int_tuple("v", v)).unwrap();
@@ -255,6 +255,8 @@ fn a_write_must_fit_its_relvar() {
 struct Flaky {
     inner: Memory,
     fail_scans: AtomicBool,
+    /// Fails only scans of every key, as opening an empty store does.
+    fail_full_scans: AtomicBool,
     fail_writes: AtomicBool,
     panic_writes: AtomicBool,
 }
@@ -270,7 +272,8 @@ impl Engine for Flaky {
     type Scan = vec::IntoIter<Result<(Vec<u8>, Vec<u8>), EngineError>>;
 
     fn scan(&self, from: &[u8], prefix: &[u8]) -> Self::Scan {
-        if self.fail_scans.load(Ordering::SeqCst) {
+        let full = prefix.is_empty() && self.fail_full_scans.load(Ordering::SeqCst);
+        if full || self.fail_scans.load(Ordering::SeqCst) {
             return vec![Err(failed())].into_iter();
         }
         self.inner.scan(from, prefix)
@@ -374,6 +377,10 @@ fn engine_failures_are_reported() {
     assert!(matches!(Store::open(engine), Err(OpenError::Engine(_))));
 
     let engine = Flaky::default();
+    engine.fail_full_scans.store(true, Ordering::SeqCst);
+    assert!(matches!(Store::open(engine), Err(OpenError::Engine(_))));
+
+    let engine = Flaky::default();
     engine.fail_writes.store(true, Ordering::SeqCst);
     assert!(matches!(Store::open(engine), Err(OpenError::Engine(_))));
 
@@ -408,4 +415,34 @@ fn a_commit_after_the_last_timestamp_is_refused() {
     tx.put(&layout(1), &int_tuple("k", 1), int_tuple("v", 1))
         .unwrap();
     assert!(matches!(tx.commit(), Err(CommitError::OutOfTimestamps)));
+}
+
+#[test]
+fn a_transaction_can_buffer_only_so_much() {
+    // Each write is a 17-byte key and a 10-byte value: 27 bytes.
+    let store = Store::open(Memory::new()).unwrap().with_write_limit(54);
+    let layout = layout(1);
+    let mut tx = store.begin();
+    let put = |tx: &mut Transaction<'_, Memory>, k, v| {
+        tx.put(&layout, &int_tuple("k", k), int_tuple("v", v))
+    };
+    put(&mut tx, 1, 1).unwrap();
+    put(&mut tx, 2, 2).unwrap();
+    // Writing a key again replaces what it buffered, so costs nothing more.
+    put(&mut tx, 2, 3).unwrap();
+    assert!(matches!(
+        put(&mut tx, 3, 3),
+        Err(WriteError::TooMuchWritten { limit: 54 })
+    ));
+    // A delete replaces the update with something smaller, an 18-byte
+    // write, but still leaves too little room for another 27.
+    tx.delete(&layout, &int_tuple("k", 2)).unwrap();
+    put(&mut tx, 3, 3).unwrap_err();
+    // What was refused was never buffered.
+    assert_eq!(
+        tx.get(&layout, &int_tuple("k", 1)).unwrap(),
+        Some(int_tuple("v", 1))
+    );
+    assert_eq!(tx.get(&layout, &int_tuple("k", 3)).unwrap(), None);
+    assert_eq!(tx.commit().unwrap(), Some(CommitTs(1)));
 }

@@ -57,8 +57,10 @@ pub(crate) fn last_commit_key() -> Vec<u8> {
 /// returns its last commit.
 pub(crate) fn open<E: Engine>(engine: &E) -> Result<CommitTs, OpenError> {
     let Some(format) = read(engine, &format_key())? else {
-        if engine.scan(&[], &[]).next().is_some() {
-            return Err(OpenError::NotAStore);
+        match engine.scan(&[], &[]).next() {
+            Some(Ok(_)) => return Err(OpenError::NotAStore),
+            Some(Err(e)) => return Err(OpenError::Engine(e)),
+            None => {}
         }
         let mut batch = WriteBatch::new();
         batch.put(format_key(), FORMAT_VERSION.to_be_bytes().to_vec());

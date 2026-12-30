@@ -33,7 +33,7 @@
 //! committed later, as Postgres does, keeps large transactions out of
 //! memory, but makes every reader ask whether each version it meets has
 //! committed. Here a transaction's writes are held in memory until it
-//! commits.
+//! commits, up to a limit ([`DEFAULT_WRITE_LIMIT`]).
 //!
 //! **A commit that fails part way stops all commits.** If the engine
 //! fails writing a batch, it may have kept some of it, perhaps not
@@ -49,7 +49,7 @@ pub mod transaction;
 
 pub use commit::CommitError;
 pub use meta::{FORMAT_VERSION, OpenError};
-pub use transaction::{Transaction, WriteError};
+pub use transaction::{DEFAULT_WRITE_LIMIT, Transaction, WriteError};
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,17 +65,31 @@ pub struct Store<E: Engine> {
     /// Held through each commit, so commits happen one at a time. True
     /// once a commit has failed part way, which stops all commits.
     commit_lock: Mutex<bool>,
+    /// The most a transaction may buffer, in encoded bytes.
+    write_limit: usize,
 }
 
 impl<E: Engine> Store<E> {
     /// Opens the store kept in `engine`, or makes one if `engine` is empty.
+    ///
+    /// The store must be the only writer to `engine` while it is open:
+    /// it numbers commits itself, so a second store, or anything else
+    /// writing to the same data, could stamp versions with a timestamp a
+    /// reader already reads at, and break its snapshot.
     pub fn open(engine: E) -> Result<Self, OpenError> {
         let last = meta::open(&engine)?;
         Ok(Store {
             engine,
             last_committed: AtomicU64::new(last.0),
             commit_lock: Mutex::new(false),
+            write_limit: DEFAULT_WRITE_LIMIT,
         })
+    }
+
+    /// Limits each transaction to buffering `bytes` of writes, encoded.
+    pub fn with_write_limit(mut self, bytes: usize) -> Self {
+        self.write_limit = bytes;
+        self
     }
 
     /// The engine, for snapshot reads.

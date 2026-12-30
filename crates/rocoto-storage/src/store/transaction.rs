@@ -14,8 +14,10 @@
 //! ```
 //!
 //! A write is checked when it is made, so a commit can't fail on what
-//! was written: each tuple must match its relvar's headings, and its key
-//! and value must fit in the engine. Whether a tuple is there to update
+//! was written: each tuple must match its relvar's headings, its key
+//! and value must fit in the engine, and the buffer must stay within the
+//! store's write limit. The limit counts each key and value as encoded,
+//! once per key however often it is written. Whether a tuple is there to update
 //! or delete is the layer above's to decide; a delete of a tuple that
 //! isn't there writes a tombstone that hides nothing.
 
@@ -31,12 +33,18 @@ use crate::engine::Engine;
 use crate::snapshot::{Layout, ReadError, get::seek, prefix_of};
 use crate::version::{CommitTs, KeyError, Version, encode_version, key_prefix};
 
+/// The most a transaction may buffer, in encoded bytes, unless the store
+/// says otherwise ([`Store::with_write_limit`]): 256 MiB.
+pub const DEFAULT_WRITE_LIMIT: usize = 256 << 20;
+
 /// A transaction on a [`Store`].
 pub struct Transaction<'s, E: Engine> {
     pub(super) store: &'s Store<E>,
     pub(super) read_ts: CommitTs,
     /// Each written tuple's version, by its key's prefix.
     pub(super) writes: BTreeMap<Vec<u8>, Write>,
+    /// The size of `writes`, as the write limit counts it.
+    buffered: usize,
 }
 
 /// One buffered write.
@@ -45,6 +53,8 @@ pub(super) struct Write {
     version: Version,
     /// `version`, encoded as it will be stored.
     pub(super) value: Vec<u8>,
+    /// The key's and the value's length, as the write limit counts it.
+    size: usize,
 }
 
 impl<'s, E: Engine> Transaction<'s, E> {
@@ -53,6 +63,7 @@ impl<'s, E: Engine> Transaction<'s, E> {
             store,
             read_ts,
             writes: BTreeMap::new(),
+            buffered: 0,
         }
     }
 
@@ -111,7 +122,20 @@ impl<'s, E: Engine> Transaction<'s, E> {
             let (len, max) = (value.len(), E::MAX_VALUE_LEN);
             return Err(WriteError::ValueTooLong { len, max });
         }
-        self.writes.insert(prefix, Write { version, value });
+        let size = prefix.len() + value.len();
+        let replaced = self.writes.get(&prefix).map_or(0, |w| w.size);
+        let buffered = self.buffered - replaced + size;
+        if buffered > self.store.write_limit {
+            let limit = self.store.write_limit;
+            return Err(WriteError::TooMuchWritten { limit });
+        }
+        self.buffered = buffered;
+        let write = Write {
+            version,
+            value,
+            size,
+        };
+        self.writes.insert(prefix, write);
         Ok(())
     }
 }
@@ -137,6 +161,11 @@ pub enum WriteError {
     },
     /// The relvar is the store's own.
     Reserved,
+    /// The write would take the transaction past the store's write limit.
+    TooMuchWritten {
+        /// The limit, in encoded bytes.
+        limit: usize,
+    },
 }
 
 impl fmt::Display for WriteError {
@@ -151,6 +180,10 @@ impl fmt::Display for WriteError {
                 "a tuple of {len} bytes is longer than the {max} that can be stored"
             ),
             WriteError::Reserved => f.write_str("relvar 0 is the store's own"),
+            WriteError::TooMuchWritten { limit } => write!(
+                f,
+                "a transaction can write at most {limit} bytes before it commits"
+            ),
         }
     }
 }
@@ -184,6 +217,10 @@ mod tests {
                 "a tuple of 9 bytes is longer than the 8 that can be stored",
             ),
             (WriteError::Reserved, "relvar 0 is the store's own"),
+            (
+                WriteError::TooMuchWritten { limit: 8 },
+                "a transaction can write at most 8 bytes before it commits",
+            ),
         ];
         for (e, want) in cases {
             assert_eq!(e.to_string(), want);
