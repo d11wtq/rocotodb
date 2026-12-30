@@ -25,8 +25,8 @@
 //! ```
 //!
 //! A tuple is read back as its key and the rest of its attributes, the
-//! two halves it is stored as. Only what is yielded is decoded: a skipped
-//! version is judged by its key's last eight bytes and its value's tag.
+//! two halves it is stored as. Only the version taken for each tuple is
+//! decoded: a skipped one is judged by its key's last eight bytes alone.
 //!
 //! What is stored is trusted no further than encodings are: a key or
 //! value that is not what some write made is a [`ReadError`], and a scan
@@ -62,6 +62,14 @@ pub struct Layout {
 /// A snapshot read failed.
 #[derive(Debug)]
 pub enum ReadError {
+    /// The key asked for has another heading than the relvar's key. Keys
+    /// are stored as values alone, so it could match another key's bytes.
+    WrongKey {
+        /// The relvar's key.
+        want: Heading,
+        /// The key asked for.
+        got: Heading,
+    },
     /// The key asked for has an attribute no key can hold.
     Key(KeyError),
     /// A stored key or value is not what any write made.
@@ -73,6 +81,9 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ReadError::WrongKey { want, got } => {
+                write!(f, "the key {got} is not of the relvar's key {want}")
+            }
             ReadError::Key(e) => e.fmt(f),
             ReadError::Corrupt(e) => write!(f, "a stored version is corrupt: {e}"),
             ReadError::Engine(e) => e.fmt(f),
@@ -118,6 +129,21 @@ mod tests {
         assert_eq!(
             key.to_string(),
             "a key of 9 bytes is longer than the 8 that can be stored"
+        );
+        let int = |name: &str| {
+            Heading::new([(
+                rocoto_ir::Name::new(name),
+                rocoto_ir::types::IntType::I64.into(),
+            )])
+            .unwrap()
+        };
+        let wrong = ReadError::WrongKey {
+            want: int("k"),
+            got: int("j"),
+        };
+        assert_eq!(
+            wrong.to_string(),
+            "the key { j: i64 } is not of the relvar's key { k: i64 }"
         );
         let engine = ReadError::Engine(EngineError::EmptyKey);
         assert_eq!(engine.to_string(), "a key can't be empty");

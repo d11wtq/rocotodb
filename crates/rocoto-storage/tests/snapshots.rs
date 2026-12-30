@@ -144,6 +144,39 @@ fn a_scan_refuses_a_key_with_bytes_after_its_attributes() {
 }
 
 #[test]
+fn a_scan_refuses_a_tombstone_whose_key_is_corrupt() {
+    // Sorts before, and would hide nothing from, the live version under
+    // the true key, which must not be yielded as current.
+    let mut bad = key_prefix(RelvarId(1), &int_tuple("k", 1)).unwrap();
+    bad.push(0);
+    bad.extend_from_slice(&(!2u64).to_be_bytes());
+    let good = version_key(RelvarId(1), &int_tuple("k", 1), CommitTs(1), usize::MAX).unwrap();
+    let engine = raw(&[(bad, encode_version(&Version::Deleted)), (good, live(1))]);
+    let layout = layout(1);
+    let mut tuples = scan(&engine, &layout, CommitTs(2));
+    assert_eq!(
+        corrupt(tuples.next().unwrap()),
+        DecodeError::TrailingBytes { count: 1 }
+    );
+    assert!(tuples.next().is_none());
+}
+
+#[test]
+fn a_get_refuses_a_key_of_another_heading() {
+    // u64 2^63 and i64 0 are stored as the same bytes.
+    let engine = raw(&[(
+        version_key(RelvarId(1), &int_tuple("k", 0), CommitTs(1), usize::MAX).unwrap(),
+        live(1),
+    )]);
+    let key = Tuple::from_pairs([(Name::new("k"), Value::from(IntValue::U64(1 << 63)))]).unwrap();
+    let found = get(&engine, &layout(1), &key, CommitTs(1));
+    assert!(
+        matches!(found, Err(ReadError::WrongKey { .. })),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn a_scan_refuses_a_value_no_write_made() {
     let key = version_key(RelvarId(1), &int_tuple("k", 1), CommitTs(1), usize::MAX).unwrap();
     let engine = raw(&[(key, vec![7])]);
@@ -182,6 +215,10 @@ fn a_get_of_a_key_too_long_to_store_finds_nothing() {
 #[test]
 fn a_get_of_a_key_no_key_can_hold_is_an_error() {
     let key = Tuple::from_pairs([(Name::new("r"), Relation::dum().into())]).unwrap();
-    let found = get(&Memory::new(), &layout(1), &key, CommitTs(1));
+    let layout = Layout {
+        key: key.heading().clone(),
+        ..layout(1)
+    };
+    let found = get(&Memory::new(), &layout, &key, CommitTs(1));
     assert!(matches!(found, Err(ReadError::Key(_))), "{found:?}");
 }

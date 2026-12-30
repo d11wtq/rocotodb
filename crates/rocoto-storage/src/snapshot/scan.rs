@@ -12,8 +12,9 @@
 //!   entry's prefix = current?   ─▶ an older version: skip
 //!   entry's ts > read_ts?       ─▶ too new: skip, an older one may follow
 //!   otherwise                   ─▶ this tuple's version: current = prefix
+//!                                    decode the key
 //!                                    tombstone ─▶ skip
-//!                                    live      ─▶ decode and yield
+//!                                    live      ─▶ decode the rest, yield
 //! ```
 
 use rocoto_ir::values::Tuple;
@@ -55,17 +56,19 @@ impl<E: Engine> Scan<'_, E> {
             return Ok(None);
         }
         self.current = Some(prefix.to_vec());
-        let rest = match decode_version(v, &self.layout.rest).map_err(ReadError::Corrupt)? {
-            Version::Deleted => return Ok(None),
-            Version::Live(rest) => rest,
-        };
+        // The key is checked even for a tombstone: a corrupt one would
+        // otherwise hide nothing, and the tuple's older live version would
+        // follow under its true prefix, as if current.
         let mut key_bytes = &prefix[8..];
         let key = decode_tuple(&self.layout.key, &mut key_bytes).map_err(ReadError::Corrupt)?;
         if !key_bytes.is_empty() {
             let count = key_bytes.len();
             return Err(ReadError::Corrupt(DecodeError::TrailingBytes { count }));
         }
-        Ok(Some((key, rest)))
+        match decode_version(v, &self.layout.rest).map_err(ReadError::Corrupt)? {
+            Version::Deleted => Ok(None),
+            Version::Live(rest) => Ok(Some((key, rest))),
+        }
     }
 }
 

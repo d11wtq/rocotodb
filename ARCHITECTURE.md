@@ -351,8 +351,8 @@ one seek to the tuple's key with `!read_ts`, and the first version from
 there. At 8 that is status 30, and at 10 the tombstone, so no tuple.
 A scan of a relvar is one pass over its prefix, taking each tuple's
 first version at or before `read_ts` and skipping its others, judged by
-the key's last eight bytes and the value's tag, so only what is yielded
-is decoded. A scan ends at its first corrupt entry, since going on
+the key's last eight bytes alone, so only the versions taken are
+decoded. A scan ends at its first corrupt entry, since going on
 could yield an older version of that tuple as if it were current.
 Versions are written only at commit, so none in the store is
 uncommitted, and no commit log is needed to decide visibility, unlike

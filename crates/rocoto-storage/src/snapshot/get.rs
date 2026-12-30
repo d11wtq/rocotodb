@@ -25,6 +25,12 @@ pub fn get<E: Engine>(
     key: &Tuple,
     read_ts: CommitTs,
 ) -> Result<Option<Tuple>, ReadError> {
+    if key.heading() != &layout.key {
+        return Err(ReadError::WrongKey {
+            want: layout.key.clone(),
+            got: key.heading().clone(),
+        });
+    }
     let prefix = key_prefix(layout.relvar, key).map_err(ReadError::Key)?;
     // The key encoded, so the only way left to fail is too long a key,
     // which can't be stored, so never was.
