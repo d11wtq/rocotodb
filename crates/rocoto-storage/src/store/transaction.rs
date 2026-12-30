@@ -49,8 +49,10 @@ pub struct Transaction<'s, E: Engine> {
 
 /// One buffered write.
 pub(super) struct Write {
+    /// The tuple's key.
+    pub(super) key: Tuple,
     /// What was written.
-    version: Version,
+    pub(super) version: Version,
     /// `version`, encoded as it will be stored.
     pub(super) value: Vec<u8>,
     /// The key's and the value's length, as the write limit counts it.
@@ -131,6 +133,7 @@ impl<'s, E: Engine> Transaction<'s, E> {
         }
         self.buffered = buffered;
         let write = Write {
+            key: key.clone(),
             version,
             value,
             size,
