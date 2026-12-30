@@ -14,8 +14,10 @@
 //!     keyspaces/versions/ ── sorted tables of version keys and values
 //! ```
 //!
-//! fjall stores a key's length as a `u16`, so keys are at most 65,535
-//! bytes. Its errors, and its byte and iterator types, are wrapped here,
+//! fjall stores a key's length as a `u16` and a value's as a `u32`, so
+//! keys are at most 65,535 bytes and values just under 4 GiB. It asserts
+//! both, and that keys aren't empty, so they are checked before a batch
+//! reaches it. Its errors, and its byte and iterator types, are wrapped here,
 //! so no fjall type is part of this crate's API.
 
 use std::path::Path;
@@ -43,6 +45,7 @@ impl Fjall {
 
 impl Engine for Fjall {
     const MAX_KEY_LEN: usize = u16::MAX as usize;
+    const MAX_VALUE_LEN: usize = u32::MAX as usize;
 
     type Bytes = FjallBytes;
     type Scan = FjallScan;
@@ -53,7 +56,7 @@ impl Engine for Fjall {
     }
 
     fn write(&self, batch: WriteBatch) -> Result<(), EngineError> {
-        batch.check(Self::MAX_KEY_LEN)?;
+        batch.check(Self::MAX_KEY_LEN, Self::MAX_VALUE_LEN)?;
         let mut b = self.db.batch().durability(Some(PersistMode::SyncAll));
         for (k, v) in batch.puts() {
             b.insert(&self.versions, k.as_slice(), v.as_slice());

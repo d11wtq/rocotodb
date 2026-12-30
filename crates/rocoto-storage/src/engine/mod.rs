@@ -32,12 +32,14 @@
 //! newer than their own, so a scan that sees writes made after it began
 //! is harmless.
 //!
-//! Each engine also says how long a key it can store
-//! ([`Engine::MAX_KEY_LEN`]), and refuses longer keys in a batch with
-//! [`EngineError::KeyTooLong`], writing nothing.
+//! Keys are never empty, and each engine says how long a key and a value
+//! it can store ([`Engine::MAX_KEY_LEN`], [`Engine::MAX_VALUE_LEN`]). A
+//! batch that breaks any of these is refused with an [`EngineError`]
+//! before any of it is written, rather than left to the store, which may
+//! panic on it.
 
-mod fjall;
-mod memory;
+pub mod fjall;
+pub mod memory;
 
 pub use self::fjall::{Fjall, FjallBytes, FjallScan};
 pub use self::memory::Memory;
@@ -48,8 +50,11 @@ use std::ops::Bound;
 
 /// An ordered, durable key-value store.
 pub trait Engine: Send + Sync {
-    /// The longest key the engine can store.
+    /// The longest key the engine can store. Keys are at least one byte.
     const MAX_KEY_LEN: usize;
+
+    /// The longest value the engine can store.
+    const MAX_VALUE_LEN: usize;
 
     /// The engine's own bytes, so reads need not copy.
     type Bytes: AsRef<[u8]>;
@@ -61,7 +66,9 @@ pub trait Engine: Send + Sync {
     /// in key order. A seek is the first of them.
     fn scan(&self, from: &[u8], prefix: &[u8]) -> Self::Scan;
 
-    /// Applies every write in `batch`, atomically and durably.
+    /// Applies every write in `batch`, atomically and durably. A batch
+    /// with an empty key, or a key or value longer than the engine can
+    /// store, is refused, and nothing in it is written.
     fn write(&self, batch: WriteBatch) -> Result<(), EngineError>;
 }
 
@@ -88,12 +95,27 @@ impl WriteBatch {
         &self.puts
     }
 
-    /// Refuses the batch if any key is longer than `max`.
-    fn check(&self, max: usize) -> Result<(), EngineError> {
-        match self.puts.iter().find(|(k, _)| k.len() > max) {
-            Some((k, _)) => Err(EngineError::KeyTooLong { len: k.len(), max }),
-            None => Ok(()),
+    /// Refuses the batch unless every key is one to `max_key` bytes, and
+    /// every value at most `max_value`.
+    fn check(&self, max_key: usize, max_value: usize) -> Result<(), EngineError> {
+        for (k, v) in &self.puts {
+            if k.is_empty() {
+                return Err(EngineError::EmptyKey);
+            }
+            if k.len() > max_key {
+                return Err(EngineError::KeyTooLong {
+                    len: k.len(),
+                    max: max_key,
+                });
+            }
+            if v.len() > max_value {
+                return Err(EngineError::ValueTooLong {
+                    len: v.len(),
+                    max: max_value,
+                });
+            }
         }
+        Ok(())
     }
 }
 
@@ -135,8 +157,17 @@ fn prefix_end(prefix: &[u8]) -> Option<Vec<u8>> {
 /// The engine could not do what was asked.
 #[derive(Debug)]
 pub enum EngineError {
+    /// A key in a batch is empty.
+    EmptyKey,
     /// A key in a batch is longer than the engine can store.
     KeyTooLong {
+        /// Its length in bytes.
+        len: usize,
+        /// The longest the engine can store.
+        max: usize,
+    },
+    /// A value in a batch is longer than the engine can store.
+    ValueTooLong {
         /// Its length in bytes.
         len: usize,
         /// The longest the engine can store.
@@ -149,6 +180,13 @@ pub enum EngineError {
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            EngineError::EmptyKey => f.write_str("a key can't be empty"),
+            EngineError::ValueTooLong { len, max } => {
+                write!(
+                    f,
+                    "a value of {len} bytes is longer than the {max} that can be stored"
+                )
+            }
             EngineError::KeyTooLong { len, max } => {
                 write!(
                     f,
@@ -163,7 +201,9 @@ impl fmt::Display for EngineError {
 impl Error for EngineError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            EngineError::KeyTooLong { .. } => None,
+            EngineError::EmptyKey
+            | EngineError::KeyTooLong { .. }
+            | EngineError::ValueTooLong { .. } => None,
             EngineError::Failed(e) => Some(e.as_ref()),
         }
     }
@@ -200,7 +240,34 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_is_checked_put_by_put() {
+        let batch = |k: &[u8], v: &[u8]| {
+            let mut b = WriteBatch::new();
+            b.put(b"ok".to_vec(), vec![]);
+            b.put(k.to_vec(), v.to_vec());
+            b.check(3, 2)
+        };
+        assert!(batch(b"abc", b"xy").is_ok());
+        assert!(matches!(batch(b"", b""), Err(EngineError::EmptyKey)));
+        assert!(matches!(
+            batch(b"abcd", b""),
+            Err(EngineError::KeyTooLong { len: 4, max: 3 })
+        ));
+        assert!(matches!(
+            batch(b"a", b"xyz"),
+            Err(EngineError::ValueTooLong { len: 3, max: 2 })
+        ));
+    }
+
+    #[test]
     fn errors_say_what_went_wrong() {
+        assert_eq!(EngineError::EmptyKey.to_string(), "a key can't be empty");
+        let value = EngineError::ValueTooLong { len: 9, max: 8 };
+        assert_eq!(
+            value.to_string(),
+            "a value of 9 bytes is longer than the 8 that can be stored"
+        );
+        assert!(value.source().is_none());
         let long = EngineError::KeyTooLong { len: 9, max: 8 };
         assert_eq!(
             long.to_string(),

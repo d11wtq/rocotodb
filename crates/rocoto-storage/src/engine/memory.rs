@@ -31,6 +31,8 @@ impl Memory {
 impl Engine for Memory {
     /// No limit but memory.
     const MAX_KEY_LEN: usize = usize::MAX;
+    /// No limit but memory.
+    const MAX_VALUE_LEN: usize = usize::MAX;
 
     type Bytes = Vec<u8>;
     type Scan = vec::IntoIter<Result<(Vec<u8>, Vec<u8>), EngineError>>;
@@ -50,7 +52,7 @@ impl Engine for Memory {
     }
 
     fn write(&self, batch: WriteBatch) -> Result<(), EngineError> {
-        batch.check(Self::MAX_KEY_LEN)?;
+        batch.check(Self::MAX_KEY_LEN, Self::MAX_VALUE_LEN)?;
         let mut map = self.map.write().unwrap_or_else(PoisonError::into_inner);
         map.extend(batch.puts);
         Ok(())

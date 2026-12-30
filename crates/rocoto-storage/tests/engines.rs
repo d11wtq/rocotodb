@@ -125,7 +125,12 @@ fn fjall_stores_the_longest_key_and_refuses_a_batch_with_a_longer_one() {
     let mut fits = WriteBatch::new();
     fits.put(longest.clone(), b"v".to_vec());
     engine.write(fits).unwrap();
-    assert_eq!(engine.scan(&longest, &longest).count(), 1);
+    let got: Vec<_> = engine
+        .scan(&longest, &longest)
+        .map(|e| e.map(|(k, v)| (k.as_ref().to_vec(), v.as_ref().to_vec())))
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(got, [(longest, b"v".to_vec())]);
 
     let mut too_long = WriteBatch::new();
     too_long.put(b"a".to_vec(), b"v".to_vec());
@@ -143,6 +148,21 @@ fn fjall_stores_the_longest_key_and_refuses_a_batch_with_a_longer_one() {
     );
     // Nothing in the batch was written, not even the short key.
     assert_eq!(engine.scan(b"a", b"a").count(), 0);
+}
+
+/// Writes a good key and an empty one in one batch.
+fn refuses_an_empty_key<E: Engine>(engine: &E) {
+    let mut batch = WriteBatch::new();
+    batch.put(b"a".to_vec(), b"v".to_vec());
+    batch.put(vec![], b"v".to_vec());
+    assert!(matches!(engine.write(batch), Err(EngineError::EmptyKey)));
+    assert_eq!(engine.scan(b"", b"").count(), 0);
+}
+
+#[test]
+fn neither_engine_takes_an_empty_key() {
+    refuses_an_empty_key(&Memory::new());
+    refuses_an_empty_key(&open_fjall().1);
 }
 
 #[test]

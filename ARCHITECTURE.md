@@ -400,7 +400,9 @@ asks only that the store:
 It need not offer snapshots, transactions or conflict checks: versions
 carry their commit timestamps, and readers skip any newer than theirs,
 so a scan that sees later writes is harmless. Each engine also says how
-long a key it can store. `Fjall` is the engine on disk, and `Memory`, a
+long a key and a value it can store, and a batch with a key that is
+empty or too long, or a value too long, is refused before the store
+sees it, since fjall panics on them. `Fjall` is the engine on disk, and `Memory`, a
 `BTreeMap`, is for tests; both pass the same conformance property tests
 (`rocoto-storage/tests/engines.rs`). The transaction layer takes the
 engine as a type parameter, not `dyn Engine`, so it is compiled for the
