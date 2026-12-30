@@ -42,10 +42,11 @@ pub use scan::{Scan, scan};
 use std::fmt;
 
 use rocoto_ir::types::Heading;
+use rocoto_ir::values::Tuple;
 
 use crate::encoding::DecodeError;
 use crate::engine::EngineError;
-use crate::version::{KeyError, RelvarId};
+use crate::version::{KeyError, RelvarId, key_prefix};
 
 /// How a relvar's tuples are stored: its id, and its attributes split
 /// into its key and the rest. The catalog will hold these.
@@ -92,6 +93,31 @@ impl fmt::Display for ReadError {
 }
 
 impl std::error::Error for ReadError {}
+
+/// The prefix of the versions of the tuple with `key`: refused unless
+/// `key` has the relvar's key heading, since keys are stored as values
+/// alone and one of another heading could match another key's bytes.
+pub(crate) fn prefix_of(layout: &Layout, key: &Tuple) -> Result<Vec<u8>, ReadError> {
+    if key.heading() != &layout.key {
+        return Err(ReadError::WrongKey {
+            want: layout.key.clone(),
+            got: key.heading().clone(),
+        });
+    }
+    key_prefix(layout.relvar, key).map_err(ReadError::Key)
+}
+
+/// The commit timestamp of `key`, a version found under `prefix`. Keys of
+/// one type are prefix-free, so what follows the prefix can only be a
+/// timestamp, of eight bytes.
+pub(crate) fn version_ts(key: &[u8], prefix: &[u8]) -> Result<u64, DecodeError> {
+    let want = prefix.len() + 8;
+    match key.len() {
+        len if len < want => Err(DecodeError::UnexpectedEnd),
+        len if len > want => Err(DecodeError::TrailingBytes { count: len - want }),
+        _ => split_key(key).map(|(_, ts)| ts),
+    }
+}
 
 /// Splits a stored key into the tuple's prefix and its commit timestamp,
 /// which is the last eight bytes, flipped.

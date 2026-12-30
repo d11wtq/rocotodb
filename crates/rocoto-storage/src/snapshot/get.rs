@@ -13,10 +13,9 @@
 
 use rocoto_ir::values::Tuple;
 
-use super::{Layout, ReadError};
-use crate::encoding::DecodeError;
+use super::{Layout, ReadError, prefix_of, version_ts};
 use crate::engine::Engine;
-use crate::version::{CommitTs, Version, decode_version, key_prefix, version_key};
+use crate::version::{CommitTs, Version, decode_version};
 
 /// The rest of the tuple with this key, as of `read_ts`, if there is one.
 pub fn get<E: Engine>(
@@ -25,33 +24,29 @@ pub fn get<E: Engine>(
     key: &Tuple,
     read_ts: CommitTs,
 ) -> Result<Option<Tuple>, ReadError> {
-    if key.heading() != &layout.key {
-        return Err(ReadError::WrongKey {
-            want: layout.key.clone(),
-            got: key.heading().clone(),
-        });
-    }
-    let prefix = key_prefix(layout.relvar, key).map_err(ReadError::Key)?;
-    // The key encoded, so the only way left to fail is too long a key,
-    // which can't be stored, so never was.
-    let Ok(seek) = version_key(layout.relvar, key, read_ts, E::MAX_KEY_LEN) else {
+    let prefix = prefix_of(layout, key)?;
+    seek(engine, layout, &prefix, read_ts)
+}
+
+/// [`get`], given the key's prefix, from [`prefix_of`].
+pub(crate) fn seek<E: Engine>(
+    engine: &E,
+    layout: &Layout,
+    prefix: &[u8],
+    read_ts: CommitTs,
+) -> Result<Option<Tuple>, ReadError> {
+    // A key too long to store never was.
+    let want = prefix.len() + 8;
+    if want > E::MAX_KEY_LEN {
         return Ok(None);
-    };
-    let Some(entry) = engine.scan(&seek, &prefix).next() else {
+    }
+    let mut from = prefix.to_vec();
+    from.extend_from_slice(&(!read_ts.0).to_be_bytes());
+    let Some(entry) = engine.scan(&from, prefix).next() else {
         return Ok(None);
     };
     let (k, v) = entry.map_err(ReadError::Engine)?;
-    // Keys of one type are prefix-free, so what follows the prefix can
-    // only be a timestamp, of eight bytes.
-    let want = prefix.len() + 8;
-    match k.as_ref().len() {
-        len if len < want => return Err(ReadError::Corrupt(DecodeError::UnexpectedEnd)),
-        len if len > want => {
-            let count = len - want;
-            return Err(ReadError::Corrupt(DecodeError::TrailingBytes { count }));
-        }
-        _ => {}
-    }
+    version_ts(k.as_ref(), prefix).map_err(ReadError::Corrupt)?;
     match decode_version(v.as_ref(), &layout.rest).map_err(ReadError::Corrupt)? {
         Version::Deleted => Ok(None),
         Version::Live(rest) => Ok(Some(rest)),
