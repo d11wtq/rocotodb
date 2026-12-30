@@ -45,8 +45,8 @@ pub struct Transaction<'s, E: Engine> {
     pub(super) read_ts: CommitTs,
     /// Each written tuple's version, by its key's prefix.
     pub(super) writes: BTreeMap<Vec<u8>, Write>,
-    /// The size of `writes` and of the writes `undo` holds, as the
-    /// write limit counts it.
+    /// The size of `writes`, of the writes `undo` holds and of the open
+    /// savepoints' marks, as the write limit counts it.
     pub(super) buffered: usize,
     /// While a savepoint is open, what each write replaced, oldest first:
     /// the key's prefix, and its earlier write, if it had one.
@@ -197,7 +197,8 @@ pub enum WriteError {
     },
     /// The relvar is the store's own.
     Reserved,
-    /// The write would take the transaction past the store's write limit.
+    /// The write, or the savepoint, would take the transaction past the
+    /// store's write limit.
     TooMuchWritten {
         /// The limit, in encoded bytes.
         limit: usize,

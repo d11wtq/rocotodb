@@ -31,6 +31,11 @@
 //! is a token from another transaction: ids come from one counter for
 //! the whole process, so no two savepoints ever share one.
 //!
+//! An open savepoint is memory the transaction holds, so its mark counts
+//! toward the write limit too, and a savepoint that would take the
+//! transaction past it is refused: else a loop of savepoints, with no
+//! writes, could grow a transaction without bound.
+//!
 //! The alternative, copying the buffer at each savepoint, costs a copy
 //! of every write per savepoint, where the log costs one entry per
 //! write made while a savepoint is open.
@@ -39,6 +44,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Transaction;
+use super::transaction::{Mark, WriteError};
 use crate::engine::Engine;
 
 /// An open savepoint of a transaction, from [`Transaction::savepoint`].
@@ -50,15 +56,31 @@ pub struct Savepoint(u64);
 /// savepoint does not run out.
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+/// What an open savepoint costs toward the write limit: its mark.
+pub const SAVEPOINT_SIZE: usize = std::mem::size_of::<Mark>();
+
 impl<E: Engine> Transaction<'_, E> {
-    /// Begins a savepoint, nested inside any that are open.
-    pub fn savepoint(&mut self) -> Savepoint {
+    /// Begins a savepoint, nested inside any that are open. Refused if
+    /// its mark would take the transaction past the write limit.
+    pub fn savepoint(&mut self) -> Result<Savepoint, WriteError> {
+        let buffered = self.buffered + SAVEPOINT_SIZE;
+        if buffered > self.store.write_limit {
+            let limit = self.store.write_limit;
+            return Err(WriteError::TooMuchWritten { limit });
+        }
+        self.buffered = buffered;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        self.savepoints.push(super::transaction::Mark {
+        self.savepoints.push(Mark {
             id,
             undo_len: self.undo.len(),
         });
-        Savepoint(id)
+        Ok(Savepoint(id))
+    }
+
+    /// Ends the savepoints from `at` on, freeing their marks.
+    fn end_from(&mut self, at: usize) {
+        self.buffered -= (self.savepoints.len() - at) * SAVEPOINT_SIZE;
+        self.savepoints.truncate(at);
     }
 
     /// Undoes every write since `savepoint` began, and ends it and every
@@ -66,7 +88,7 @@ impl<E: Engine> Transaction<'_, E> {
     pub fn rollback_to(&mut self, savepoint: Savepoint) -> Result<(), SavepointEnded> {
         let at = self.position(savepoint)?;
         let undo_len = self.savepoints[at].undo_len;
-        self.savepoints.truncate(at);
+        self.end_from(at);
         for (prefix, replaced) in self.undo.drain(undo_len..).rev() {
             let undone = match replaced {
                 Some(write) => self.writes.insert(prefix, write),
@@ -82,7 +104,7 @@ impl<E: Engine> Transaction<'_, E> {
     /// writes.
     pub fn release(&mut self, savepoint: Savepoint) -> Result<(), SavepointEnded> {
         let at = self.position(savepoint)?;
-        self.savepoints.truncate(at);
+        self.end_from(at);
         if self.savepoints.is_empty() {
             for (_, replaced) in self.undo.drain(..) {
                 self.buffered -= replaced.map_or(0, |w| w.size);

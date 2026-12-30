@@ -53,7 +53,7 @@ pub mod transaction;
 
 pub use commit::CommitError;
 pub use meta::{FORMAT_VERSION, OpenError};
-pub use savepoint::{Savepoint, SavepointEnded};
+pub use savepoint::{SAVEPOINT_SIZE, Savepoint, SavepointEnded};
 pub use scan::TransactionScan;
 pub use transaction::{DEFAULT_WRITE_LIMIT, Transaction, WriteError};
 

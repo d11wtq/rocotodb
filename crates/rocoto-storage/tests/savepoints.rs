@@ -12,7 +12,7 @@ use rocoto_ir::types::{Heading, IntType};
 use rocoto_ir::values::{IntValue, Tuple, Value};
 use rocoto_storage::engine::Memory;
 use rocoto_storage::snapshot::{Layout, scan};
-use rocoto_storage::store::{SavepointEnded, Store, WriteError};
+use rocoto_storage::store::{SAVEPOINT_SIZE, SavepointEnded, Store, WriteError};
 use rocoto_storage::version::{RelvarId, Version, encode_version, key_prefix};
 
 fn int_tuple(name: &str, n: i64) -> Tuple {
@@ -101,7 +101,7 @@ proptest! {
                 }
                 Op::Savepoint => {
                     open.push((tokens.len(), writes.clone()));
-                    tokens.push(tx.savepoint());
+                    tokens.push(tx.savepoint().unwrap());
                 }
                 Op::Rollback(n) | Op::Release(n) if tokens.is_empty() => {
                     let _ = n;
@@ -176,20 +176,22 @@ proptest! {
 
 #[test]
 fn what_a_savepoint_keeps_to_undo_to_counts_toward_the_limit() {
-    // Each write of a key here is 25 bytes, as encoded.
-    let store = Store::open(Memory::new()).unwrap().with_write_limit(50);
+    // Each write of a key here is 25 bytes, as encoded, and the
+    // savepoint's mark is the rest of the limit.
+    let limit = 50 + SAVEPOINT_SIZE;
+    let store = Store::open(Memory::new()).unwrap().with_write_limit(limit);
     let layout = layout();
     let mut tx = store.begin();
     let put = |tx: &mut rocoto_storage::store::Transaction<'_, Memory>, v| {
         tx.put(&layout, &int_tuple("k", 1), int_tuple("v", v))
     };
     put(&mut tx, 1).unwrap();
-    let sp = tx.savepoint();
+    let sp = tx.savepoint().unwrap();
     // The first write is kept to undo to, so the second costs 25 more.
     put(&mut tx, 2).unwrap();
     assert!(matches!(
         put(&mut tx, 3),
-        Err(WriteError::TooMuchWritten { limit: 50 })
+        Err(WriteError::TooMuchWritten { limit: l }) if l == limit
     ));
     // Released, with none left open, what was kept is freed.
     tx.release(sp).unwrap();
@@ -204,9 +206,9 @@ fn a_savepoint_of_another_transaction_is_refused() {
     // Each transaction's first savepoint: were ids counted per
     // transaction, these would be the same token.
     let mut a = store.begin();
-    let foreign = a.savepoint();
+    let foreign = a.savepoint().unwrap();
     let mut b = store.begin();
-    let own = b.savepoint();
+    let own = b.savepoint().unwrap();
     b.put(&layout, &int_tuple("k", 1), int_tuple("v", 1))
         .unwrap();
     assert_eq!(b.rollback_to(foreign), Err(SavepointEnded));
@@ -218,4 +220,32 @@ fn a_savepoint_of_another_transaction_is_refused() {
     );
     b.rollback_to(own).unwrap();
     assert_eq!(b.get(&layout, &int_tuple("k", 1)).unwrap(), None);
+}
+
+#[test]
+fn an_open_savepoint_counts_toward_the_limit() {
+    let refused = |r| matches!(r, Err(WriteError::TooMuchWritten { .. }));
+    // With no room, not even an empty savepoint can begin.
+    let store = Store::open(Memory::new()).unwrap().with_write_limit(0);
+    let mut tx = store.begin();
+    assert!(refused(tx.savepoint()));
+    assert_eq!(tx.buffered(), 0);
+
+    let store = Store::open(Memory::new())
+        .unwrap()
+        .with_write_limit(2 * SAVEPOINT_SIZE);
+    let mut tx = store.begin();
+    let outer = tx.savepoint().unwrap();
+    let inner = tx.savepoint().unwrap();
+    assert!(refused(tx.savepoint()));
+    // Ending a savepoint frees its mark: an inner release as well as
+    // the last.
+    tx.release(inner).unwrap();
+    assert_eq!(tx.buffered(), SAVEPOINT_SIZE);
+    let inner = tx.savepoint().unwrap();
+    tx.rollback_to(outer).unwrap();
+    assert_eq!(tx.buffered(), 0);
+    assert_eq!(tx.release(inner), Err(SavepointEnded));
+    tx.savepoint().unwrap();
+    tx.savepoint().unwrap();
 }

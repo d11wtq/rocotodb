@@ -446,7 +446,9 @@ While one is open, each write logs what it replaced in the buffer, and
 a rollback replays the log backwards to the savepoint's mark. Releasing
 a savepoint, as committing a nested transaction does, keeps the log
 while an enclosing savepoint might still roll back past it. What the
-log keeps counts toward the write limit.
+log keeps counts toward the write limit, and so does each open
+savepoint's mark, so savepoints with no writes can't grow a transaction
+without bound either.
 
 A transaction's writes are held in memory until it commits, up to a
 limit of 256 MiB, encoded, by default. That keeps every version in the
