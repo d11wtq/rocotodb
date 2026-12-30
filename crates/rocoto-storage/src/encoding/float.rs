@@ -14,8 +14,8 @@
 //!   positive (sign bit 0):   set the sign bit       ─▶ above every negative
 //!   negative (sign bit 1):   flip every bit         ─▶ larger magnitude, lower
 //!
-//!   -inf  <  -1.0  <  -0.5  <  0.0  <  0.5  <  1.0  <  +inf      as numbers
-//!   007f… <  40… <    401f… <  80…  <  bfe… <  bff… <  fff…      as bytes (f64)
+//!   -inf   <  -1.0   <  -0.5   <  0.0    <  0.5    <  1.0    <  +inf     as numbers
+//!   000f…  <  400f…  <  401f…  <  8000…  <  bfe0…  <  bff0…  <  fff0…    as f64 bytes
 //! ```
 //!
 //! NaN and `-0.0` are never values (§4), so the bit patterns they would
