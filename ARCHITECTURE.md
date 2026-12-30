@@ -75,7 +75,7 @@ reads of committed tuples: one by its key, with a seek, and a whole
 relvar, with one pass that skips versions too new or too old. The
 store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
-with a check for write conflicts. Savepoints come next.
+with a check for write conflicts, and savepoints inside them.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -442,6 +442,13 @@ a key fails. Step 2 is what keeps database constraints true despite
 write skew under snapshot isolation. Constraints are checked at commit
 (§12.3); step 2 is built once there are constraints. Nested
 transactions are savepoints, kept in the transaction's buffer (§11).
+While one is open, each write logs what it replaced in the buffer, and
+a rollback replays the log backwards to the savepoint's mark. Releasing
+a savepoint, as committing a nested transaction does, keeps the log
+while an enclosing savepoint might still roll back past it. What the
+log keeps counts toward the write limit, and so does each open
+savepoint's mark, so savepoints with no writes can't grow a transaction
+without bound either.
 
 A transaction's writes are held in memory until it commits, up to a
 limit of 256 MiB, encoded, by default. That keeps every version in the

@@ -11,6 +11,7 @@
 //!   begin       read_ts = last_committed                       (no lock)
 //!   get, scan   lay the buffer over the snapshot at read_ts ([`scan`])
 //!   put, delete go to the buffer
+//!   savepoint   marks the buffer, to roll back to ([`savepoint`])
 //!   commit      under the commit lock:
 //!     1. conflict?  a written key has a version newer than read_ts
 //!                   ─▶ CommitError::Conflict, nothing written
@@ -46,11 +47,13 @@
 
 pub mod commit;
 pub mod meta;
+pub mod savepoint;
 pub mod scan;
 pub mod transaction;
 
 pub use commit::CommitError;
 pub use meta::{FORMAT_VERSION, OpenError};
+pub use savepoint::{SAVEPOINT_SIZE, Savepoint, SavepointEnded};
 pub use scan::TransactionScan;
 pub use transaction::{DEFAULT_WRITE_LIMIT, Transaction, WriteError};
 
