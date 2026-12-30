@@ -41,7 +41,7 @@
 pub mod key;
 pub mod value;
 
-pub use key::{KeyError, MAX_KEY_LEN, decode_version_key, key_prefix, relvar_prefix, version_key};
+pub use key::{KeyError, decode_version_key, key_prefix, relvar_prefix, version_key};
 pub use value::{Version, decode_version, encode_version};
 
 /// The id of a relvar: the first 8 bytes of every key of its tuples.

@@ -19,10 +19,15 @@ yanked = "deny"
 # Add one only after checking that it is: copyleft licenses such as the
 # GPL are not.
 allow = [
+  # BSD with no conditions at all (varint-rs, under fjall).
+  "0BSD",
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  # The Boost Software License, not the Business Source License
+  # (xxhash-rust, under fjall).
+  "BSL-1.0",
   "ISC",
   "MIT",
   "Unicode-3.0",

@@ -69,7 +69,8 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 
 And in `rocoto-storage`, the order-preserving key encoding of every
 keyable value, with its strict decoder, the stored encoding of the rest,
-and the keys and values of versions.
+and the keys and values of versions. The `Engine` trait that the store
+sits behind, with `Fjall` on disk and `Memory` for tests.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -322,8 +323,9 @@ run(n, start, buffers...) -> row     one call per Arrow batch
 
 ## Storage and MVCC
 
-fjall is a plain ordered key-value store here; its own transactions are
-not used. One keyspace holds every version of every tuple:
+fjall is a plain ordered key-value store here, behind a trait (see
+"Engines" below); its own transactions are not used. One keyspace holds
+every version of every tuple:
 
 ```text
 key   = relvar id: u64 BE │ the key's values, encoded │ !commit_ts: u64 BE
@@ -369,8 +371,9 @@ value order, and no key is a prefix of another:
   Given the tag, the rest is a fixed sequence of types, so the key stays
   prefix-free and sorts in the derived order.
 
-Keys are limited to 65,535 bytes, since fjall stores a key's length as a
-`u16`, and a longer one is an error.
+Keys are limited by the engine: 65,535 bytes for fjall, which stores a
+key's length as a `u16`. A longer one is an error, when a key is made
+and again when a batch is written.
 
 Attributes outside the key use the same encodings, and add one for
 relation-valued attributes, which keys can't hold: the count of tuples,
@@ -383,6 +386,27 @@ encodes to. Anything else, such as a bad escape or the bits of NaN, is
 an error rather than a panic, and every value has exactly one encoding.
 Property tests check order, prefix-freedom, round trips and that rule
 for every keyable type (`rocoto-storage/tests/key_encoding.rs`).
+
+**Engines.** fjall is the dependency most at risk of being abandoned,
+so it is kept replaceable, by RocksDB for instance. Everything above is
+written against the `Engine` trait (`rocoto-storage/src/engine`), which
+asks only that the store:
+
+1. orders keys by their bytes;
+2. scans forward from a key, within a prefix;
+3. applies a batch of writes atomically, all or nothing after a crash;
+4. makes a batch durable before acknowledging it.
+
+It need not offer snapshots, transactions or conflict checks: versions
+carry their commit timestamps, and readers skip any newer than theirs,
+so a scan that sees later writes is harmless. Each engine also says how
+long a key it can store. `Fjall` is the engine on disk, and `Memory`, a
+`BTreeMap`, is for tests; both pass the same conformance property tests
+(`rocoto-storage/tests/engines.rs`). The transaction layer takes the
+engine as a type parameter, not `dyn Engine`, so it is compiled for the
+one engine it runs on, and the trait costs nothing at run time. Because
+the stored bytes are our format, not the engine's, moving to another
+engine would copy keys and values across unchanged.
 
 **Transactions** use snapshot isolation to begin with. A transaction
 reads at `read_ts`, the last commit when it began. Its writes are
