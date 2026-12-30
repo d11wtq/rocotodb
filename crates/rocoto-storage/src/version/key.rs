@@ -69,11 +69,18 @@ pub fn version_key(relvar: RelvarId, key: &Tuple, ts: CommitTs) -> Result<Vec<u8
 }
 
 /// Reads a version key back: its relvar, the tuple key (of `key_heading`)
-/// and the commit timestamp.
+/// and the commit timestamp. Like [`version_key`], it refuses a key longer
+/// than [`MAX_KEY_LEN`], so the two accept exactly the same keys.
 pub fn decode_version_key(
     bytes: &[u8],
     key_heading: &Heading,
 ) -> Result<(RelvarId, Tuple, CommitTs), DecodeError> {
+    if bytes.len() > MAX_KEY_LEN {
+        return Err(DecodeError::TooLong {
+            len: bytes.len(),
+            max: MAX_KEY_LEN,
+        });
+    }
     let mut input = bytes;
     let relvar = RelvarId(u64::from_be_bytes(take8(&mut input)?));
     let key = decode_tuple(key_heading, &mut input)?;
@@ -138,6 +145,25 @@ mod tests {
         );
         let long = str_key("x".repeat(MAX_KEY_LEN - 17));
         let err = version_key(RelvarId(1), &long, CommitTs(1)).unwrap_err();
+        let heading = fits.heading().clone();
+
+        // Decoding agrees at the boundary: what can be written reads back,
+        // and the same bytes one character longer are refused.
+        let bytes = version_key(RelvarId(1), &fits, CommitTs(1)).unwrap();
+        assert_eq!(
+            decode_version_key(&bytes, &heading),
+            Ok((RelvarId(1), fits, CommitTs(1)))
+        );
+        let mut over = bytes.clone();
+        over.insert(8, b'x');
+        assert_eq!(
+            decode_version_key(&over, &heading),
+            Err(DecodeError::TooLong {
+                len: MAX_KEY_LEN + 1,
+                max: MAX_KEY_LEN
+            })
+        );
+
         assert_eq!(
             err,
             KeyError::TooLong {
