@@ -42,7 +42,8 @@
 //! level while its memory barely grows. Thirty levels are well inside
 //! the depth limit, yet hashing one would take billions of steps. So
 //! every heading also records its *size*, the work a walk over it does:
-//! 1, plus for each attribute 1 and its type's size, where a scalar
+//! 1, plus for each attribute its name's size ([`crate::size`]: 1 for
+//! a short name) and its type's size, where a scalar
 //! type's is 1. `Heading::new` refuses one larger than [`MAX_TYPE_SIZE`].
 //!
 //! Every way to make a nested type goes through `Heading::new`, so both
@@ -119,7 +120,8 @@ impl Heading {
             return Err(HeadingError::TooDeep { depth });
         }
         let size = attributes.iter().fold(1u64, |sum, a| {
-            sum.saturating_add(1).saturating_add(a.ty.size())
+            sum.saturating_add(a.name.size())
+                .saturating_add(a.ty.size())
         });
         if size > MAX_TYPE_SIZE {
             return Err(HeadingError::TooLarge { size });
@@ -145,8 +147,8 @@ impl Heading {
         self.depth
     }
 
-    /// The work a walk over it does: 1, plus for each attribute 1 and its
-    /// type's size.
+    /// The work a walk over it does: 1, plus for each attribute its name's
+    /// size and its type's.
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -325,6 +327,32 @@ mod tests {
         let r = Type::Relation(pair);
         let twice = heading(&[("a", r.clone()), ("b", r)]).unwrap();
         assert_eq!(twice.size(), 1 + 2 * (1 + 5));
+    }
+
+    #[test]
+    fn a_long_name_counts_every_time_it_appears() {
+        // One 64 KiB name, shared by both attributes of every level.
+        let long = Name::new("n".repeat(1 << 16));
+        assert_eq!(long.size(), 1025);
+        let one = Heading::new([(long.clone(), IntType::I8.into())]).unwrap();
+        assert_eq!(one.size(), 1 + 1025 + 1);
+        let mut h = one;
+        let mut levels = 0;
+        let err = loop {
+            let r = Type::Relation(h.clone());
+            let attrs = [
+                (long.clone(), r.clone()),
+                (Name::new(format!("{levels}")), r),
+            ];
+            match Heading::new(attrs) {
+                Ok(next) => h = next,
+                Err(e) => break e,
+            }
+            levels += 1;
+        };
+        // Charged per name, it stops after a handful of levels, not 13.
+        assert!(levels < 6, "{levels}");
+        assert!(matches!(err, HeadingError::TooLarge { .. }), "{err:?}");
     }
 
     #[test]

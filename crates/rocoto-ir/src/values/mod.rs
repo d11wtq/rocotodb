@@ -65,7 +65,6 @@ pub use uuid::Uuid;
 pub use value::{MAX_VALUE_SIZE, Value, ValueTooLarge};
 
 use crate::types::ScalarType;
-use crate::values::value::BYTES_PER_SIZE_UNIT;
 
 /// One value of a built-in scalar type.
 ///
@@ -123,14 +122,14 @@ impl ScalarValue {
 
     /// The work a walk over it does ([`value`]): 1, plus 1 for every
     /// complete 64 bytes of a `str` or `bytes`, since hashing or comparing
-    /// one reads them all.
+    /// one reads them all ([`crate::size`]).
     pub fn size(&self) -> u64 {
         let len = match self {
             ScalarValue::Str(s) => s.len(),
             ScalarValue::Bytes(b) => b.len(),
             _ => 0,
         };
-        1 + len as u64 / BYTES_PER_SIZE_UNIT
+        crate::size::text_size(len)
     }
 }
 

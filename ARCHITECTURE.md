@@ -97,13 +97,14 @@ memory, and thirty such steps would make hashing or comparing it take
 billions of steps. So types and values also record their *size*, the
 work a walk over them does, counting each part every time it appears:
 
-- a heading counts 1, and 1 plus its type's size for each attribute.
-  `Heading::new` refuses one past 2^16 (`MAX_TYPE_SIZE`);
-- a tuple or relation counts its heading, and its values. A `str` or
-  `bytes` counts 1, plus 1 for every complete 64 bytes, since a walk
-  reads them all.
-  Construction refuses a value past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`),
-  about 16 million scalars or 1 GiB of text.
+- text of every kind, names, `str` and `bytes`, counts 1, plus 1 for
+  every complete 64 bytes, since a walk reads them all
+  (`rocoto_ir::size`). Every other scalar counts 1, whatever it holds;
+- a heading counts 1, and for each attribute its name's size and its
+  type's. `Heading::new` refuses one past 2^16 (`MAX_TYPE_SIZE`);
+- a tuple or relation counts its heading, and its values. Construction
+  refuses one past 2^24 (`rocoto_ir::values::MAX_VALUE_SIZE`), about 16
+  million scalars or 1 GiB of text.
 
 These limit values held in memory: constants, nested relations and the
 reference interpreter's. Relvars and query results stream as Arrow

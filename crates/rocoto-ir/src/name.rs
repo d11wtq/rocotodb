@@ -44,6 +44,12 @@ impl Name {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// What it costs in a heading's size: like any text, 1 plus 1 for every
+    /// complete 64 bytes ([`crate::size`]).
+    pub fn size(&self) -> u64 {
+        crate::size::text_size(self.0.len())
+    }
 }
 
 /// Lets a sorted list of names be searched with a plain `&str`. This is
@@ -77,6 +83,12 @@ mod tests {
         assert_eq!(name.to_string(), "type");
         let text: &str = name.borrow();
         assert_eq!(text, "type");
+    }
+
+    #[test]
+    fn a_long_name_costs_its_length() {
+        assert_eq!(Name::from("sno").size(), 1);
+        assert_eq!(Name::new("n".repeat(1 << 20)).size(), 16_385);
     }
 
     #[test]

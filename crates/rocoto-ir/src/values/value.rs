@@ -40,8 +40,10 @@
 //!   a relation          its heading's size, plus its tuples' values' sizes
 //! ```
 //!
-//! A heading's size counts its attributes ([`crate::types::heading`]),
-//! because hashing a tuple or relation hashes its heading too. Each tuple
+//! A heading's size counts its attributes, names included
+//! ([`crate::types::heading`]), because hashing a tuple or relation hashes
+//! its heading too. Text of every kind is charged by one rule
+//! ([`crate::size`]). Each tuple
 //! and relation records its size when it is made, at the cost of a sum,
 //! and refuses to grow past [`MAX_VALUE_SIZE`]. Every walk over a value
 //! is then bounded, however much of it is shared.
@@ -54,9 +56,6 @@ use crate::values::{Relation, ScalarValue, Tuple};
 /// The largest a value may be, counting every part each time it appears
 /// (see the module docs): about 16 million scalars, or 1 GiB of text.
 pub const MAX_VALUE_SIZE: u64 = 1 << 24;
-
-/// How many bytes of a `str` or `bytes` count as one unit of size.
-pub const BYTES_PER_SIZE_UNIT: u64 = 64;
 
 /// Any value the IR can describe so far.
 ///

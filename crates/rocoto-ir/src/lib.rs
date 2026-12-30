@@ -26,6 +26,7 @@
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most crates need are re-exported here too.
 pub mod name;
+pub mod size;
 pub mod span;
 pub mod types;
 pub mod values;
