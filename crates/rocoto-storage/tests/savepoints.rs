@@ -196,3 +196,26 @@ fn what_a_savepoint_keeps_to_undo_to_counts_toward_the_limit() {
     assert_eq!(tx.buffered(), 25);
     put(&mut tx, 3).unwrap();
 }
+
+#[test]
+fn a_savepoint_of_another_transaction_is_refused() {
+    let store = Store::open(Memory::new()).unwrap();
+    let layout = layout();
+    // Each transaction's first savepoint: were ids counted per
+    // transaction, these would be the same token.
+    let mut a = store.begin();
+    let foreign = a.savepoint();
+    let mut b = store.begin();
+    let own = b.savepoint();
+    b.put(&layout, &int_tuple("k", 1), int_tuple("v", 1))
+        .unwrap();
+    assert_eq!(b.rollback_to(foreign), Err(SavepointEnded));
+    assert_eq!(b.release(foreign), Err(SavepointEnded));
+    // B's write and savepoint are untouched.
+    assert_eq!(
+        b.get(&layout, &int_tuple("k", 1)).unwrap(),
+        Some(int_tuple("v", 1))
+    );
+    b.rollback_to(own).unwrap();
+    assert_eq!(b.get(&layout, &int_tuple("k", 1)).unwrap(), None);
+}

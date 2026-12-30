@@ -53,8 +53,6 @@ pub struct Transaction<'s, E: Engine> {
     pub(super) undo: Vec<(Vec<u8>, Option<Write>)>,
     /// The open savepoints, outermost first.
     pub(super) savepoints: Vec<Mark>,
-    /// The id the next savepoint gets.
-    pub(super) next_savepoint: u64,
 }
 
 /// Where an open savepoint began.
@@ -86,7 +84,6 @@ impl<'s, E: Engine> Transaction<'s, E> {
             buffered: 0,
             undo: Vec::new(),
             savepoints: Vec::new(),
-            next_savepoint: 0,
         }
     }
 

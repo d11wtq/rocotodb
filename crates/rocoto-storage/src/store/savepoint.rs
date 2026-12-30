@@ -27,13 +27,16 @@
 //! rolled back past those writes. Once no savepoint is open, the log is
 //! dropped. Labels, such as `'import`, are the language's: here each
 //! savepoint is a [`Savepoint`] token, and one that has ended, because
-//! it or an enclosing one was rolled back or released, is refused.
+//! it or an enclosing one was rolled back or released, is refused. So
+//! is a token from another transaction: ids come from one counter for
+//! the whole process, so no two savepoints ever share one.
 //!
 //! The alternative, copying the buffer at each savepoint, costs a copy
 //! of every write per savepoint, where the log costs one entry per
 //! write made while a savepoint is open.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Transaction;
 use crate::engine::Engine;
@@ -42,11 +45,15 @@ use crate::engine::Engine;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Savepoint(u64);
 
+/// The next savepoint's id. Shared by every transaction, so a token
+/// matches no savepoint but its own. A u64 counted up once per
+/// savepoint does not run out.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 impl<E: Engine> Transaction<'_, E> {
     /// Begins a savepoint, nested inside any that are open.
     pub fn savepoint(&mut self) -> Savepoint {
-        let id = self.next_savepoint;
-        self.next_savepoint += 1;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         self.savepoints.push(super::transaction::Mark {
             id,
             undo_len: self.undo.len(),
