@@ -17,7 +17,9 @@
 //! was written: each tuple must match its relvar's headings, its key
 //! and value must fit in the engine, and the buffer must stay within the
 //! store's write limit. The limit counts each key and value as encoded,
-//! once per key however often it is written. Whether a tuple is there to update
+//! once per key however often it is written, unless a savepoint is open
+//! ([`savepoint`](super::savepoint)): then what a write replaces is kept,
+//! to undo to, and still counts. Whether a tuple is there to update
 //! or delete is the layer above's to decide; a delete of a tuple that
 //! isn't there writes a tombstone that hides nothing.
 
@@ -43,8 +45,24 @@ pub struct Transaction<'s, E: Engine> {
     pub(super) read_ts: CommitTs,
     /// Each written tuple's version, by its key's prefix.
     pub(super) writes: BTreeMap<Vec<u8>, Write>,
-    /// The size of `writes`, as the write limit counts it.
-    buffered: usize,
+    /// The size of `writes` and of the writes `undo` holds, as the
+    /// write limit counts it.
+    pub(super) buffered: usize,
+    /// While a savepoint is open, what each write replaced, oldest first:
+    /// the key's prefix, and its earlier write, if it had one.
+    pub(super) undo: Vec<(Vec<u8>, Option<Write>)>,
+    /// The open savepoints, outermost first.
+    pub(super) savepoints: Vec<Mark>,
+    /// The id the next savepoint gets.
+    pub(super) next_savepoint: u64,
+}
+
+/// Where an open savepoint began.
+pub(super) struct Mark {
+    /// The savepoint's id, as its [`Savepoint`](super::Savepoint) holds it.
+    pub(super) id: u64,
+    /// How long `undo` was when it began.
+    pub(super) undo_len: usize,
 }
 
 /// One buffered write.
@@ -56,7 +74,7 @@ pub(super) struct Write {
     /// `version`, encoded as it will be stored.
     pub(super) value: Vec<u8>,
     /// The key's and the value's length, as the write limit counts it.
-    size: usize,
+    pub(super) size: usize,
 }
 
 impl<'s, E: Engine> Transaction<'s, E> {
@@ -66,7 +84,16 @@ impl<'s, E: Engine> Transaction<'s, E> {
             read_ts,
             writes: BTreeMap::new(),
             buffered: 0,
+            undo: Vec::new(),
+            savepoints: Vec::new(),
+            next_savepoint: 0,
         }
+    }
+
+    /// How many bytes the transaction holds, as the write limit counts
+    /// them.
+    pub fn buffered(&self) -> usize {
+        self.buffered
     }
 
     /// The commit this transaction reads as of.
@@ -125,8 +152,12 @@ impl<'s, E: Engine> Transaction<'s, E> {
             return Err(WriteError::ValueTooLong { len, max });
         }
         let size = prefix.len() + value.len();
-        let replaced = self.writes.get(&prefix).map_or(0, |w| w.size);
-        let buffered = self.buffered - replaced + size;
+        // A replaced write is freed, unless a savepoint keeps it to undo to.
+        let freed = match self.savepoints.is_empty() {
+            true => self.writes.get(&prefix).map_or(0, |w| w.size),
+            false => 0,
+        };
+        let buffered = self.buffered - freed + size;
         if buffered > self.store.write_limit {
             let limit = self.store.write_limit;
             return Err(WriteError::TooMuchWritten { limit });
@@ -138,7 +169,12 @@ impl<'s, E: Engine> Transaction<'s, E> {
             value,
             size,
         };
-        self.writes.insert(prefix, write);
+        if self.savepoints.is_empty() {
+            self.writes.insert(prefix, write);
+        } else {
+            let replaced = self.writes.insert(prefix.clone(), write);
+            self.undo.push((prefix, replaced));
+        }
         Ok(())
     }
 }
