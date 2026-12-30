@@ -9,10 +9,15 @@
 //!
 //! ```text
 //!   syntax.unexpected_character   a character that starts no token: `%`, `é`
-//!   syntax.expected_name          `'`, `$` or `r#` with no name after it
+//!   syntax.expected_name          `'` or `$` with no name after it, or `_`
+//!                                 alone after `'`, `$` or `r#`
 //!   syntax.invalid_number         `1__0`, `0b12`, `1e`, `5u8`
 //!   syntax.too_long               a script longer than spans can describe
 //! ```
+//!
+//! `r#` followed by neither a letter nor `_` is not a raw identifier at
+//! all: it lexes as the name `r`, then whatever follows, so `r#1` is `r`
+//! and an unexpected `#`. That leaves `r#"` free to begin a raw string.
 
 use std::fmt;
 
@@ -34,7 +39,8 @@ pub struct LexError {
 pub enum LexErrorKind {
     /// A character that starts no token.
     UnexpectedCharacter(char),
-    /// A prefix, `'`, `$` or `r#`, with no name after it.
+    /// `'` or `$` with no name after it, or `_` alone after `'`, `$` or
+    /// `r#`, since `_` is not a name.
     ExpectedName {
         /// The prefix.
         after: &'static str,

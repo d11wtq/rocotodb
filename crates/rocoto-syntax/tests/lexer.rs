@@ -111,6 +111,21 @@ fn a_raw_name_may_be_a_reserved_word() {
 }
 
 #[test]
+fn r_hash_is_raw_only_before_a_name() {
+    // `r#` with no letter after it is the name `r`, so `r#"` can begin a
+    // raw string; `_` is not a name, so `r#_` is an error.
+    assert_eq!(
+        lexed("r#1 r#_"),
+        [
+            (IDENT, "r"),
+            (Err("syntax.unexpected_character"), "#"),
+            (INT, "1"),
+            (Err("syntax.expected_name"), "r#_"),
+        ]
+    );
+}
+
+#[test]
 fn lexing_goes_on_after_an_error() {
     assert_eq!(
         lexed("a % 5u8 'b c'"),
