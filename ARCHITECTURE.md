@@ -67,6 +67,9 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
   the heading's order, and a relation as its heading and a sorted set of
   rows.
 
+And in `rocoto-storage`, the order-preserving key encoding of every
+keyable value, with its strict decoder.
+
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
 
@@ -329,15 +332,30 @@ value = 0x00 (deleted) │ 0x01, then the non-key attributes, encoded
 **Key encodings** are order-preserving and prefix-free, so byte order is
 value order, and no key is a prefix of another:
 
+- `bool` is one byte, `00` or `01`.
 - Integers are big-endian, with the sign bit flipped for signed types.
-- An `f64` flips its sign bit when positive, and every bit when negative.
-  `-0.0` is stored as `0.0`.
+  Dates, times, timestamps and durations are their counts, encoded as
+  `i32` (days) or `i64` (units).
+- An `f32` or `f64` sets its sign bit when positive, and flips every bit
+  when negative. `-0.0` is stored as `0.0`.
+- A decimal is its unscaled integer, as a signed integer of 8 bytes when
+  `p <= 18`, 16 when `p <= 38` and 32 above, so every value of one type
+  has one width.
 - Strings and bytes escape each `00` byte as `00 FF`, and end with `00 00`.
+- A `uuid` is its 16 bytes.
+- A tuple-valued attribute is its attributes' encodings, in its heading's
+  order. A relation-valued attribute can't be part of a key.
 - An enum is its tag byte, then the encodings of that variant's fields.
   Given the tag, the rest is a fixed sequence of types, so the key stays
   prefix-free and sorts in the derived order.
 
 Keys are limited to fjall's 64 KiB, and a longer one is an error.
+
+Decoding reads from disk, so it accepts only bytes that some value
+encodes to. Anything else, such as a bad escape or the bits of NaN, is
+an error rather than a panic, and every value has exactly one encoding.
+Property tests check order, prefix-freedom, round trips and that rule
+for every keyable type (`rocoto-storage/tests/key_encoding.rs`).
 
 **Transactions** use snapshot isolation to begin with. A transaction
 reads at `read_ts`, the last commit when it began. Its writes are
