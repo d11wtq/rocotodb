@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Rocoto's surface syntax: the only crate that knows how a script is
+//! written.
+//!
+//! A script is read in two steps. The *lexer* cuts the text into tokens,
+//! such as names, numbers and operators. The *parser* then builds those
+//! tokens into an AST, a tree that keeps what was written and where:
+//!
+//! ```text
+//!   "s where qty > 100"
+//!        │ lexer
+//!        ▼
+//!   Ident(s) Keyword(where) Ident(qty) Punct(>) Int(100)
+//!        │ parser (to come)
+//!        ▼
+//!   Where { input: s, predicate: Gt(qty, 100) }
+//! ```
+//!
+//! Everything after this crate sees the IR from `rocoto-ir`, never a
+//! token. So far it holds the [`lexer`]; the parser and AST come next.
+
+pub mod lexer;
+
+pub use lexer::{LexError, Lexer, Token, TokenKind, lex};
