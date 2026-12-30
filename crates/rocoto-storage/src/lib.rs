@@ -14,8 +14,10 @@
 //!
 //! Because the store sorts by bytes, the encoding of a key decides what
 //! a scan can do. If byte order is value order, `where sno >= "S3"` is a
-//! range scan, not a full one. That encoding is [`encoding`], and it is
-//! all this crate holds so far; the key layout, MVCC and fjall come next.
-//! ARCHITECTURE.md describes the plan.
+//! range scan, not a full one. That encoding is [`encoding`]. The keys
+//! and values of every version of every tuple are [`version`]. fjall
+//! itself, and transactions, come next; ARCHITECTURE.md describes the
+//! plan.
 
 pub mod encoding;
+pub mod version;

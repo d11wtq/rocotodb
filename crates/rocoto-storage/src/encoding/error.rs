@@ -62,6 +62,14 @@ pub enum DecodeError {
         /// Its type.
         ty: Type,
     },
+    /// The key is longer than any key that can be stored, so no write
+    /// made it.
+    TooLong {
+        /// Its length in bytes.
+        len: usize,
+        /// The longest a stored key can be.
+        max: usize,
+    },
 }
 
 impl fmt::Display for DecodeError {
@@ -79,6 +87,12 @@ impl fmt::Display for DecodeError {
             DecodeError::NotKeyable { ty } => {
                 write!(f, "a value of type `{ty}` cannot be part of a key")
             }
+            DecodeError::TooLong { len, max } => {
+                write!(
+                    f,
+                    "a key of {len} bytes is longer than the {max} that can be stored"
+                )
+            }
         }
     }
 }
@@ -93,7 +107,7 @@ mod tests {
     #[test]
     fn every_error_says_what_went_wrong() {
         let rel = Type::Relation(Heading::empty());
-        let cases: [(String, &str); 7] = [
+        let cases: [(String, &str); 8] = [
             (
                 EncodeError::NotKeyable { ty: rel.clone() }.to_string(),
                 "a value of type `relation {}` cannot be part of a key",
@@ -124,6 +138,10 @@ mod tests {
             (
                 DecodeError::NotKeyable { ty: rel }.to_string(),
                 "a value of type `relation {}` cannot be part of a key",
+            ),
+            (
+                DecodeError::TooLong { len: 9, max: 8 }.to_string(),
+                "a key of 9 bytes is longer than the 8 that can be stored",
             ),
         ];
         for (got, want) in cases {
