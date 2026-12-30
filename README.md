@@ -89,8 +89,9 @@ whatever `docs/rocoto.md` marks **Deferred**.
 
 `cargo test --workspace` builds everything and runs the tests. The
 toolchain is pinned in `rust-toolchain.toml`, so `rustup` installs the
-right one on first use. So far the workspace holds only the start of
-`rocoto-ir`, so there is nothing to run yet. `CLAUDE.md` lists the other
+right one on first use. So far the workspace holds `rocoto-ir`'s types
+and values, `rocoto-storage`'s transactional store, and the start of
+`rocoto-syntax`'s lexer, so there is nothing to run yet. `CLAUDE.md` lists the other
 commands: linting, coverage, and the checks CI runs.
 
 ## Documents

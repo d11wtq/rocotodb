@@ -38,6 +38,12 @@ must be able to add without changing what is already decided.
   name may end in `?` by
   convention for a predicate (`empty?`). A name ending in `!` marks a
   procedure (§10), and that ending is enforced.
+- An identifier is made of ASCII letters, digits and `_`, and does not
+  begin with a digit. Other letters are kept out of names, so that two
+  names that look the same, such as one with a Cyrillic `а` for a Latin
+  `a`, can't be different names. Strings and comments may hold any
+  text. `_` alone is not a name: it is the pattern that matches anything
+  (§6.2).
 - **Raw identifiers:** `r#type` names an attribute or variable `type`
   despite the keyword.
 - **Strings** use double quotes. `"#{expr}"` interpolates a value. See

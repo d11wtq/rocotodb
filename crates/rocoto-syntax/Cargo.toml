@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# The front end's first crate: text to tokens, and later to an AST with
+# spans. It is the only crate that knows Rocoto's surface syntax
+# (CLAUDE.md, "Layers"), and it depends on rocoto-ir only, for spans
+# and names. ARCHITECTURE.md, "Syntax", describes it.
+
+[package]
+name = "rocoto-syntax"
+description = "Rocoto's lexer, parser and AST: the only rocotodb crate that knows surface syntax."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rocoto-ir.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

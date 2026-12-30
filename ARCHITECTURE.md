@@ -77,6 +77,8 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
+And in `rocoto-syntax`, the lexer, for every token but strings.
+
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
 
@@ -89,6 +91,15 @@ span, and can print an AST back as text. The AST is not the IR. Rocoto
 has sugar (§7.3), punning, and names that mean nothing until they are
 resolved, so the AST stays close to what was written. Printing then
 parsing gives the same AST, and property tests check that.
+
+The lexer gives tokens as a kind and a span, and never copies text.
+It needs no context: what a token is never depends on what came before
+it. Two rules of §2 look as if they need context, and the parser
+applies both, by checking that two tokens' spans touch. A `-` directly
+before a literal is part of it where an operand begins (`-128`). A `?`
+or `!` directly after a name is part of the name (`empty?`, `next!`),
+while after a type `?` means `option` (`T?`). The lexer reads each byte
+once and goes on after an error, so one pass reports every bad token.
 
 The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a
