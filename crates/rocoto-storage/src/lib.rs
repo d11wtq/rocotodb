@@ -18,10 +18,11 @@
 //! and values of every version of every tuple are [`version`]. The store
 //! itself is behind the [`engine::Engine`] trait, so that fjall could be
 //! replaced; only [`engine`] names it. Reading a relvar as of a commit
-//! is [`snapshot`]. Transactions come next; ARCHITECTURE.md describes the
-//! plan.
+//! is [`snapshot`], and transactions over it, with their commits, are
+//! [`store`].
 
 pub mod encoding;
 pub mod engine;
 pub mod snapshot;
+pub mod store;
 pub mod version;

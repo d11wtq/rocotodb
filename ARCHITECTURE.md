@@ -72,7 +72,11 @@ keyable value, with its strict decoder, the stored encoding of the rest,
 and the keys and values of versions. The `Engine` trait that the store
 sits behind, with `Fjall` on disk and `Memory` for tests. Snapshot
 reads of committed tuples: one by its key, with a seek, and a whole
-relvar, with one pass that skips versions too new or too old.
+relvar, with one pass that skips versions too new or too old. The
+store, with its format version and last commit, and transactions that
+buffer writes, read a key through their buffer, and commit with a
+check for write conflicts. Scans of a transaction's own writes, and
+savepoints, come next.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -432,9 +436,25 @@ a commit lock:
 4. publish     last_committed = commit_ts
 ```
 
-Step 2 is what keeps database constraints true despite write skew under
-snapshot isolation. Constraints are checked at commit (§12.3). Nested
+Step 1 is first committer wins: the later of two concurrent writers of
+a key fails. Step 2 is what keeps database constraints true despite
+write skew under snapshot isolation. Constraints are checked at commit
+(§12.3); step 2 is built once there are constraints. Nested
 transactions are savepoints, kept in the transaction's buffer (§11).
+
+A transaction's writes are held in memory until it commits. That keeps
+every version in the store committed, so readers need no commit log,
+at the cost of a large transaction's memory. Writes are checked as they
+are made, against the relvar's headings and the engine's limits, so a
+commit fails only on a conflict or the engine.
+
+The commit timestamp and the store's format version are kept under
+relvar 0, which the catalog never gives out, in keys of nine bytes,
+shorter than any version's. The last commit is written in each commit's
+batch, so opening the store reads it back instead of scanning. If the
+engine fails writing a batch, part of it may have been kept, so its
+timestamp can't be reused: the store refuses every later commit until
+it is reopened, as Postgres stops on a failed `fsync`.
 
 **The catalog** is stored the same way, as system relvars, so a
 declaration is transactional, and visible to the rest of its transaction.
@@ -444,8 +464,8 @@ format. The `sys` relvars users read (§12.4) are views computed from the
 decoded definitions, so the format never shows.
 
 **Format versions:** the store and every catalog entry carry a version.
-A build refuses a store that is newer than it, and migrates an older one
-when it opens it.
+A build refuses a store with a version it doesn't know, and will
+migrate an older one when it opens it, once there is one.
 
 ## The wire protocol
 
