@@ -62,6 +62,12 @@ anything.
   (ARCHITECTURE.md). A null in any result is an internal error.
 - **Storage keys stay order-preserving and prefix-free.** Property tests
   check both for every type the encoding handles.
+- **fjall stays replaceable.** Only `rocoto-storage`'s `engine/fjall.rs`
+  names fjall, and no fjall type is part of any crate's API. Code above
+  the store is generic over the `Engine` trait, never `dyn Engine`, so
+  the trait costs nothing at run time. Don't lean on what an engine does
+  beyond the trait's contract (ARCHITECTURE.md, "Engines"): MVCC,
+  snapshots and conflicts are ours.
 - **Everything persistent carries a format version from the first
   release**: the store, catalog entries, compiled modules. An unknown
   version is refused, never guessed at.

@@ -26,6 +26,10 @@ proptest = "1.12"
 # 256-bit integers, for decimals of more than 38 digits (rocoto-ir).
 # No default features, so no dependencies.
 ethnum = { version = "1.5", default-features = false }
+# The storage engine under rocoto-storage, behind its `Engine` trait.
+fjall = "3.1"
+# Temporary directories for on-disk tests, as a dev-dependency only.
+tempfile = "3.27"
 # The workspace's own crates.
 rocoto-ir = { path = "crates/rocoto-ir" }
 
