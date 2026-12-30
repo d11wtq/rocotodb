@@ -15,7 +15,7 @@ use rocoto_ir::types::{Heading, IntType, ScalarType};
 use rocoto_ir::values::{IntValue, Relation, ScalarValue, Tuple, Value};
 use rocoto_storage::encoding::DecodeError;
 use rocoto_storage::engine::{Engine, EngineError, Fjall, Memory, WriteBatch};
-use rocoto_storage::snapshot::{Layout, scan};
+use rocoto_storage::snapshot::{Layout, ReadError, scan};
 use rocoto_storage::store::{CommitError, OpenError, Store, Transaction, WriteError};
 use rocoto_storage::version::{CommitTs, KeyError, RelvarId, key_prefix};
 
@@ -33,45 +33,59 @@ fn layout(relvar: u64) -> Layout {
 }
 
 /// One step of a schedule, by transaction 0, 1 or 2, which begins at its
-/// first step and ends when it commits.
+/// first step and ends when it commits. Writes go to relvar 1 or 2, so
+/// a scan of one must leave out the other's.
 #[derive(Clone, Debug)]
 enum Op {
-    Put(i64, i64),
-    Delete(i64),
-    Get(i64),
+    Put(u64, i64, i64),
+    Delete(u64, i64),
+    Get(u64, i64),
+    Scan(u64),
     Commit,
 }
 
 fn schedule() -> impl Strategy<Value = Vec<(usize, Op)>> {
+    // Negative keys too, whose bytes sort as the numbers do only because
+    // the sign bit is flipped.
+    let (relvar, key) = (1..=2u64, -2..3i64);
     let op = prop_oneof![
-        (0..4i64, 0..100i64).prop_map(|(k, v)| Op::Put(k, v)),
-        (0..4i64).prop_map(Op::Delete),
-        (0..4i64).prop_map(Op::Get),
+        (relvar.clone(), key.clone(), 0..100i64).prop_map(|(r, k, v)| Op::Put(r, k, v)),
+        (relvar.clone(), key.clone()).prop_map(|(r, k)| Op::Delete(r, k)),
+        (relvar.clone(), key).prop_map(|(r, k)| Op::Get(r, k)),
+        relvar.prop_map(Op::Scan),
         Just(Op::Commit),
     ];
-    prop::collection::vec((0..3usize, op), 0..40)
+    prop::collection::vec((0..3usize, op), 0..48)
 }
+
+/// A tuple of the model: its relvar and key.
+type Key = (u64, i64);
 
 /// Snapshot isolation, simply: every commit's whole state, and for each
 /// key the last commit that wrote it.
 #[derive(Default)]
 struct Model {
-    states: Vec<BTreeMap<i64, i64>>,
-    written_at: BTreeMap<i64, u64>,
+    states: Vec<BTreeMap<Key, i64>>,
+    written_at: BTreeMap<Key, u64>,
 }
 
 /// A transaction of the model: what it read as of, and what it wrote.
 struct ModelTx {
     read_ts: u64,
-    writes: BTreeMap<i64, Option<i64>>,
+    writes: BTreeMap<Key, Option<i64>>,
 }
 
 impl Model {
-    fn get(&self, tx: &ModelTx, k: i64) -> Option<i64> {
-        match tx.writes.get(&k) {
-            Some(v) => *v,
-            None => self.states[tx.read_ts as usize].get(&k).copied(),
+    /// Relvar `relvar` as `tx` sees it.
+    fn view(&self, tx: &ModelTx, relvar: u64) -> Vec<(Tuple, Tuple)> {
+        let mut view = self.states[tx.read_ts as usize].clone();
+        for (k, v) in &tx.writes {
+            match v {
+                Some(v) => view.insert(*k, *v),
+                None => view.remove(k),
+            };
         }
+        tuples(&view, relvar)
     }
 
     fn commit(&mut self, tx: ModelTx) -> Result<Option<u64>, ()> {
@@ -99,13 +113,22 @@ impl Model {
     }
 }
 
+/// The tuples of `relvar` in `state`, in key order.
+fn tuples(state: &BTreeMap<Key, i64>, relvar: u64) -> Vec<(Tuple, Tuple)> {
+    state
+        .range((relvar, i64::MIN)..=(relvar, i64::MAX))
+        .map(|((_, k), v)| (int_tuple("k", *k), int_tuple("v", *v)))
+        .collect()
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     #[test]
     fn transactions_are_snapshot_isolated(schedule in schedule()) {
         let store = Store::open(Memory::new()).unwrap();
-        let layout = layout(1);
+        let layouts = [layout(1), layout(2)];
+        let layout = |r: u64| &layouts[r as usize - 1];
         let mut model = Model { states: vec![BTreeMap::new()], ..Model::default() };
         let mut txs: Vec<Option<(Transaction<'_, Memory>, ModelTx)>> = vec![None, None, None];
         for (i, op) in schedule {
@@ -115,17 +138,22 @@ proptest! {
             });
             prop_assert_eq!(tx.read_ts().0, mtx.read_ts);
             match op {
-                Op::Put(k, v) => {
-                    tx.put(&layout, &int_tuple("k", k), int_tuple("v", v)).unwrap();
-                    mtx.writes.insert(k, Some(v));
+                Op::Put(r, k, v) => {
+                    tx.put(layout(r), &int_tuple("k", k), int_tuple("v", v)).unwrap();
+                    mtx.writes.insert((r, k), Some(v));
                 }
-                Op::Delete(k) => {
-                    tx.delete(&layout, &int_tuple("k", k)).unwrap();
-                    mtx.writes.insert(k, None);
+                Op::Delete(r, k) => {
+                    tx.delete(layout(r), &int_tuple("k", k)).unwrap();
+                    mtx.writes.insert((r, k), None);
                 }
-                Op::Get(k) => {
-                    let got = tx.get(&layout, &int_tuple("k", k)).unwrap();
-                    prop_assert_eq!(got, model.get(mtx, k).map(|v| int_tuple("v", v)));
+                Op::Get(r, k) => {
+                    let got = tx.get(layout(r), &int_tuple("k", k)).unwrap();
+                    let want = model.view(mtx, r).into_iter().find(|(key, _)| *key == int_tuple("k", k));
+                    prop_assert_eq!(got, want.map(|(_, rest)| rest));
+                }
+                Op::Scan(r) => {
+                    let got: Vec<_> = tx.scan(layout(r)).collect::<Result<_, _>>().unwrap();
+                    prop_assert_eq!(got, model.view(mtx, r));
                 }
                 Op::Commit => {
                     let (tx, mtx) = txs[i].take().unwrap();
@@ -140,14 +168,12 @@ proptest! {
         }
         prop_assert_eq!(store.last_committed().0 as usize, model.states.len() - 1);
         for (ts, state) in model.states.iter().enumerate() {
-            let got: Vec<_> = scan(store.engine(), &layout, CommitTs(ts as u64))
-                .collect::<Result<_, _>>()
-                .unwrap();
-            let want: Vec<_> = state
-                .iter()
-                .map(|(k, v)| (int_tuple("k", *k), int_tuple("v", *v)))
-                .collect();
-            prop_assert_eq!(got, want);
+            for r in 1..=2 {
+                let got: Vec<_> = scan(store.engine(), layout(r), CommitTs(ts as u64))
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                prop_assert_eq!(got, tuples(state, r));
+            }
         }
     }
 }
@@ -445,4 +471,31 @@ fn a_transaction_can_buffer_only_so_much() {
     );
     assert_eq!(tx.get(&layout, &int_tuple("k", 3)).unwrap(), None);
     assert_eq!(tx.commit().unwrap(), Some(CommitTs(1)));
+}
+
+#[test]
+fn a_scan_of_the_last_relvar_sees_its_own_writes() {
+    let store = Store::open(Memory::new()).unwrap();
+    let layout = layout(u64::MAX);
+    let mut tx = store.begin();
+    tx.put(&layout, &int_tuple("k", 1), int_tuple("v", 1))
+        .unwrap();
+    let got: Vec<_> = tx.scan(&layout).collect::<Result<_, _>>().unwrap();
+    assert_eq!(got, [(int_tuple("k", 1), int_tuple("v", 1))]);
+}
+
+#[test]
+fn a_transaction_scan_ends_at_the_snapshots_first_error() {
+    // A key too short to hold a timestamp, then the transaction's own
+    // write, which sorts after it.
+    let bad = [0, 0, 0, 0, 0, 0, 0, 1, 0];
+    let v1 = &1u32.to_be_bytes()[..];
+    let store = Store::open(raw(&[(FORMAT, v1), (LAST, &[0; 8]), (&bad, &[])])).unwrap();
+    let layout = layout(1);
+    let mut tx = store.begin();
+    tx.put(&layout, &int_tuple("k", 2), int_tuple("v", 2))
+        .unwrap();
+    let mut tuples = tx.scan(&layout);
+    assert!(matches!(tuples.next(), Some(Err(ReadError::Corrupt(_)))));
+    assert!(tuples.next().is_none());
 }

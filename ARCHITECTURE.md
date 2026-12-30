@@ -74,9 +74,8 @@ sits behind, with `Fjall` on disk and `Memory` for tests. Snapshot
 reads of committed tuples: one by its key, with a seek, and a whole
 relvar, with one pass that skips versions too new or too old. The
 store, with its format version and last commit, and transactions that
-buffer writes, read a key through their buffer, and commit with a
-check for write conflicts. Scans of a transaction's own writes, and
-savepoints, come next.
+buffer writes, read through their buffer by key or by scan, and commit
+with a check for write conflicts. Savepoints come next.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.

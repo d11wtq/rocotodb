@@ -9,7 +9,8 @@
 //!
 //! ```text
 //!   begin       read_ts = last_committed                       (no lock)
-//!   get, put    reads lay the buffer over the snapshot at read_ts
+//!   get, scan   lay the buffer over the snapshot at read_ts ([`scan`])
+//!   put, delete go to the buffer
 //!   commit      under the commit lock:
 //!     1. conflict?  a written key has a version newer than read_ts
 //!                   ─▶ CommitError::Conflict, nothing written
@@ -45,10 +46,12 @@
 
 pub mod commit;
 pub mod meta;
+pub mod scan;
 pub mod transaction;
 
 pub use commit::CommitError;
 pub use meta::{FORMAT_VERSION, OpenError};
+pub use scan::TransactionScan;
 pub use transaction::{DEFAULT_WRITE_LIMIT, Transaction, WriteError};
 
 use std::sync::Mutex;

@@ -49,6 +49,12 @@ pub struct Scan<'a, E: Engine> {
 }
 
 impl<E: Engine> Scan<'_, E> {
+    /// The prefix of the tuple last yielded: its key, as stored. Valid
+    /// until the next call to `next`.
+    pub(crate) fn last_prefix(&self) -> Option<&[u8]> {
+        self.current.as_deref()
+    }
+
     /// Looks at one entry: a tuple to yield, or nothing.
     fn step(&mut self, k: &[u8], v: &[u8]) -> Result<Option<(Tuple, Tuple)>, ReadError> {
         let (prefix, ts) = split_key(k).map_err(ReadError::Corrupt)?;
