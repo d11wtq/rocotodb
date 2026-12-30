@@ -70,7 +70,9 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 And in `rocoto-storage`, the order-preserving key encoding of every
 keyable value, with its strict decoder, the stored encoding of the rest,
 and the keys and values of versions. The `Engine` trait that the store
-sits behind, with `Fjall` on disk and `Memory` for tests.
+sits behind, with `Fjall` on disk and `Memory` for tests. Snapshot
+reads of committed tuples: one by its key, with a seek, and a whole
+relvar, with one pass that skips versions too new or too old.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -347,6 +349,11 @@ s │ "S1" │ !3           01 "Smith" 20 London    inserted at 3
 A reader at `read_ts` sees each tuple's newest version at or before it:
 one seek to the tuple's key with `!read_ts`, and the first version from
 there. At 8 that is status 30, and at 10 the tombstone, so no tuple.
+A scan of a relvar is one pass over its prefix, taking each tuple's
+first version at or before `read_ts` and skipping its others, judged by
+the key's last eight bytes alone, so only the versions taken are
+decoded. A scan ends at its first corrupt entry, since going on
+could yield an older version of that tuple as if it were current.
 Versions are written only at commit, so none in the store is
 uncommitted, and no commit log is needed to decide visibility, unlike
 Postgres's `xmin` and `xmax`.
