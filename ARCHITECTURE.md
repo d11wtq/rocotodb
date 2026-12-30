@@ -68,7 +68,8 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
   rows.
 
 And in `rocoto-storage`, the order-preserving key encoding of every
-keyable value, with its strict decoder.
+keyable value, with its strict decoder, the stored encoding of the rest,
+and the keys and values of versions.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -329,6 +330,25 @@ key   = relvar id: u64 BE │ the key's values, encoded │ !commit_ts: u64 BE
 value = 0x00 (deleted) │ 0x01, then the non-key attributes, encoded
 ```
 
+A version is never changed. An update writes a new one, and a delete
+writes a *tombstone*, so when a tuple was deleted is the timestamp in
+the tombstone's key. Flipping the timestamp sorts a tuple's newest
+version first:
+
+```text
+key                     value                   meaning
+s │ "S1" │ !9           00                      deleted at 9
+s │ "S1" │ !7           01 "Smith" 30 London    updated at 7
+s │ "S1" │ !3           01 "Smith" 20 London    inserted at 3
+```
+
+A reader at `read_ts` sees each tuple's newest version at or before it:
+one seek to the tuple's key with `!read_ts`, and the first version from
+there. At 8 that is status 30, and at 10 the tombstone, so no tuple.
+Versions are written only at commit, so none in the store is
+uncommitted, and no commit log is needed to decide visibility, unlike
+Postgres's `xmin` and `xmax`.
+
 **Key encodings** are order-preserving and prefix-free, so byte order is
 value order, and no key is a prefix of another:
 
@@ -349,7 +369,14 @@ value order, and no key is a prefix of another:
   Given the tag, the rest is a fixed sequence of types, so the key stays
   prefix-free and sorts in the derived order.
 
-Keys are limited to fjall's 64 KiB, and a longer one is an error.
+Keys are limited to 65,535 bytes, since fjall stores a key's length as a
+`u16`, and a longer one is an error.
+
+Attributes outside the key use the same encodings, and add one for
+relation-valued attributes, which keys can't hold: the count of tuples,
+then each tuple in canonical order. Decoding requires that order
+strictly, which keeps one encoding per value, and means a corrupt count
+runs out of input instead of looping.
 
 Decoding reads from disk, so it accepts only bytes that some value
 encodes to. Anything else, such as a bad escape or the bits of NaN, is

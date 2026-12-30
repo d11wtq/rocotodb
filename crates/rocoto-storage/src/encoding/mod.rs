@@ -47,8 +47,9 @@
 //! | `uuid` | its 16 bytes |
 //! | a tuple | its attributes' encodings, in its heading's order |
 //!
-//! A relation-valued attribute cannot be part of a key: it has no
-//! encoding, and encoding one is an error.
+//! A relation-valued attribute cannot be part of a key: it has no key
+//! encoding, and encoding one is an error. Attributes outside the key are
+//! stored with [`stored`], which extends these encodings to relations.
 //!
 //! **Decoding reads from disk,** so it trusts nothing. Bytes that no value
 //! encodes to, such as a `bool` of `02`, a bad escape, or the encoding of
@@ -58,15 +59,17 @@
 //! These encodings are stored, so they can never change. A new one would
 //! need a new format version (ARCHITECTURE.md).
 
-use rocoto_ir::types::{ScalarType, Type};
+use rocoto_ir::types::{Heading, ScalarType, Type};
 use rocoto_ir::values::{ScalarValue, Tuple, Uuid, Value};
 
 pub mod error;
 pub mod fixed;
 pub mod float;
+pub mod stored;
 pub mod text;
 
 pub use error::{DecodeError, EncodeError};
+pub use stored::{decode_stored, decode_stored_tuple, encode_stored};
 
 /// Appends the key encoding of `value` to `out`.
 ///
@@ -91,7 +94,7 @@ pub fn encode(value: &Value, out: &mut Vec<u8>) -> Result<(), EncodeError> {
     }
 }
 
-fn encode_scalar(value: &ScalarValue, out: &mut Vec<u8>) {
+pub(crate) fn encode_scalar(value: &ScalarValue, out: &mut Vec<u8>) {
     match value {
         ScalarValue::Bool(b) => out.push(u8::from(*b)),
         ScalarValue::Int(v) => fixed::put_int(*v, out),
@@ -112,17 +115,21 @@ fn encode_scalar(value: &ScalarValue, out: &mut Vec<u8>) {
 pub fn decode(ty: &Type, input: &mut &[u8]) -> Result<Value, DecodeError> {
     match ty {
         Type::Scalar(t) => decode_scalar(*t, input).map(Value::Scalar),
-        Type::Tuple(heading) => {
-            let values = heading
-                .iter()
-                .map(|a| decode(&a.ty, input))
-                .collect::<Result<Vec<_>, _>>()?;
-            // Each value decoded as its attribute's type, so this holds.
-            let tuple = Tuple::new(heading.clone(), values).map_err(|_| invalid(ty))?;
-            Ok(Value::Tuple(tuple))
-        }
+        Type::Tuple(heading) => decode_tuple(heading, input).map(Value::Tuple),
         Type::Relation(_) => Err(DecodeError::NotKeyable { ty: ty.clone() }),
     }
+}
+
+/// Reads a tuple of `heading` from the front of `input`, and moves `input`
+/// past it.
+pub fn decode_tuple(heading: &Heading, input: &mut &[u8]) -> Result<Tuple, DecodeError> {
+    let values = heading
+        .iter()
+        .map(|a| decode(&a.ty, input))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Each value decoded as its attribute's type, so only a tuple too
+    // large to hold can fail here.
+    Tuple::new(heading.clone(), values).map_err(|_| invalid(&Type::Tuple(heading.clone())))
 }
 
 /// Reads one value of type `ty` that is all of `input`.
@@ -145,7 +152,7 @@ pub fn decode_all(ty: &Type, mut input: &[u8]) -> Result<Value, DecodeError> {
     Ok(value)
 }
 
-fn decode_scalar(ty: ScalarType, input: &mut &[u8]) -> Result<ScalarValue, DecodeError> {
+pub(crate) fn decode_scalar(ty: ScalarType, input: &mut &[u8]) -> Result<ScalarValue, DecodeError> {
     let bad = || invalid(&Type::Scalar(ty));
     Ok(match ty {
         ScalarType::Bool => match take_bytes::<1>(input)? {
@@ -193,7 +200,7 @@ pub(crate) fn take_bytes<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], D
     Ok(*head)
 }
 
-fn invalid(ty: &Type) -> DecodeError {
+pub(crate) fn invalid(ty: &Type) -> DecodeError {
     DecodeError::Invalid { ty: ty.clone() }
 }
 
