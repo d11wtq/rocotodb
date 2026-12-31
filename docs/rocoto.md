@@ -500,7 +500,19 @@ tuple { n: i32 }[]
   same type.
 - An attribute can have any type, including tuple and relation types, which
   gives nested relations.
-- `()` is `tuple {}`, the empty tuple.
+- `tuple {}` is the type of the empty tuple, whose one value is `{}`
+  (§5).
+- `fn(T, U) -> V` is the type of a function (§10). Leaving out `-> V`
+  means `-> tuple {}`, as it does in a declaration, so `fn(str)` takes a
+  string and gives nothing.
+- As in Rust, a function type's result reaches as far as it can:
+  `fn(i32) -> i32[]` gives an array. Parentheses group a type, so an array
+  of functions is `(fn(i32) -> i32)[]`. `(T)` is just `T`, and `()` is no
+  type.
+- `[]` and `?` apply to the type before them, left to right: `i32?[]` is
+  an array of options, and `i32[]?` an option of an array.
+- A type's arguments close with `>`, even where the next token begins
+  with one: in `let n: option<i32>= 1`, the `>=` is `>` and then `=`.
 - `struct` is not needed: a tuple is already a struct with named, unordered
   fields.
 - Rust-style positional tuples `(a, b)` are not included.
@@ -532,7 +544,7 @@ type shipment_tpl = tuple { ...shipment };
   This is the same form as projection on values (§7.2), applied to
   headings.
 - Naming a shape where a type is expected is an error, which suggests the fix:
-  "`shipment` is a shape, not a type; did you mean `tuple shipment`?"
+  "`shipment` is a shape, not a type; did you mean `tuple { ...shipment }`?"
 
 ### 3.5 Generics
 
