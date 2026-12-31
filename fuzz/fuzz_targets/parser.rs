@@ -14,14 +14,14 @@
 //! ```
 //!
 //! Each input is tried as an expression, as a script, which keeps the
-//! same promises for every statement, and as a type.
+//! same promises for every statement, as a type, and as a pattern.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rocoto_syntax::ast::{Expr, Script, Type};
+use rocoto_syntax::ast::{Expr, Pattern, Script, Type};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{parse_expr, parse_script, parse_type, print};
+use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type, print};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(source) = std::str::from_utf8(data) else {
@@ -62,7 +62,27 @@ fuzz_target!(|data: &[u8]| {
         }
         Err(e) => assert!(e.span.text(source).is_some(), "{e:?}"),
     }
+    match parse_pattern(source) {
+        Ok(p) => {
+            check_pattern(source, &p, 1);
+            let text = print::pattern(&p);
+            let again = parse_pattern(&text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert!(p.same_tree(&again), "{source:?} printed as {text:?}");
+            assert_eq!(print::pattern(&again), text);
+        }
+        Err(e) => assert!(e.span.text(source).is_some(), "{e:?}"),
+    }
 });
+
+/// Checks a pattern as [`check`] does an expression.
+fn check_pattern(source: &str, p: &Pattern, depth: usize) {
+    assert!(depth <= MAX_DEPTH);
+    assert!(p.span.text(source).is_some(), "{p:?}");
+    for child in p.children() {
+        assert!(child.span.start() >= p.span.start() && child.span.end() <= p.span.end());
+        check_pattern(source, child, depth + 1);
+    }
+}
 
 /// Checks a type as [`check`] does an expression.
 fn check_type(source: &str, t: &Type, depth: usize) {

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Patterns, as text.
+//!
+//! Only one pattern needs parentheses: alternatives, after `@`, which
+//! binds more tightly than `|` (§6.2), or as one alternative of others:
+//!
+//! ```text
+//!   Bind(s, Or(p, q))      s @ (p | q)
+//!   Or(Bind(s, p), q)      s @ p | q
+//!   Or(Or(p, q), r)        (p | q) | r
+//! ```
+
+use std::fmt::{self, Write};
+
+use super::expr::path;
+use super::name::name;
+use crate::ast::{Pattern, PatternKind};
+use crate::stack;
+
+/// `p` as text.
+///
+/// ```
+/// use rocoto_syntax::{parse_pattern, print};
+///
+/// let p = parse_pattern("s@(a|(b))|((c|d))").unwrap();
+/// assert_eq!(print::pattern(&p), "s @ (a | b) | (c | d)");
+/// ```
+pub fn pattern(p: &Pattern) -> String {
+    let mut out = String::new();
+    // Writing to a `String` can't fail.
+    let _ = write(&mut out, p);
+    out
+}
+
+/// Writes `p` as text.
+pub fn write(out: &mut impl Write, p: &Pattern) -> fmt::Result {
+    stack::guard(|| write_node(out, p))
+}
+
+/// The body of [`write`], for one node.
+fn write_node(out: &mut impl Write, p: &Pattern) -> fmt::Result {
+    match &p.kind {
+        PatternKind::Wildcard => out.write_char('_'),
+        PatternKind::Path(p) => path(out, p),
+        PatternKind::Bind { name: n, pattern } => {
+            name(out, &n.name)?;
+            out.write_str(" @ ")?;
+            alternative(out, pattern)
+        }
+        PatternKind::Or(alts) => {
+            for (i, a) in alts.iter().enumerate() {
+                if i > 0 {
+                    out.write_str(" | ")?;
+                }
+                alternative(out, a)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Writes `p` where `|` would end it: in parentheses if it has its own.
+fn alternative(out: &mut impl Write, p: &Pattern) -> fmt::Result {
+    if !matches!(p.kind, PatternKind::Or(_)) {
+        return write(out, p);
+    }
+    out.write_char('(')?;
+    write(out, p)?;
+    out.write_char(')')
+}

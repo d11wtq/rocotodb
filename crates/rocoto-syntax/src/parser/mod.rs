@@ -35,6 +35,7 @@ pub mod generic;
 pub mod heading;
 pub mod list;
 pub mod operand;
+pub mod pattern;
 pub mod postfix;
 pub mod stmt;
 pub mod string;
@@ -45,7 +46,7 @@ use std::collections::VecDeque;
 
 use rocoto_ir::Span;
 
-use crate::ast::{Expr, Script, Type};
+use crate::ast::{Expr, Pattern, Script, Type};
 use crate::lexer::{Lexer, Punct, Token, TokenKind};
 
 pub use error::{Expected, ParseError, ParseErrorKind};
@@ -102,6 +103,23 @@ pub fn parse_type(source: &str) -> Result<Type, ParseError> {
     let t = parser.ty()?;
     parser.end()?;
     Ok(t.ty)
+}
+
+/// Parses `source` as one pattern (§6.2).
+///
+/// ```
+/// use rocoto_syntax::ast::PatternKind;
+/// use rocoto_syntax::parse_pattern;
+///
+/// let p = parse_pattern("s @ shipped | pending").unwrap();
+/// let PatternKind::Or(alts) = p.kind else { panic!() };
+/// assert!(matches!(alts[0].kind, PatternKind::Bind { .. }));
+/// ```
+pub fn parse_pattern(source: &str) -> Result<Pattern, ParseError> {
+    let mut parser = Parser::new(source);
+    let p = parser.pattern()?;
+    parser.end()?;
+    Ok(p.pattern)
 }
 
 /// The state of a parse: where it is in the tokens.

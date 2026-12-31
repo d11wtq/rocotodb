@@ -11,12 +11,12 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Heading, HeadingEntry,
-    Ident, Index, Let, MethodCall, Number, NumberKind, Path, Script, ShapeSpread, Spread, Stmt,
-    StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp,
+    Ident, Index, Let, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Script,
+    ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{lex, parse_expr, parse_script, parse_type, print};
+use rocoto_syntax::{lex, parse_expr, parse_pattern, parse_script, parse_type, print};
 
 fn reprinted(source: &str) -> String {
     print::expr(&parse_expr(source).unwrap_or_else(|e| panic!("{source:?}: {e}")))
@@ -201,6 +201,29 @@ fn types_are_written_with_the_fewest_parentheses_and_quotes() {
 }
 
 #[test]
+fn patterns_are_written_with_the_fewest_parentheses() {
+    let reprinted = |source| print::pattern(&parse_pattern(source).unwrap());
+    for (source, printed) in [
+        ("((a))", "a"),
+        ("s@x", "s @ x"),
+        ("s @ (a | b)", "s @ (a | b)"),
+        ("(s @ a) | b", "s @ a | b"),
+        ("a | (s @ b)", "a | s @ b"),
+        ("a @ (b @ c)", "a @ b @ c"),
+        ("(a | b) | c", "(a | b) | c"),
+        ("a | (b | c)", "a | (b | c)"),
+        ("a :: b", "a::b"),
+        ("_", "_"),
+        // Quoted where a bare name would read differently.
+        ("`_`", "`_`"),
+        ("`where` @ `a b`", "`where` @ `a b`"),
+        ("ready?", "ready?"),
+    ] {
+        assert_eq!(reprinted(source), printed, "{source}");
+    }
+}
+
+#[test]
 fn printed_text_is_no_deeper_than_the_tree() {
     // Each spread is quoted, not parenthesised, so this prints as deep as
     // it parsed, right up to the limit.
@@ -320,6 +343,33 @@ fn ty() -> impl Strategy<Value = Type> + Clone {
             ]
             .prop_map(type_node)
         })
+}
+
+/// Any pattern the parser could give.
+fn pattern() -> impl Strategy<Value = Pattern> {
+    let path = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    let leaf = prop_oneof![
+        Just(PatternKind::Wildcard),
+        path.prop_map(PatternKind::Path)
+    ];
+    leaf.prop_map(pattern_node)
+        .prop_recursive(6, 64, 3, |inner| {
+            prop_oneof![
+                (name(), inner.clone()).prop_map(|(n, p)| PatternKind::Bind {
+                    name: ident(n),
+                    pattern: Box::new(p),
+                }),
+                prop::collection::vec(inner, 2..4).prop_map(PatternKind::Or),
+            ]
+            .prop_map(pattern_node)
+        })
+}
+
+fn pattern_node(kind: PatternKind) -> Pattern {
+    Pattern {
+        kind,
+        span: Span::empty(0),
+    }
 }
 
 fn type_node(kind: TypeKind) -> Type {
@@ -485,6 +535,14 @@ proptest! {
         let again = parse_type(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
         prop_assert!(t.same_tree(&again), "{:?}", text);
         prop_assert_eq!(print::ty(&again), text);
+    }
+
+    #[test]
+    fn printing_then_parsing_a_pattern_gives_the_same_pattern(p in pattern()) {
+        let text = print::pattern(&p);
+        let again = parse_pattern(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+        prop_assert!(p.same_tree(&again), "{:?}", text);
+        prop_assert_eq!(print::pattern(&again), text);
     }
 
     #[test]

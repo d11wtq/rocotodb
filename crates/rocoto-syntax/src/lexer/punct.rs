@@ -85,6 +85,7 @@ puncts! {
     Pipe = "|",
     Question = "?",
     Bang = "!",
+    At = "@",
 }
 
 /// The longest symbol `rest` starts with, if any.
@@ -124,7 +125,7 @@ mod tests {
 
     #[test]
     fn other_symbols_are_not_tokens() {
-        for s in ["%", "~", "#", "@", "`", "\\"] {
+        for s in ["%", "~", "#", "`", "\\"] {
             assert_eq!(scan(s.as_bytes()), None, "{s}");
         }
     }

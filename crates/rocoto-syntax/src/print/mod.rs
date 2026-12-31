@@ -24,10 +24,12 @@
 pub mod expr;
 pub mod first;
 pub mod name;
+pub mod pattern;
 pub mod stmt;
 pub mod string;
 pub mod ty;
 
 pub use expr::expr;
+pub use pattern::pattern;
 pub use stmt::script;
 pub use ty::ty;
