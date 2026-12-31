@@ -190,6 +190,14 @@ fn nested_types_count_towards_the_depth() {
             Err(ParseErrorKind::TooDeep),
             "{open}{close}"
         );
+        // A form that opens before the name finds the limit on the way in,
+        // so nothing after it is read: not even a character the lexer
+        // refuses.
+        if !open.is_empty() {
+            let deep = format!("{}x %", open.repeat(100_000));
+            let error = parse_type(&deep).map(|_| ()).map_err(|e| e.kind);
+            assert_eq!(error, Err(ParseErrorKind::TooDeep), "{open}");
+        }
     }
 }
 
