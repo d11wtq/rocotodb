@@ -1885,8 +1885,8 @@ there is no `void`:
 
 #### Statements
 
-A block holds statements, each ended by `;`, and may end with an
-expression, which is its value:
+A block holds statements, each ended by `;` unless it ends in a block
+(below), and may end with an expression, which is its value:
 
 ```
 {
@@ -2311,8 +2311,8 @@ tenants, that would show each tenant the others' namespaces and roles.
 
 ## 13. Results and clients
 
-Every top-level statement is an expression, and its value is
-sent to the client with its Rocoto type. A relation is only one kind of
+Every top-level statement gives a result, a value that is sent to the
+client with its Rocoto type. A relation is only one kind of
 result:
 
 ```
