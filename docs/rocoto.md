@@ -1249,6 +1249,10 @@ Some forms are told apart by the tokens that follow:
   backticks. Their form can take a value, so the token after the word
   could not tell it from a name.
 - `left` and `full` are operators only before `join`.
+- After `...`, or the value it spreads, `except` followed by `{` begins
+  the names to leave out (§3.4, §7.2), so `...except { a }` keeps all but
+  `a`, and `` ...`except` { a } `` spreads a projection of a variable
+  named `except`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
   (Rust's `::<`). A comparison can never be followed that way, because
@@ -1318,7 +1322,10 @@ r { ... except { supplier }, ...supplier }                  // unwrap
 ```
 
 Spreading a tuple value (`...supplier`) adds its attributes. The clash rule
-of §3.4 applies.
+of §3.4 applies, and `...supplier except { sno }` leaves out `sno`, as with
+a shape. What `...` spreads is an operand, as a prefix operator's is
+(§6.3): `...t.supplier` spreads a field, and `...(a ?? b)` needs
+parentheses.
 
 ### 7.4 Grouping
 

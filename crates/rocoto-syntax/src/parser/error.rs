@@ -72,6 +72,8 @@ pub enum Expected {
     Operand,
     /// A name, such as after `::`.
     Name,
+    /// An entry of a brace form: a name or `...` (§7.2).
+    Entry,
     /// This symbol.
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
@@ -113,6 +115,7 @@ impl fmt::Display for Expected {
         match self {
             Expected::Operand => f.write_str("an operand"),
             Expected::Name => f.write_str("a name"),
+            Expected::Entry => f.write_str("a name or `...`"),
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
             Expected::End => f.write_str("the end of the script"),
