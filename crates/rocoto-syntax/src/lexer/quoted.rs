@@ -99,6 +99,12 @@ pub(super) fn scan(source: &str, start: usize) -> Scanned {
             c if refused(c) => {
                 error.get_or_insert(LexErrorKind::InvalidName(NameError::Refused(c)));
             }
+            // A space first is wrong at once. A space last can only be
+            // known at the end, and nothing comes after it, so it is
+            // checked there and is still the first thing wrong.
+            ' ' if at == from => {
+                error.get_or_insert(LexErrorKind::InvalidName(NameError::EdgeSpace));
+            }
             _ => {}
         }
     };
@@ -108,7 +114,7 @@ pub(super) fn scan(source: &str, start: usize) -> Scanned {
     let name = value(&source[from..end - 1]);
     let kind = if name.is_empty() {
         Err(LexErrorKind::InvalidName(NameError::Empty))
-    } else if name.starts_with(' ') || name.ends_with(' ') {
+    } else if name.ends_with(' ') {
         Err(LexErrorKind::InvalidName(NameError::EdgeSpace))
     } else if name.len() > MAX_NAME_LEN {
         let len = name.len();
@@ -246,6 +252,9 @@ mod tests {
             kind(name),
             (invalid(NameError::Refused('\u{200B}')), name.len())
         );
+        // A space first comes before a later escape.
+        let name = r"` a\q`";
+        assert_eq!(kind(name), (invalid(NameError::EdgeSpace), name.len()));
     }
 
     #[test]
