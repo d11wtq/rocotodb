@@ -70,29 +70,34 @@ regex and not a string.
 A quoted name is how a result gets the column titles people read, so it
 takes the symbols those use: `` `Unit price` ``, `` `Temp (°C)` ``,
 `` `m²` ``. There is no separate display label to learn. A final rename
-gives the titles: `r rename { temp -> `Temp (°C)` }`.
+gives the titles: ``r rename { temp -> `Temp (°C)` }``.
 
 - A quoted name holds any characters but these, each of which would let
   two names look the same, or text look other than it reads:
 
   | Refused | Why |
   |---|---|
-  | `` ` `` | it ends the name, and names have no escapes |
   | control characters (Unicode `Cc`), line breaks included | invisible, and a name is one line |
   | format characters (`Cf`), such as the bidi controls and U+200B ZERO WIDTH SPACE, except U+200C and U+200D | invisible; the two joiners are needed by some scripts and by emoji sequences |
   | spaces other than U+0020, and line and paragraph separators (`Zs`, `Zl`, `Zp`) | they look like a plain space |
   | a space at the start or the end | it can't be seen |
   | code points not yet assigned by Unicode | their normalization could change once they are |
 
+- `` \` `` is a backtick in the name, and `\\` a backslash:
+  `` `the \`best\` one` ``. Any other backslash is an error,
+  `syntax.invalid_escape`, as in a string, so escapes can be added later
+  without changing what a name already means.
 - A quoted name is normalized to Unicode's NFC as it is read, so `é` is
   one name however it was typed: as one code point, or as `e` and a
   combining accent. NFC, not NFKC, so `m²` stays `m²` and is not `m2`.
-- A name, bare or quoted, is at most 255 bytes once normalized.
+- A name, bare or quoted, is at most 255 bytes once its escapes are
+  read and it is normalized.
 - A `?` or `!` directly after the closing backtick is not joined to the
-  name, as it is after a bare one (the first rule of §2). A quoted name ends in `?` or `!` by having it inside
-  the backticks: `` `ready?` ``.
+  name, as it is after a bare one (the first rule of §2). A quoted name
+  ends in `?` or `!` by having it inside the backticks: `` `ready?` ``.
 - The errors are `syntax.invalid_name`, which says which character was
-  refused, `syntax.name_too_long` and `syntax.unterminated_name`.
+  refused, `syntax.invalid_escape`, `syntax.name_too_long` and
+  `syntax.unterminated_name`.
 
 The bidi controls are refused in comments and in strings too, where Trojan
 Source attacks (CVE-2021-42574) hide them, so that code under review reads
@@ -416,7 +421,10 @@ field to name, and its value is read with a conversion: `i32::from(q)`.
 
 An enum is a sum type. A variant has no fields, positional fields
 `name(T, ...)`, or named fields `name { a: T, ... }`. A field can carry its
-own `where`, in which the field's own name refers to its value.
+own `where`, in which the field's own name refers to its value. A named
+field's name cannot be all digits, as `` `0` `` could be (§2): that is a
+positional field, so write it as one. On the wire, positional fields are
+named by their positions (§13).
 
 ```
 stored type arrow = enum { flint, steel };
@@ -2314,9 +2322,9 @@ ok(5)                              { kind: "ok", fields: [5] }
   ```
 
   Positional fields are named by position, `0`, `1` and so on, as in
-  `crossbow: Struct { 0: i64 }`. No identifier can be a number, so a reader
-  can always tell positional fields from named ones, and turn them into the
-  array of the tagged form. A field that is itself an enum is that enum's
+  `crossbow: Struct { 0: i64 }`. A named field's name is never all digits
+  (§3.2), so a reader can always tell positional fields from named ones,
+  and turn them into the array of the tagged form. A field that is itself an enum is that enum's
   own struct, so `weapon::crossbow(arrow::flint)` nests one inside the
   other.
 
