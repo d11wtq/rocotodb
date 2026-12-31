@@ -211,6 +211,13 @@ fn a_very_deep_script_is_refused_without_overflowing_the_stack() {
     }
 }
 
+/// A field's name, as written: bare, or quoted.
+fn field() -> impl Strategy<Value = String> {
+    prop_oneof!["[a-z]{1,3}[?!]?", "`x( [a-z])?`"].prop_filter("keywords are not names", |s| {
+        rocoto_syntax::lexer::Keyword::from_text(s.trim_end_matches(['?', '!'])).is_none()
+    })
+}
+
 /// A random tree, written with every operand parenthesised, as text.
 fn tree() -> impl Strategy<Value = String> {
     let leaf = prop_oneof![
@@ -244,7 +251,19 @@ fn tree() -> impl Strategy<Value = String> {
                 let op = if neg { UnaryOp::Neg } else { UnaryOp::Not };
                 format!("{} ({a})", op.as_str())
             }),
-            inner.prop_map(|a| format!("(({a}))")),
+            inner.clone().prop_map(|a| format!("(({a}))")),
+            (inner.clone(), field(), " {0,2}").prop_map(|(a, f, sp)| format!("({a}){sp}.{sp}{f}")),
+            (
+                inner.clone(),
+                prop::collection::vec(inner.clone(), 0..3),
+                ",?"
+            )
+                .prop_map(|(f, args, comma)| {
+                    // A trailing comma only after an argument.
+                    let comma = if args.is_empty() { "" } else { comma.as_str() };
+                    format!("({f})({}{comma})", args.join(", "))
+                }),
+            (inner.clone(), inner).prop_map(|(a, i)| format!("({a})[{i}]")),
         ]
     })
 }
@@ -254,12 +273,7 @@ fn spans_are_texts(source: &str, e: &Expr) {
     let text = e.span.text(source).expect("a span on character boundaries");
     let again = parse_expr(text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
     assert_eq!(sexp(&again), sexp(e), "{text:?}");
-    let children: Vec<&Expr> = match &e.kind {
-        ExprKind::Unary { operand, .. } => vec![operand],
-        ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
-        _ => vec![],
-    };
-    for child in children {
+    for child in e.children() {
         assert!(child.span.start() >= e.span.start() && child.span.end() <= e.span.end());
         spans_are_texts(source, child);
     }

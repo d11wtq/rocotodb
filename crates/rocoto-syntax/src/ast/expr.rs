@@ -9,7 +9,9 @@
 
 use rocoto_ir::{Name, Span};
 
+use super::postfix::{Call, Field, Index, MethodCall};
 use crate::lexer::Radix;
+use crate::stack;
 
 /// An expression, and where it was written.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,14 @@ pub enum ExprKind {
         /// The right operand.
         rhs: Box<Expr>,
     },
+    /// `a.f`.
+    Field(Field),
+    /// `f(a, b)`.
+    Call(Call),
+    /// `a.f(b)`.
+    MethodCall(MethodCall),
+    /// `a[i]`.
+    Index(Index),
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -171,6 +181,9 @@ pub enum Prec {
     Mul,
     /// Unary `-`.
     Prefix,
+    /// `a.f`, `a.f(…)`, `f(…)` and `a[i]`, which apply to what is
+    /// directly before them.
+    Postfix,
     /// A whole operand: a name, a literal, or anything parenthesized.
     Atom,
 }
@@ -184,6 +197,77 @@ pub enum Assoc {
     Right,
     /// `a < b < c` is an error.
     None,
+}
+
+impl Expr {
+    /// The expressions directly inside this one, left to right.
+    ///
+    /// ```
+    /// use rocoto_syntax::parse_expr;
+    ///
+    /// let e = parse_expr("f(a, b + c)").unwrap();
+    /// assert_eq!(e.children().len(), 3);
+    /// ```
+    pub fn children(&self) -> Vec<&Expr> {
+        match &self.kind {
+            ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Param(_) | ExprKind::SelfValue => {
+                vec![]
+            }
+            ExprKind::Unary { operand, .. } => vec![operand],
+            ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+            ExprKind::Field(f) => vec![&f.base],
+            ExprKind::Call(c) => std::iter::once(&*c.callee).chain(&c.args).collect(),
+            ExprKind::MethodCall(m) => std::iter::once(&*m.receiver).chain(&m.args).collect(),
+            ExprKind::Index(i) => vec![&i.base, &i.index],
+        }
+    }
+
+    /// Whether `self` and `other` are the same tree, wherever each was
+    /// written: what printing then parsing must keep.
+    ///
+    /// ```
+    /// use rocoto_syntax::parse_expr;
+    ///
+    /// let a = parse_expr("(a + b) * c").unwrap();
+    /// assert!(a.same_tree(&parse_expr("( a+b )*c").unwrap()));
+    /// assert!(!a.same_tree(&parse_expr("a + b * c").unwrap()));
+    /// // Names and operators count, not only the shape.
+    /// let field = parse_expr("t.a").unwrap();
+    /// assert!(!field.same_tree(&parse_expr("t.b").unwrap()));
+    /// assert!(!field.same_tree(&parse_expr("t.a()").unwrap()));
+    /// let method = parse_expr("t.a()").unwrap();
+    /// assert!(!method.same_tree(&parse_expr("t.b()").unwrap()));
+    /// assert!(!method.same_tree(&parse_expr("t.a(x)").unwrap()));
+    /// assert!(!parse_expr("-a").unwrap().same_tree(&parse_expr("not a").unwrap()));
+    /// assert!(!parse_expr("f(x)").unwrap().same_tree(&parse_expr("f[x]").unwrap()));
+    /// ```
+    pub fn same_tree(&self, other: &Expr) -> bool {
+        stack::guard(|| self.same_node(other))
+    }
+
+    /// The body of [`Expr::same_tree`], for one node.
+    fn same_node(&self, other: &Expr) -> bool {
+        let here = match (&self.kind, &other.kind) {
+            (ExprKind::Unary { op, .. }, ExprKind::Unary { op: o, .. }) => op == o,
+            (ExprKind::Binary { op, .. }, ExprKind::Binary { op: o, .. }) => op == o,
+            (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
+            (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
+            (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
+                true
+            }
+            // The rest hold no expressions, so compare whole.
+            (
+                a @ (ExprKind::Path(_)
+                | ExprKind::Number(_)
+                | ExprKind::Param(_)
+                | ExprKind::SelfValue),
+                b,
+            ) => a == b,
+            _ => false,
+        };
+        let (xs, ys) = (self.children(), other.children());
+        here && xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| x.same_tree(y))
+    }
 }
 
 impl Prec {
@@ -200,7 +284,8 @@ impl Prec {
             Prec::Matching => Prec::Add,
             Prec::Add => Prec::Mul,
             Prec::Mul => Prec::Prefix,
-            Prec::Prefix | Prec::Atom => Prec::Atom,
+            Prec::Prefix => Prec::Postfix,
+            Prec::Postfix | Prec::Atom => Prec::Atom,
         }
     }
 }
@@ -349,7 +434,8 @@ mod tests {
         assert_eq!(Prec::Mul.tighter(), UnaryOp::Neg.prec());
         assert_eq!(Prec::And.tighter(), UnaryOp::Not.prec());
         assert_eq!(UnaryOp::Not.prec().tighter(), Prec::Compare);
-        assert_eq!(Prec::Prefix.tighter(), Prec::Atom);
+        assert_eq!(Prec::Prefix.tighter(), Prec::Postfix);
+        assert_eq!(Prec::Postfix.tighter(), Prec::Atom);
         assert_eq!(Prec::Atom.tighter(), Prec::Atom);
     }
 

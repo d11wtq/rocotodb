@@ -19,8 +19,9 @@
 //! ```
 //!
 //! Everything after this crate sees the IR from `rocoto-ir`, never a
-//! token. So far the parser reads expressions of names, numbers and
-//! operators ([`parser::expr`]), and the [printer](mod@print) writes them back;
+//! token. So far the parser reads expressions of names, numbers,
+//! operators, fields, calls and indexing ([`parser::expr`]), and the
+//! [printer](mod@print) writes them back;
 //! the rest of the grammar comes next.
 
 pub mod ast;

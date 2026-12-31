@@ -15,6 +15,9 @@ fn deepest() -> Vec<String> {
     let nested = |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
     vec![
         nested("(", ")"),
+        nested("f(", ")"),
+        nested("a[", "]"),
+        nested("x.m(", ")"),
         nested("- ", ""),
         nested("not ", ""),
         nested("a ?? ", ""),
@@ -33,7 +36,7 @@ fn the_deepest_trees_parse_and_print_on_a_small_stack() {
                     parse_expr(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
                 let text = print::expr(&e);
                 let again = parse_expr(&text).unwrap();
-                assert_eq!(print::expr(&again), text, "{}", &source[..12]);
+                assert!(again.same_tree(&e), "{}", &source[..12]);
                 // Both trees are dropped here, on the small stack too.
             }
         })

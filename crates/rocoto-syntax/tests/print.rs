@@ -9,7 +9,10 @@ mod common;
 use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
-use rocoto_syntax::ast::{BinaryOp, Expr, ExprKind, Number, NumberKind, Path, UnaryOp};
+use rocoto_syntax::ast::{
+    BinaryOp, Call, Expr, ExprKind, Field, Ident, Index, MethodCall, Number, NumberKind, Path,
+    UnaryOp,
+};
 use rocoto_syntax::lexer::Radix;
 use rocoto_syntax::{parse_expr, print};
 
@@ -54,6 +57,26 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "`a b` :: `where` + type + empty?",
             "`a b`::`where` + type + empty?",
         ),
+        ("(a + b).c", "(a + b).c"),
+        ("(a.b).c", "a.b.c"),
+        ("(-x).abs()", "(-x).abs()"),
+        ("-(x.abs())", "-x.abs()"),
+        ("(-1).abs()", "-1.abs()"),
+        ("(- 1).abs()", "(- 1).abs()"),
+        ("(not a).b", "(not a).b"),
+        ("f ( a , (b) , )", "f(a, b)"),
+        ("x . `where` ( )", "x.`where`()"),
+        ("(t.f)(x)", "(t.f)(x)"),
+        ("t.f(x)", "t.f(x)"),
+        ("(t.f(x))(y)", "t.f(x)(y)"),
+        ("(f(a))[(i + 1)]", "f(a)[i + 1]"),
+        ("(a..b)[0]", "(a..b)[0]"),
+        ("1 . e5", "1.e5"),
+        ("-(0x7f(a))", "- 0x7f(a)"),
+        ("-(1.abs().b[0])", "- 1.abs().b[0]"),
+        ("-((1).abs())", "- 1.abs()"),
+        ("-((-1).abs())", "--1.abs()"),
+        ("-((a + 1).abs())", "-(a + 1).abs()"),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -91,6 +114,13 @@ fn number() -> impl Strategy<Value = Number> {
     })
 }
 
+fn ident(name: Name) -> Ident {
+    Ident {
+        name,
+        span: Span::empty(0),
+    }
+}
+
 fn node(kind: ExprKind) -> Expr {
     Expr {
         kind,
@@ -116,10 +146,36 @@ fn tree() -> impl Strategy<Value = Expr> {
                     rhs: Box::new(rhs),
                 })
             ),
-            (any::<bool>(), inner).prop_map(|(neg, operand)| node(ExprKind::Unary {
+            (any::<bool>(), inner.clone()).prop_map(|(neg, operand)| node(ExprKind::Unary {
                 op: if neg { UnaryOp::Neg } else { UnaryOp::Not },
                 operand: Box::new(operand),
             })),
+            (inner.clone(), name()).prop_map(|(base, field)| node(ExprKind::Field(Field {
+                base: Box::new(base),
+                field: ident(field),
+            }))),
+            (inner.clone(), prop::collection::vec(inner.clone(), 0..3)).prop_map(
+                |(callee, args)| node(ExprKind::Call(Call {
+                    callee: Box::new(callee),
+                    args,
+                }))
+            ),
+            (
+                inner.clone(),
+                name(),
+                prop::collection::vec(inner.clone(), 0..3)
+            )
+                .prop_map(|(receiver, method, args)| node(ExprKind::MethodCall(
+                    MethodCall {
+                        receiver: Box::new(receiver),
+                        method: ident(method),
+                        args,
+                    }
+                ))),
+            (inner.clone(), inner).prop_map(|(base, index)| node(ExprKind::Index(Index {
+                base: Box::new(base),
+                index: Box::new(index),
+            }))),
         ]
     })
 }

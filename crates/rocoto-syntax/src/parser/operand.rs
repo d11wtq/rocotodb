@@ -11,6 +11,9 @@
 //!   -a   not a                                     prefix operators
 //! ```
 //!
+//! An operand that is no prefix operator may have postfix forms after
+//! it ([`super::postfix`]): `t.sno`, `f(x)`.
+//!
 //! A prefix operator's operand is a climb at its own level (§6.3), so
 //! `-a * b` is `(-a) * b`, and `not a = b` is `not (a = b)`. `not` may
 //! begin only an operand that may bind as loosely as it does, so
@@ -79,15 +82,29 @@ impl Parser<'_> {
             }
             TokenKind::Punct(Punct::Minus) => {
                 self.bump();
-                // §2: a `-` directly before a literal is part of it.
+                // §2: a `-` directly before a literal is part of it, so
+                // `-1.abs()` calls `abs` on `-1`.
                 match self.peek(0)? {
                     Some(n) if n.span.start() == token.span.end() => match number_kind(n) {
-                        Some(kind) => self.number(n, kind, Some(token)),
+                        Some(kind) => {
+                            let literal = self.number(n, kind, Some(token))?;
+                            self.postfix(literal)
+                        }
                         None => self.prefix(token, UnaryOp::Neg),
                     },
                     _ => self.prefix(token, UnaryOp::Neg),
                 }
             }
+            _ => {
+                let atom = self.atom(token)?;
+                self.postfix(atom)
+            }
+        }
+    }
+
+    /// An operand that is no operator applied to anything, at `token`.
+    fn atom(&mut self, token: Token) -> Result<Parsed, ParseError> {
+        match token.kind {
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(token.span)?;
@@ -157,7 +174,7 @@ impl Parser<'_> {
     /// `empty?`, `save!`, `$ready?`. Only directly: `empty ?` is a name
     /// and a stray `?`. The lexer leaves them apart, since in a type `T?`
     /// is an option (§3.5).
-    fn segment(&mut self, token: Token) -> Result<(Name, Span), ParseError> {
+    pub(super) fn segment(&mut self, token: Token) -> Result<(Name, Span), ParseError> {
         self.bump();
         if matches!(token.kind, TokenKind::Ident | TokenKind::Param)
             && let Some(mark) = self.peek(0)?

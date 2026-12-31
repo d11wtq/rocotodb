@@ -31,6 +31,7 @@
 pub mod error;
 pub mod expr;
 pub mod operand;
+pub mod postfix;
 
 use std::collections::VecDeque;
 
