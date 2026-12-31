@@ -500,7 +500,21 @@ tuple { n: i32 }[]
   same type.
 - An attribute can have any type, including tuple and relation types, which
   gives nested relations.
-- `()` is `tuple {}`, the empty tuple.
+- `tuple {}` is the type of the empty tuple, whose one value is `{}`
+  (§5).
+- `fn(T, U) -> V` is the type of a function (§10). Leaving out `-> V`
+  means `-> tuple {}`, as it does in a declaration, so `fn(str)` takes a
+  string and gives nothing.
+- As in Rust, a function type's result reaches as far as it can:
+  `fn(i32) -> i32[]` gives an array. Parentheses group a type, as in
+  `(fn(i32) -> i32)[]`, which parses but is refused by the checker
+  (§7.5). `(T)` is just `T`, and `()` is no type.
+- `[]` and `?` apply to the type before them, left to right: `i32?[]` is
+  an array of options, and `i32[]?` an option of an array.
+- A type's arguments close with `>`, even where the next token begins
+  with one: in `let n: option<i32>= 1`, the `>=` is `>` and then `=`.
+  Likewise `str??` is an option of an option, though `??` alone is an
+  operator (§6.3).
 - `struct` is not needed: a tuple is already a struct with named, unordered
   fields.
 - Rust-style positional tuples `(a, b)` are not included.
@@ -532,7 +546,7 @@ type shipment_tpl = tuple { ...shipment };
   This is the same form as projection on values (§7.2), applied to
   headings.
 - Naming a shape where a type is expected is an error, which suggests the fix:
-  "`shipment` is a shape, not a type; did you mean `tuple shipment`?"
+  "`shipment` is a shape, not a type; did you mean `tuple { ...shipment }`?"
 
 ### 3.5 Generics
 
@@ -634,8 +648,9 @@ fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
 A bound says what a parameter must support: `shape`, or one or more protocols
-(§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4), so equality
-needs no bound.
+(§3.6), as in `<T: ordered + numeric>`. A type parameter never stands for
+a function type (§7.5), and every other type has equality (§4), so
+equality needs no bound.
 
 #### Generic headings
 
@@ -997,6 +1012,10 @@ relations and in keys. Keys on floats remain a bad idea, because computed
 values rarely compare equal (`0.1 + 0.2 != 0.3`). So declaring a key that
 includes a float attribute is allowed but draws a warning. This includes a
 float inside a user type or a tuple-valued attribute.
+
+**Functions** cannot be compared, so `=` on two functions is a type error.
+They are not values that other types can hold (§7.5), so every other type
+has equality.
 
 Ordering comes from the `ordered` protocol (§3.6). An enum is ordered only if
 it derives or implements `ordered`.
@@ -1379,9 +1398,16 @@ is evaluated for each tuple of `r`.
   `sum(sp, |t| t.qty * t.price)`: where a parameter's type is a function of
   a tuple, a bare expression can be given, with the tuple's attributes in
   scope, as in the brace form (§7.2).
-- Function types such as `fn(tuple { ...S }) -> T` are allowed only as
-  parameter types. They cannot appear in a heading, because functions
-  cannot be compared for equality (§4).
+- A function type such as `fn(tuple { ...S }) -> T` can only be a
+  parameter's type or a local `let`'s, never a `stored let`'s (§9), and
+  never part of another type: not an
+  array's element, an option's, a type argument, an attribute's type or a
+  function's result. Every closure is inlined where it is called (§10), so
+  it must be known where it is called, and one taken from an array by an
+  index known only at run time could not be. It also cannot be compared
+  (§4). A stored function can still take one as a parameter. To choose
+  between strategies, `match` on an enum and call a named function in
+  each arm (§6.1).
 - `sum` and `count` of an empty relation are `0`. `avg`, `min` and `max` of
   one have no value, so they return `T?`.
 
@@ -1922,8 +1948,9 @@ its value:
   used where it is in scope.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
-- Function types cannot appear in a heading (§7.5), so a closure is never
-  stored. Name a stored function instead.
+- A function type is only ever a parameter's or a local `let`'s (§7.5), so a
+  closure is never held in a value or stored. Name a stored function
+  instead.
 - Every closure is inlined where it is called, because the engine runs
   expressions, not function values.
 - **Deferred:** returning a closure from a function. Its body could depend
@@ -2604,7 +2631,7 @@ Every error carries:
 - `code`, as above;
 - `message`, for people;
 - `spans`, where in the script, with labels, as rustc shows them;
-- `help`, an optional suggestion, such as "did you mean `tuple shipment`?";
+- `help`, an optional suggestion, such as "did you mean `tuple { ...shipment }`?";
 - `details`, fields particular to the code: for `constraint.key`, the
   relvar, the key and the values that clashed;
 - `statement` and `undone`: which statement failed, and whether results
