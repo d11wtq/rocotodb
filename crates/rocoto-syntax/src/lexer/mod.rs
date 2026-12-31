@@ -88,6 +88,7 @@ pub mod string;
 pub mod token;
 
 pub use error::{LexError, LexErrorKind, Unclosed};
+pub use ident::is_bare;
 pub use keyword::Keyword;
 pub use number::{NumberError, Radix};
 pub use punct::Punct;

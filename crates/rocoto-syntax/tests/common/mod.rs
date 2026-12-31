@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Helpers for the parser's tests.
+//! Helpers for the parser's tests. Each test binary uses some of them.
+
+#![allow(dead_code)]
 
 use rocoto_syntax::ast::{Expr, ExprKind};
 use rocoto_syntax::parse_expr;
@@ -22,6 +24,32 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Binary { op, lhs, rhs } => {
             format!("({} {} {})", op.as_str(), sexp(lhs), sexp(rhs))
         }
+    }
+}
+
+/// Whether `a` and `b` are the same tree, wherever each was written.
+pub(crate) fn same(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Path(x), ExprKind::Path(y)) => x == y,
+        (ExprKind::Number(x), ExprKind::Number(y)) => x == y,
+        (ExprKind::Param(x), ExprKind::Param(y)) => x == y,
+        (ExprKind::SelfValue, ExprKind::SelfValue) => true,
+        (
+            ExprKind::Unary { op, operand },
+            ExprKind::Unary {
+                op: op2,
+                operand: o2,
+            },
+        ) => op == op2 && same(operand, o2),
+        (
+            ExprKind::Binary { op, lhs, rhs },
+            ExprKind::Binary {
+                op: op2,
+                lhs: l2,
+                rhs: r2,
+            },
+        ) => op == op2 && same(lhs, l2) && same(rhs, r2),
+        _ => false,
     }
 }
 
