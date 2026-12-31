@@ -10,6 +10,7 @@
 #   integration / <crate>             cargo test -p <crate> --test '*'
 #   doc / <crate>                     cargo test -p <crate> --doc
 #   coverage / <crate>                cargo llvm-cov -p <crate>
+#   fuzz-check                        the fuzz targets still build
 #   ci-ok                             passes only if every job above did
 #
 # The per-crate jobs are a matrix over the workspace's members, read from
@@ -183,11 +184,31 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The fuzz targets (fuzz/) run nightly, in fuzz.yml. This keeps them
+  # compiling, formatted and lint-free on every PR, so a change to the
+  # code they call can't break them unseen. fuzz/ is a workspace of its
+  # own, on its own pinned nightly, so the jobs above don't cover it.
+  fuzz-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fuzz
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the nightly pinned in fuzz/rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+
   # The one check for branch protection to require. A job that was
   # skipped because something it needs failed counts as a failure.
   ci-ok:
     if: always()
-    needs: [headers, fmt, clippy, rustdoc, deny, crates, unit, integration, doc, coverage]
+    needs:
+      [headers, fmt, clippy, rustdoc, deny, crates, unit, integration, doc, coverage, fuzz-check]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

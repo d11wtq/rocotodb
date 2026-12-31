@@ -4,8 +4,9 @@
 # Dependabot opens PRs for stale dependencies every Friday: Cargo crates,
 # and the GitHub Actions the workflows use. Minor and patch updates come
 # grouped in one PR per ecosystem; a major update comes on its own, since
-# it can break things. The Rust toolchain isn't covered: bump
-# rust-toolchain.toml by hand, in its own PR (CLAUDE.md).
+# it can break things. The Rust toolchains aren't covered: bump
+# rust-toolchain.toml and fuzz/rust-toolchain.toml by hand, each in its
+# own PR (CLAUDE.md).
 
 version: 2
 updates:
@@ -17,6 +18,16 @@ updates:
     open-pull-requests-limit: 10
     groups:
       cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The fuzz targets' own workspace (fuzz/), for libfuzzer-sys.
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+      day: friday
+    groups:
+      fuzz-minor-and-patch:
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

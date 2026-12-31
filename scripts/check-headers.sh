@@ -69,7 +69,7 @@ while IFS= read -r -d '' file; do
   case "$file" in
     # Formats with no comment syntax, and the license texts themselves.
     # proptest writes its regression files itself.
-    *.json | *.proptest-regressions | Cargo.lock | LICENSE-*) continue ;;
+    *.json | *.proptest-regressions | Cargo.lock | */Cargo.lock | LICENSE-*) continue ;;
   esac
   has_header "$file" || missing+=("$file")
 done <"$list"

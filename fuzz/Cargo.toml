@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# The fuzz targets, for cargo-fuzz (CLAUDE.md, "Tests"). Each target is a
+# `[[bin]]` in `fuzz_targets/`, run with `cargo fuzz run <target>` from
+# this directory, on the nightly pinned in `rust-toolchain.toml` here.
+#
+# This is a workspace of its own, not a member of the main one: it needs
+# nightly, and its dependencies are tools, not part of rocotodb.
+
+[package]
+name = "rocoto-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+rocoto-syntax = { path = "../crates/rocoto-syntax" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "lexer"
+path = "fuzz_targets/lexer.rs"
+test = false
+doc = false
+bench = false

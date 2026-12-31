@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# cargo-fuzz needs nightly, for its sanitizer and coverage flags. Pinned,
+# like the stable toolchain at the root, so a new nightly can't break the
+# fuzz jobs overnight. Bump it by hand, in its own PR.
+[toolchain]
+channel = "nightly-2026-12-30"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

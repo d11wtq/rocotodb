@@ -26,7 +26,9 @@ anything.
   warnings as errors, so broken links fail.
 - License headers: `scripts/check-headers.sh`.
 - Dependencies' licenses and advisories: `cargo deny check` (`deny.toml`).
-- Fuzz (nightly toolchain): `cargo +nightly fuzz run <target>` in `fuzz/`.
+- Fuzz: `cargo fuzz run <target>` in `fuzz/` (`cargo install cargo-fuzz`
+  first). `fuzz/` has its own pinned nightly, in its
+  `rust-toolchain.toml`; bump it by hand, like the stable one.
 - Toolchain: pinned in `rust-toolchain.toml`, for development and CI
   alike. Bump it in its own PR, fixing whatever new lints it brings.
 
@@ -186,9 +188,12 @@ isn't finished.
   in the workflow), so its runs are repeatable; locally each run tries
   new cases. Commit the `.proptest-regressions` files proptest writes
   when a case fails, so it is always tested again.
-- **Fuzz targets** (`cargo-fuzz`) cover the parser, the type checker,
-  storage decoding and the wire protocol. They run nightly. Every find
-  becomes an ordinary regression test.
+- **Fuzz targets** (`cargo-fuzz`, in `fuzz/fuzz_targets/`) cover the
+  lexer, and are to cover the parser, the type checker, storage decoding
+  and the wire protocol. A target checks what must hold for any input,
+  not only that nothing panics. They run nightly (`fuzz.yml`). Every
+  find becomes an ordinary regression test in the crate it broke: shrink
+  it with `cargo fuzz tmin <target> <file>`, then test that input.
 - **Every bug fix comes with a test** that fails without it.
 - **Coverage** is reported per crate in CI. A PR that lowers it says why.
 
@@ -205,7 +210,8 @@ integration / <crate>                     scripts/test-kind.sh integration <crat
 doc / <crate>                             scripts/test-kind.sh doc <crate>
 coverage / <crate>                        cargo llvm-cov -p <crate>
 differential                              engine vs rocoto-reference (to come)
-fuzz / <target>                           nightly, on a schedule (to come)
+fuzz-check                                the fuzz targets build (fuzz/)
+fuzz / <target>                           nightly, on a schedule (fuzz.yml)
 ci-ok                                     passes only if every job did
 ```
 
@@ -213,7 +219,7 @@ The per-crate jobs are a matrix over the workspace's members, read from
 `cargo metadata`, so a new crate gets its jobs with no change to the
 workflow. Branch protection requires `ci-ok` alone, which covers every
 other job, new ones included. Every job uses the pinned toolchain; the
-fuzz jobs will also use a pinned nightly. Warnings fail CI.
+fuzz jobs use the nightly pinned in `fuzz/`. Warnings fail CI.
 
 Dependabot (`.github/dependabot.yml`) opens PRs for stale crates and
 GitHub Actions every Friday. Review them like any other PR. DataFusion,

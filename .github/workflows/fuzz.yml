@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# The fuzz targets in `fuzz/` (CLAUDE.md, "Tests"), run every night, and
+# by hand from the Actions tab:
+#
+#   targets                 the `[[bin]]`s of fuzz/Cargo.toml, as a list
+#   fuzz / <target>         cargo fuzz run <target>, for 15 minutes
+#
+# Each target's corpus, the inputs that reached new code, is kept in the
+# Actions cache from one night to the next, so each run starts where the
+# last one stopped, even if the last one found something. A find fails
+# the job and is uploaded as an artifact: it then becomes a regression
+# test in the crate it broke.
+#
+# CI's `fuzz-check` job (ci.yml) keeps the targets compiling on every PR,
+# so this workflow only fails for what fuzzing finds.
+
+name: Fuzz
+
+on:
+  schedule:
+    # 03:17 UTC: off the hour, when the runners are less busy.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: fuzz
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the nightly pinned in fuzz/rust-toolchain.toml.
+      - run: rustup toolchain install
+      - id: list
+        run: |
+          list=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -c '[.packages[].targets[] | select(.kind == ["bin"]) | .name] | sort')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "Targets: $list"
+
+  fuzz:
+    name: fuzz / ${{ matrix.target }}
+    needs: targets
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          key: ${{ matrix.target }}
+      # cargo-fuzz has no `--locked`: fetching first fails instead if
+      # fuzz/Cargo.lock is out of date.
+      - run: cargo fetch --locked
+      # Last night's corpus, if there is one. Cache entries can't be
+      # overwritten, so each run saves its own and restores the newest.
+      - uses: actions/cache/restore@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      # No sanitizer: the code is safe Rust, so what fuzzing can find is a
+      # panic, an overflow (debug assertions are on), or a hang, which
+      # `-timeout` turns into a find. A target that reaches `unsafe` code
+      # should drop `--sanitizer none`, for AddressSanitizer.
+      - id: fuzz
+        run: >
+          cargo fuzz run --sanitizer none "${{ matrix.target }}" --
+          -max_total_time=900 -timeout=10
+      - if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+      # The corpus, cut down to the inputs that cover something no other
+      # input does, so it doesn't grow without end, then saved. Both run
+      # after a find too, so the night's corpus isn't lost to it; the job
+      # still fails. A find is in `artifacts/`, not the corpus, so `cmin`
+      # doesn't trip on it.
+      - id: cmin
+        if: >
+          !cancelled() &&
+          (steps.fuzz.outcome == 'success' || steps.fuzz.outcome == 'failure')
+        run: cargo fuzz cmin --sanitizer none "${{ matrix.target }}"
+      - if: "!cancelled() && steps.cmin.outcome == 'success'"
+        uses: actions/cache/save@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}

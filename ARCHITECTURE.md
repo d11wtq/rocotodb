@@ -77,7 +77,7 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
-And in `rocoto-syntax`, the lexer.
+And in `rocoto-syntax`, the lexer, with a fuzz target for it.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -526,8 +526,11 @@ Authentication comes before the server listens on anything but loopback
 - **Property tests:** key encodings sort as their values do and are
   prefix-free; an AST prints and parses back to itself; the parser and
   checker never panic, and their spans fall inside the input.
-- **Fuzzing:** the parser and checker, storage decoding, and Flight
-  messages and batches. Runs nightly; finds become regression tests.
+- **Fuzzing:** the lexer so far; then the parser and checker, storage
+  decoding, and Flight messages and batches. Runs nightly, each target
+  from the corpus the last night left; finds become regression tests.
+  `fuzz/` is a workspace of its own, since cargo-fuzz needs nightly and
+  its dependencies have no place in rocotodb's.
 - **Later, with serializable isolation:** random concurrent histories,
   checked for serializability as Elle does.
 
