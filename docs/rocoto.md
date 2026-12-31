@@ -648,9 +648,9 @@ fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
 A bound says what a parameter must support: `shape`, or one or more protocols
-(§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4), so
-equality needs no bound. A type parameter never stands for a function
-type (§7.5).
+(§3.6), as in `<T: ordered + numeric>`. A type parameter never stands for
+a function type (§7.5), and every other type has equality (§4), so
+equality needs no bound.
 
 #### Generic headings
 
@@ -1399,7 +1399,8 @@ is evaluated for each tuple of `r`.
   a tuple, a bare expression can be given, with the tuple's attributes in
   scope, as in the brace form (§7.2).
 - A function type such as `fn(tuple { ...S }) -> T` can only be a
-  parameter's type or a `let`'s, and never part of another type: not an
+  parameter's type or a local `let`'s, never a `stored let`'s (§9), and
+  never part of another type: not an
   array's element, an option's, a type argument, an attribute's type or a
   function's result. Every closure is inlined where it is called (§10), so
   it must be known where it is called, and one taken from an array by an
@@ -1947,7 +1948,7 @@ its value:
   used where it is in scope.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
-- A function type is only ever a parameter's or a `let`'s (§7.5), so a
+- A function type is only ever a parameter's or a local `let`'s (§7.5), so a
   closure is never held in a value or stored. Name a stored function
   instead.
 - Every closure is inlined where it is called, because the engine runs
@@ -2630,7 +2631,7 @@ Every error carries:
 - `code`, as above;
 - `message`, for people;
 - `spans`, where in the script, with labels, as rustc shows them;
-- `help`, an optional suggestion, such as "did you mean `tuple shipment`?";
+- `help`, an optional suggestion, such as "did you mean `tuple { ...shipment }`?";
 - `details`, fields particular to the code: for `constraint.key`, the
   relvar, the key and the values that clashed;
 - `statement` and `undone`: which statement failed, and whether results
