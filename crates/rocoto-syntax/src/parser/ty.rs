@@ -159,7 +159,8 @@ impl Parser<'_> {
             let t = p.ty()?;
             Ok((t.ty, t.depth))
         })?;
-        self.shallower();
+        // The result is inside this level too, so that `fn() -> fn() -> …`
+        // finds the limit on the way in.
         let (result, depth, end) = match self.eat(Punct::Arrow)? {
             Some(_) => {
                 let r = self.ty()?;
@@ -167,6 +168,7 @@ impl Parser<'_> {
             }
             None => (None, depth, close),
         };
+        self.shallower();
         let kind = TypeKind::Fn { params, result };
         ParsedType::node(kind, word.span.to(end), &[depth])
     }
