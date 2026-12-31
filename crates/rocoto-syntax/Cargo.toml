@@ -18,6 +18,7 @@ publish.workspace = true
 
 [dependencies]
 rocoto-ir.workspace = true
+stacker.workspace = true
 unicode-normalization.workspace = true
 unicode-properties.workspace = true
 

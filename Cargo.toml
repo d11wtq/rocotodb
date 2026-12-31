@@ -31,6 +31,10 @@ ethnum = { version = "1.5", default-features = false }
 # Both must be on the same Unicode version, which a test checks.
 unicode-normalization = "0.1.26"
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
+# Stack growth on demand, so that recursing on a tree as deep as the
+# language allows never overflows, whatever the build (rocoto-syntax).
+# What rustc and DataFusion use for the same job.
+stacker = "0.1.25"
 # The storage engine under rocoto-storage, behind its `Engine` trait.
 fjall = "3.1"
 # Temporary directories for on-disk tests, as a dev-dependency only.

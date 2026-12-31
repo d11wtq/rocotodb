@@ -30,6 +30,7 @@ use super::error::{ParseError, ParseErrorKind};
 use super::operand::Parsed;
 use crate::ast::{Assoc, BinaryOp, Expr, ExprKind, Prec};
 use crate::lexer::{Keyword, Punct, TokenKind};
+use crate::stack;
 
 impl Parser<'_> {
     /// An expression, as far as it goes.
@@ -40,6 +41,13 @@ impl Parser<'_> {
     /// An expression whose operators all bind at least as tightly as
     /// `min`.
     pub(super) fn climb(&mut self, min: Prec) -> Result<Parsed, ParseError> {
+        // Every recursion of the parser passes through here.
+        stack::guard(|| self.chain(min))
+    }
+
+    /// The body of [`Parser::climb`]: an operand and the chain of
+    /// operators after it.
+    fn chain(&mut self, min: Prec) -> Result<Parsed, ParseError> {
         let mut lhs = self.operand(min)?;
         let mut last: Option<BinaryOp> = None;
         while let Some((op, at, width)) = self.operator()? {

@@ -23,6 +23,7 @@ use std::fmt::{self, Write};
 
 use super::name::name;
 use crate::ast::{Assoc, Expr, ExprKind, Prec, UnaryOp};
+use crate::stack;
 
 /// `e` as text.
 ///
@@ -41,6 +42,11 @@ pub fn expr(e: &Expr) -> String {
 
 /// Writes `e` as text.
 pub fn write(out: &mut impl Write, e: &Expr) -> fmt::Result {
+    stack::guard(|| write_node(out, e))
+}
+
+/// The body of [`write`], for one node.
+fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
     match &e.kind {
         ExprKind::Path(path) => {
             for (i, segment) in path.segments.iter().enumerate() {
