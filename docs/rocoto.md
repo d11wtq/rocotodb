@@ -491,6 +491,7 @@ tuple { n: i32 }[]
 ```
 
 - A *heading* is a set of `name: type` pairs, and the order is irrelevant.
+  Results still show their attributes in an order, for display (§13).
   Tuple and relation types are structural: two with the same heading are the
   same type.
 - An attribute can have any type, including tuple and relation types, which
@@ -2347,6 +2348,48 @@ ok(5)                              { kind: "ok", fields: [5] }
   `switch (w.kind)` narrows and checks for exhaustiveness. Ruby's pattern
   matching (`case w in { kind: "crossbow", fields: [a] }`) needs nothing
   generated.
+
+#### Attribute order
+
+A heading is a set (§3.3), but a result is shown as a table, and Arrow's
+columns come in an order. So every result has a display order for its
+attributes. It is presentation only: no type, comparison, join or key ever
+sees it, and two relations that differ only in it are equal.
+
+```
+stored let readings: relation { site: str, taken: timestamp, temp: f64 } key { site, taken };
+
+readings                                       // site, taken, temp: as declared
+readings where temp > 30.0                     // site, taken, temp: kept
+readings { temp, site }                        // temp, site: as written
+readings rename { temp -> `Temp (°C)` }        // site, taken, `Temp (°C)`: renamed in place
+readings join sites                            // every attribute, in name order
+(readings join sites) { `Site`: name, `Temp (°C)`: temp }   // `Site`, `Temp (°C)`
+```
+
+- A relvar, a stored variable and a type show their attributes in the
+  order their declaration wrote them, as SQL's `SELECT *` does.
+  `alter … add` puts new attributes last.
+- A brace form (§7.2) shows them in the order it writes them. A `...` or a
+  spread shows the attributes it brings at its place, in their own order,
+  without those `except` removes or the form names elsewhere. So
+  `r { sno, ... }` moves `sno` to the front.
+- What keeps the heading keeps the order: `where`, `order by`, `limit` and
+  `offset`, `sole`, and the operators that need matching headings or
+  return their left operand's, `|`, `&`, `-`, `^`, `=~` and `!~`, which
+  take the order of their left operand. `insert`, `delete` and `update`
+  return their tuples (§8) in their relvar's order.
+- `rename` keeps each attribute where it was, under its new name.
+- Everything else that builds a heading, such as `join`, `*`, `compose`,
+  `group`, `ungroup` and `traverse`, shows its attributes in name order.
+  A final brace form gives any other order.
+- The same rules apply inside: a relation-valued attribute, a tuple and an
+  array of tuples have an order for their own attributes.
+
+So a query gets the columns people read from one final brace form or
+`rename`, with quoted names for the titles (§2). Clients keep the order:
+the Arrow schema lists the columns in it, and a client library builds its
+records in it, as a Ruby `Hash` keeps the order of its keys.
 
 ### 13.1 Parameters
 
