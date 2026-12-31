@@ -187,7 +187,13 @@ proptest! {
     #[test]
     fn tokens_and_errors_cover_the_script_in_order(source in script()) {
         let mut at = 0;
-        for item in lex(&source) {
+        let items: Vec<_> = lex(&source).collect();
+        // What was left open is reported once, as the last item.
+        let unterminated = items.iter().position(|item| {
+            matches!(item, Err(LexError { kind: LexErrorKind::Unterminated { .. }, .. }))
+        });
+        prop_assert!(unterminated.is_none_or(|i| i + 1 == items.len()), "{items:?}");
+        for item in items {
             let span = match item {
                 Ok(token) => token.span,
                 Err(LexError { span, .. }) => span,

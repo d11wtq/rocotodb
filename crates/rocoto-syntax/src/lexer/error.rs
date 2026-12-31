@@ -23,7 +23,10 @@
 //!
 //! A string or interpolation left open is found only at the end of the
 //! script, so its error has an empty span there, and names where the
-//! string was opened ([`LexErrorKind::Unterminated`]).
+//! string was opened ([`LexErrorKind::Unterminated`]). A raw string left
+//! open is one token that runs to the end, so its error covers it, from
+//! its opening. Either way it is the last item: only the innermost thing
+//! left open is reported.
 //!
 //! `r#` followed by neither a letter nor `_` is not a raw identifier at
 //! all: it lexes as the name `r`, then whatever follows, so `r#1` is `r`
@@ -122,7 +125,7 @@ impl fmt::Display for LexError {
             LexErrorKind::InvalidEscape(e) => e.fmt(f),
             LexErrorKind::NotAscii(c) => write!(
                 f,
-                "`{}` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes",
+                "`{}` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes, in `b\"…\"`, since raw bytes have none",
                 c.escape_debug()
             ),
             LexErrorKind::Unterminated { opened, what } => match what {
@@ -186,7 +189,7 @@ mod tests {
             (
                 LexErrorKind::NotAscii('é'),
                 "syntax.not_ascii",
-                "`é` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes",
+                "`é` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes, in `b\"…\"`, since raw bytes have none",
             ),
             (
                 LexErrorKind::Unterminated {

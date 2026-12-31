@@ -29,7 +29,10 @@
 //! first few bytes, so the lexer never backtracks, and its work is
 //! linear in the script's length.
 //!
-//! **No context.** What a token is never depends on what came before it.
+//! **No context, outside strings.** What an ordinary token is never
+//! depends on what came before it. Strings are the exception: inside
+//! one, text is read differently, and a `}` closes an interpolation or
+//! is a brace depending on the stack described under **Strings** below.
 //! Two rules of §2 seem to need context, and the parser applies both,
 //! because only it knows where an operand begins:
 //!
@@ -242,6 +245,12 @@ impl Iterator for Lexer<'_> {
         };
         self.pos = end;
         let span = Span::new(start, end);
+        if let Err(LexErrorKind::Unterminated { .. }) = kind {
+            // A raw string left open runs to the end of the script, past
+            // every string and interpolation around it. It is the one
+            // error for what was left open, so they are closed too.
+            self.modes.clear();
+        }
         Some(match kind.and_then(|kind| self.step(kind, span)) {
             Ok(kind) => Ok(Token { kind, span }),
             Err(kind) => Err(LexError { kind, span }),

@@ -93,8 +93,9 @@ resolved, so the AST stays close to what was written. Printing then
 parsing gives the same AST, and property tests check that.
 
 The lexer gives tokens as a kind and a span, and never copies text.
-It needs no context: what a token is never depends on what came before
-it. Two rules of §2 look as if they need context, and the parser
+Outside strings it needs no context: what an ordinary token is never
+depends on what came before it. Inside a string, and for the `}` that
+closes an interpolation, the lexer's stack decides (below). Two rules of §2 look as if they need context, and the parser
 applies both, by checking that two tokens' spans touch. A `-` directly
 before a literal is part of it where an operand begins (`-128`). A `?`
 or `!` directly after a name is part of the name (`empty?`, `next!`),

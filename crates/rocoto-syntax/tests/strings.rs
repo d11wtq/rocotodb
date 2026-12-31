@@ -185,6 +185,16 @@ fn an_interpolation_left_open_is_an_error_at_the_end() {
 }
 
 #[test]
+fn a_raw_string_left_open_inside_an_interpolation_is_one_error() {
+    // The raw string swallows the rest of the script, interpolation and
+    // outer string included, so it is the one thing left open.
+    let source = r##""#{ r"abc"##;
+    let error = last_error(source);
+    assert_eq!(error.code(), "syntax.unterminated_string");
+    assert_eq!(error.span.text(source), Some(r#"r"abc"#));
+}
+
+#[test]
 fn nothing_follows_the_error_for_what_was_left_open() {
     // `take`, so a lexer that kept giving the error would fail here and
     // not hang.
