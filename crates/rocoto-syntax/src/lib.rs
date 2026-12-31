@@ -13,14 +13,18 @@
 //!        │ lexer
 //!        ▼
 //!   Ident(s) Keyword(where) Ident(qty) Punct(>) Int(100)
-//!        │ parser (to come)
+//!        │ parser
 //!        ▼
 //!   Where { input: s, predicate: Gt(qty, 100) }
 //! ```
 //!
 //! Everything after this crate sees the IR from `rocoto-ir`, never a
-//! token. So far it holds the [`lexer`]; the parser and AST come next.
+//! token. So far the parser reads operands, such as names and numbers
+//! ([`parser::operand`]); the rest of the grammar comes next.
 
+pub mod ast;
 pub mod lexer;
+pub mod parser;
 
 pub use lexer::{LexError, Lexer, Token, TokenKind, lex};
+pub use parser::{ParseError, Parser, parse_expr};

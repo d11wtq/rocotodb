@@ -1159,6 +1159,11 @@ tightest to loosest:
 - A `-` written directly before a literal is part of it (§2), so `-1.abs()`
   calls `abs` on `-1`, while `-x.abs()` is `-(x.abs())`.
 
+An expression may be at most 256 deep, counting each operator and each
+pair of parentheses around what it applies to, so `((a))` and `- - a`
+are 3 deep. A deeper one is `syntax.too_deep`, so that no script can
+exhaust the stack of whatever reads it.
+
 A clause applies to everything before it, so a query reads from left to
 right, as SQL does:
 
