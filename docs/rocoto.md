@@ -2400,6 +2400,11 @@ readings join sites                            // every attribute, in name order
   `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`. An empty one takes its
   written type's, as in `relation { sno: sno, city: str } []`, or, with no
   type written, name order.
+- The first tuple decides at every depth, nested relations, tuples and
+  arrays included, so one schema holds. In
+  `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`,
+  every `v` shows `b, a`: the first `v` is empty, so its written type
+  gives the order.
 
 So a query gets the columns people read from one final brace form or
 `rename`, with quoted names for the titles (§2). Clients keep the order:
