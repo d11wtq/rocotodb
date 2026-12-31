@@ -18,7 +18,7 @@
 //!
 //! Two rules of §2 are applied here, by checking that two tokens touch:
 //! a `-` directly before a literal is part of it, and a `?` or `!`
-//! directly after a bare name is part of the name.
+//! directly after a bare name, or a parameter's, is part of the name.
 
 use rocoto_ir::{MAX_NAME_LEN, Name, Span};
 
@@ -106,8 +106,8 @@ impl Parser<'_> {
             }
             TokenKind::Ident | TokenKind::QuotedName => self.path(token),
             TokenKind::Param => {
-                self.bump();
-                Parsed::leaf(ExprKind::Param(self.name(token)), token.span)
+                let (name, span) = self.segment(token)?;
+                Parsed::leaf(ExprKind::Param(name), span)
             }
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();
@@ -150,26 +150,29 @@ impl Parser<'_> {
         Parsed::leaf(ExprKind::Path(Path { segments }), span)
     }
 
-    /// The name at `token`, a name or quoted name, and its span.
+    /// The name at `token`, a name, quoted name or parameter, and its
+    /// span.
     ///
     /// A `?` or `!` directly after a bare name is part of it (§2):
-    /// `empty?`, `save!`. The lexer leaves them apart, since in a type
-    /// `T?` is an option (§3.5).
+    /// `empty?`, `save!`, `$ready?`. Only directly: `empty ?` is a name
+    /// and a stray `?`. The lexer leaves them apart, since in a type `T?`
+    /// is an option (§3.5).
     fn segment(&mut self, token: Token) -> Result<(Name, Span), ParseError> {
         self.bump();
-        if token.kind == TokenKind::Ident
+        if matches!(token.kind, TokenKind::Ident | TokenKind::Param)
             && let Some(mark) = self.peek(0)?
             && matches!(mark.kind, TokenKind::Punct(Punct::Question | Punct::Bang))
             && mark.span.start() == token.span.end()
         {
             self.bump();
             let span = token.span.to(mark.span);
-            if span.len() > MAX_NAME_LEN {
-                let (len, max) = (span.len(), MAX_NAME_LEN);
+            let name = format!("{}{}", self.name(token).as_str(), self.text(mark.span));
+            if name.len() > MAX_NAME_LEN {
+                let (len, max) = (name.len(), MAX_NAME_LEN);
                 let kind = ParseErrorKind::Lex(LexErrorKind::NameTooLong { len, max });
                 return Err(ParseError { kind, span });
             }
-            return Ok((Name::new(self.text(span)), span));
+            return Ok((Name::new(name), span));
         }
         Ok((self.name(token), token.span))
     }

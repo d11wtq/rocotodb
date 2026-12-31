@@ -68,11 +68,23 @@ fn a_question_or_bang_directly_after_a_bare_name_is_part_of_it() {
         ("save!", "save!"),
         ("std::empty?", "std::empty?"),
         ("a!::b?", "a!::b?"),
+        ("$ready?", "$ready?"),
+        ("$type!", "$type!"),
         ("`ready?`", "ready?"),
     ] {
         assert_eq!(parsed(source), tree, "{source}");
     }
-    for (source, at) in [("a ?", "?"), ("`a`?", "?"), ("a!!", "!"), ("1?", "?")] {
+    // Only directly: whitespace between them leaves the mark apart.
+    for (source, at) in [
+        ("a ?", "?"),
+        ("empty ?", "?"),
+        ("empty\n!", "!"),
+        ("$ready ?", "?"),
+        ("`a`?", "?"),
+        ("a!!", "!"),
+        ("$a?!", "!"),
+        ("1?", "?"),
+    ] {
         assert_eq!(
             refused(source),
             ("syntax.unexpected_token", at.into()),
@@ -83,6 +95,16 @@ fn a_question_or_bang_directly_after_a_bare_name_is_part_of_it() {
     assert_eq!(parsed(&format!("{longest}?")), format!("{longest}?"));
     let source = format!("{longest}a?");
     assert_eq!(refused(&source), ("syntax.name_too_long", source.clone()));
+    // A parameter's `$` is not part of its name (§13.1).
+    assert_eq!(parsed(&format!("${longest}?")), format!("${longest}?"));
+    let source = format!("${longest}a?");
+    assert_eq!(refused(&source), ("syntax.name_too_long", source.clone()));
+    let e = parse_expr("$ready?").unwrap();
+    assert_eq!(e.span, Span::new(0, 7));
+    let ExprKind::Param(name) = e.kind else {
+        panic!()
+    };
+    assert_eq!(name.as_str(), "ready?");
 }
 
 #[test]
@@ -132,7 +154,7 @@ fn operand() -> impl Strategy<Value = String> {
     let leaf = prop_oneof![
         "[a-z][a-z0-9_]{0,3}[?!]?",
         "`[a-z]( [a-z]{1,2})?`",
-        "\\$[a-z]{1,3}",
+        "\\$[a-z]{1,3}[?!]?",
         "-?(0|[1-9][0-9]{0,3}|0x[0-9a-f]{1,3}|[0-9]\\.[0-9]{1,2}|[0-9]e[0-9])",
         Just("self".to_owned()),
         "[a-z]{1,3} ?:: ?[a-z]{1,3}",
