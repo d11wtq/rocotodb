@@ -189,7 +189,7 @@ ASCII. They take the escapes of strings except `\u` and `\#`, and add
 
 | Type | Notes |
 |---|---|
-| `bool` | Built in as `enum { false, true }` (§3.2), deriving `ordered`, so `false < true`. A `match` on one is checked like any other. |
+| `bool` | Built in as `enum { false, true }` (§3.2), deriving `ordered`, so `false < true`. A `match` on one is checked like any other. It is stored and sent as Arrow's `Boolean`, not in the tagged form of other enums (§13). |
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
 | `f32 f64` | NaN is excluded; see §4. |
 | `decimal<p, s>` | Exact decimals, for money. See below. |
@@ -1156,7 +1156,9 @@ match status {
 | `(p)` | what `p` matches |
 
 - A quoted name is a name, so `` `_` `` binds a variable called `_`.
-- In braces, a bare name binds the field of that name (§5, punning), and
+- In braces, a bare name binds the field of that name (§5, punning),
+  even when it is also the name of a variant: `{ true }` binds a field
+  called `true`. To test for the variant, write it out: `{ ready: true }`.
   `name: p` matches the field with `p`. Without `...`, every field must be
   listed. `...` stands for the remaining fields, and `...rest` binds them
   as a tuple. There is at most one, and it comes last.
@@ -2418,7 +2420,8 @@ x := 5                        // {}, which shows nothing
   array an `Array`, and `{}` gives `nil`.
 
 Enum values, `option` and `result` included, cross in a tagged form that
-loses nothing, in both directions. Many client languages, such as Ruby and
+loses nothing, in both directions. `bool` is the exception: it crosses as
+a native Boolean (§3.1), as `auto: false` does below. Many client languages, such as Ruby and
 TypeScript, have no enums of their own, and this form suits them all:
 
 ```
