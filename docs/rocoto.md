@@ -1001,6 +1001,8 @@ Rocoto a `{` in expression position starts a tuple when it is followed by
 `}`, by a name and then `,`, `:` or `}`, or by `...`. Otherwise it starts a
 block. A block whose only content is a name gains nothing from the braces,
 so nothing is lost, and the parser needs to look only two tokens ahead.
+A contextual word (§2) counts as a name here, and a pun is always a
+name, so `r { commit }` reads the attribute `commit` (§6.3).
 
 ## 6. Scalar expressions
 
@@ -1145,15 +1147,25 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
   operand. `return e` may leave out `e`, and `commit` and `rollback` may
   leave out their label and their value (§11.1): `rollback 'tx none`,
   `rollback 'tx`, `rollback`. A value is there when the next token can
-  begin an expression, so `rollback; x` and `{ commit }` have none, as
-  with Rust's `return`. (`{ commit }` is a block, as below.)
+  begin an expression, so `rollback; x` and `{ commit; }` have none, as
+  with Rust's `return`.
 
 The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
 Some forms are told apart by the tokens that follow:
 
 - Where an operand begins, a contextual word (§2) that begins an
   expression is that expression, not a name, when the next token fits
-  it:
+  it. Two rules come first, and the word is a name in both:
+
+  - A pun (§5) is a name, whatever the word: `r { commit }` reads the
+    attribute `commit`, and `{ commit }` is the tuple
+    `{ commit: commit }`. A block that only commits is `{ commit; }`.
+  - In the head of `if`, `while`, `match` and `for`, a `{` ends the head
+    (§6.1), so `if transaction { … }` tests a variable named
+    `transaction`. A transaction block in a head needs parentheses,
+    with or without a label: `if (transaction 'tx { … }) { … }`.
+
+  Elsewhere:
 
   | Word | Followed by | Begins |
   |---|---|---|
@@ -1163,10 +1175,10 @@ Some forms are told apart by the tokens that follow:
   | `relation` | `{` or `[` | a relation (§5) |
   | `union`, `intersect`, `join`, `compose` | `{` | the n-ary forms (§7.1) |
 
-  So `{ commit }` is a block, not the tuple `{ commit: commit }`, and
-  `union { a, b }` is a union, not a projection of a variable named
-  `union`. A raw identifier is always a name: `r#union { a, b }`
-  projects that variable, and `r#commit` reads one named `commit`.
+  So `let x = commit;` leaves a transaction, and `union { a, b }` is a
+  union, not a projection of a variable named `union`. A raw identifier
+  is always a name: `r#union { a, b }` projects that variable, and
+  `let x = r#commit;` reads one named `commit`.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
