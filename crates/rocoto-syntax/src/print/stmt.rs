@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Statements and blocks.
+//! Statements, blocks and scripts.
 //!
 //! A block is written on one line, each statement with its `;`, and the
-//! value last, without one: `{ let n = 1; n + 1 }`.
+//! value last, without one: `{ let n = 1; n + 1 }`. A script puts each
+//! statement on a line of its own, each with its `;`, which at the top
+//! level only separates them (§13).
 //!
 //! Two cases need care, where a block's text would read differently:
 //!
@@ -17,10 +19,30 @@
 
 use std::fmt::{self, Write};
 
-use super::expr::{operand_of, write};
+use super::expr::{operand_of, path, write};
 use super::first::begins_with;
 use super::name::name;
-use crate::ast::{Block, Expr, ExprKind, Stmt, StmtKind};
+use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind};
+
+/// `script` as text, a statement to a line.
+///
+/// ```
+/// use rocoto_syntax::{parse_script, print};
+///
+/// let script = parse_script("let n = 1 ; n:=n+1 ; { n; } - x").unwrap();
+/// assert_eq!(print::script(&script), "let n = 1;\nn := n + 1;\n{ n; };\n-x;\n");
+/// let swap = parse_script("a:=b,b:=a").unwrap();
+/// assert_eq!(print::script(&swap), "a := b, b := a;\n");
+/// ```
+pub fn script(script: &Script) -> String {
+    let mut out = String::new();
+    for s in &script.stmts {
+        // Writing to a `String` can't fail.
+        let _ = stmt(&mut out, s);
+        out.push_str(";\n");
+    }
+    out
+}
 
 /// Writes the block `b`.
 ///
@@ -55,6 +77,17 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
             name(out, &l.name.name)?;
             out.write_str(" = ")?;
             write(out, &l.value)
+        }
+        StmtKind::Assign(assigns) => {
+            for (i, a) in assigns.iter().enumerate() {
+                if i > 0 {
+                    out.write_str(", ")?;
+                }
+                path(out, &a.target)?;
+                out.write_str(" := ")?;
+                write(out, &a.value)?;
+            }
+            Ok(())
         }
         StmtKind::Expr(e) => statement_expr(out, e),
     }

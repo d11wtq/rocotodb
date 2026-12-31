@@ -28,3 +28,4 @@ pub mod stmt;
 pub mod string;
 
 pub use expr::expr;
+pub use stmt::script;

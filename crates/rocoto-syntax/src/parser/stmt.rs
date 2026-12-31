@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Statements and blocks (§10, "Statements").
+//! Statements, blocks and scripts (§10, "Statements"; §13).
 //!
 //! ```text
 //!   let x = e      a declaration
+//!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
 //!
@@ -15,12 +16,13 @@
 //! it is anywhere.
 //!
 //! In a block, a last expression with no `;` after it is the block's
-//! value.
+//! value. At the top level of a script, `;` only separates statements,
+//! and every value is a result (§13).
 
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
-use crate::ast::{Block, ExprKind, Let, Prec, Stmt, StmtKind};
+use crate::ast::{Assign, Block, ExprKind, Let, Prec, Script, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
@@ -33,6 +35,19 @@ struct Parts {
 }
 
 impl Parser<'_> {
+    /// The statements of a whole script.
+    pub fn script(&mut self) -> Result<Script, ParseError> {
+        let mut stmts = Vec::new();
+        while self.peek(0)?.is_some() {
+            let parts = self.stmt()?;
+            stmts.push(parts.stmt);
+            if self.eat(Punct::Semi)?.is_none() && !parts.block_like && self.peek(0)?.is_some() {
+                return Err(self.unexpected(Expected::SemiOrEnd)?);
+            }
+        }
+        Ok(Script { stmts })
+    }
+
     /// A block, from its `{`, which is taken.
     ///
     /// A statement that begins with a block reads it here, not through
@@ -59,7 +74,7 @@ impl Parser<'_> {
             if let Some(close) = self.eat(Punct::RBrace)? {
                 match parts.stmt.kind {
                     StmtKind::Expr(e) => break (Some(Box::new(e)), close),
-                    // A declaration has no value to give.
+                    // A declaration or assignment has no value to give.
                     _ => return Err(self.missing_semi(close)),
                 }
             }
@@ -108,15 +123,55 @@ impl Parser<'_> {
             });
         }
         let e = self.climb(Prec::Or)?;
-        let stmt = Stmt {
-            span: e.outer,
-            kind: StmtKind::Expr(e.expr),
-        };
-        Ok(Parts {
-            stmt,
-            depth: e.depth,
-            block_like: false,
-        })
+        if self.peek(0)?.map(|t| t.kind) != Some(TokenKind::Punct(Punct::Assign)) {
+            let stmt = Stmt {
+                span: e.outer,
+                kind: StmtKind::Expr(e.expr),
+            };
+            return Ok(Parts {
+                stmt,
+                depth: e.depth,
+                block_like: false,
+            });
+        }
+        self.assignments(e)
+    }
+
+    /// An assignment, or several, from its first target, `target`.
+    fn assignments(&mut self, mut target: Parsed) -> Result<Parts, ParseError> {
+        let start = target.outer;
+        let mut assigns = Vec::new();
+        let mut depth = 0;
+        loop {
+            let ExprKind::Path(path) = target.expr.kind else {
+                let kind = ParseErrorKind::InvalidAssignment;
+                return Err(ParseError {
+                    kind,
+                    span: target.outer,
+                });
+            };
+            self.expect(Punct::Assign)?;
+            let value = self.climb(Prec::Or)?;
+            depth = depth.max(value.depth);
+            let end = value.outer;
+            assigns.push(Assign {
+                target: path,
+                target_span: target.expr.span,
+                value: value.expr,
+            });
+            if self.eat(Punct::Comma)?.is_none() {
+                let stmt = Stmt {
+                    kind: StmtKind::Assign(assigns),
+                    span: start.to(end),
+                };
+                return Ok(Parts {
+                    stmt,
+                    depth,
+                    block_like: false,
+                });
+            }
+            target = self.climb(Prec::Or)?;
+        }
     }
 
     /// The error for a `;` missing before `close`.

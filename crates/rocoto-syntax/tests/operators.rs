@@ -272,7 +272,7 @@ fn tree() -> impl Strategy<Value = String> {
             (inner.clone(), "[a-z ]{0,2}", " {0,2}")
                 .prop_map(|(a, t, sp)| format!("\"{t}#{{{sp}({a}){sp}}}{t}\"")),
             (
-                prop::collection::vec((inner.clone(), "(let v = )?"), 0..3),
+                prop::collection::vec((inner.clone(), "(let v = |v := |w := x, v := )?"), 0..3),
                 prop::option::of(inner)
             )
                 .prop_filter("a block is never empty", |(stmts, value)| {

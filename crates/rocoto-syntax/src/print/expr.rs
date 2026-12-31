@@ -53,15 +53,7 @@ pub fn write(out: &mut impl Write, e: &Expr) -> fmt::Result {
 /// The body of [`write`], for one node.
 fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
     match &e.kind {
-        ExprKind::Path(path) => {
-            for (i, segment) in path.segments.iter().enumerate() {
-                if i > 0 {
-                    out.write_str("::")?;
-                }
-                name(out, segment)?;
-            }
-            Ok(())
-        }
+        ExprKind::Path(p) => path(out, p),
         ExprKind::Number(n) => {
             if n.negative {
                 out.write_char('-')?;
@@ -276,6 +268,17 @@ fn begins_with_literal(e: &Expr) -> bool {
 pub(super) fn lhs_needs_parentheses(op: BinaryOp, lhs: &Expr) -> bool {
     let (p, left) = (op.prec(), prec(lhs));
     left < p || (left == p && op.assoc() != Assoc::Left)
+}
+
+/// Writes the path `p`: names joined by `::`.
+pub(super) fn path(out: &mut impl Write, p: &Path) -> fmt::Result {
+    for (i, segment) in p.segments.iter().enumerate() {
+        if i > 0 {
+            out.write_str("::")?;
+        }
+        name(out, segment)?;
+    }
+    Ok(())
 }
 
 /// How loosely `e` binds, as text without parentheses around it.
