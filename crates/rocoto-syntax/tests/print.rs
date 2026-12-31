@@ -218,6 +218,13 @@ fn patterns_are_written_with_the_fewest_parentheses() {
         ("`_`", "`_`"),
         ("`where` @ `a b`", "`where` @ `a b`"),
         ("ready?", "ready?"),
+        ("0 ..< 18", "0..<18"),
+        ("65 ..", "65.."),
+        (".. -1", "..-1"),
+        ("a@1..|..<2", "a @ 1.. | ..<2"),
+        ("r\"a\\b\"", "\"a\\\\b\""),
+        ("br\"x\"", "b\"x\""),
+        ("\"\\#{\"", "\"\\#{\""),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -348,9 +355,35 @@ fn ty() -> impl Strategy<Value = Type> + Clone {
 /// Any pattern the parser could give.
 fn pattern() -> impl Strategy<Value = Pattern> {
     let path = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    // A literal: a number, bytes, or a string with no interpolation.
+    let literal = prop_oneof![
+        number().prop_map(|n| node(ExprKind::Number(n))),
+        prop::collection::vec(any::<u8>(), 0..4).prop_map(|b| node(ExprKind::Bytes(b))),
+        prop::option::of(text()).prop_map(|t| node(ExprKind::Str(Str {
+            // The parser gives no parts for `""`, not one empty one.
+            parts: t
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .map(StrPart::Text)
+                .collect(),
+        }))),
+    ];
+    let end = prop::option::of(literal.clone().prop_map(Box::new));
+    let range = (end.clone(), end, any::<bool>()).prop_filter_map(
+        "a range has an end",
+        |(start, end, inclusive)| {
+            (start.is_some() || end.is_some()).then_some(PatternKind::Range {
+                start,
+                end,
+                inclusive,
+            })
+        },
+    );
     let leaf = prop_oneof![
         Just(PatternKind::Wildcard),
-        path.prop_map(PatternKind::Path)
+        path.prop_map(PatternKind::Path),
+        literal.prop_map(PatternKind::Literal),
+        range,
     ];
     leaf.prop_map(pattern_node)
         .prop_recursive(6, 64, 3, |inner| {

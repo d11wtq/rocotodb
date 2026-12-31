@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Patterns (§6.2): names, `_`, `@`, alternatives and parentheses.
+//! Patterns (§6.2): names, `_`, literals, ranges, `@`, alternatives and
+//! parentheses.
 
 mod common;
 
@@ -33,6 +34,45 @@ fn a_pattern_is_a_name_a_path_or_anything() {
 }
 
 #[test]
+fn a_literal_matches_a_value_equal_to_it() {
+    for (source, tree) in [
+        ("20", "20"),
+        ("-1", "-1"),
+        ("0x1f", "0x1f"),
+        ("-2.50", "-2.50"),
+        ("1e3", "1e3"),
+        ("\"London\"", "(str \"London\")"),
+        ("\"\"", "(str)"),
+        ("\"a\\tb\"", "(str \"a\\tb\")"),
+        ("r\"C:\\temp\"", "(str \"C:\\\\temp\")"),
+        ("b\"\\x00\"", "(bytes \"\\0\")"),
+        ("br\"x\"", "(bytes \"x\")"),
+    ] {
+        assert_eq!(parsed_pattern(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn a_range_may_leave_out_one_end() {
+    // §6.2: a range pattern is a test, never enumerated.
+    for (source, tree) in [
+        ("0..<18", "(..< 0 18)"),
+        ("1..10", "(.. 1 10)"),
+        ("65..", "(.. 65 _)"),
+        ("65..<", "(..< 65 _)"),
+        ("..0", "(.. _ 0)"),
+        ("..<0", "(..< _ 0)"),
+        ("-10..-1", "(.. -10 -1)"),
+        ("1.5..<2.5", "(..< 1.5 2.5)"),
+        ("\"a\"..\"m\"", "(.. (str \"a\") (str \"m\"))"),
+        ("0..<18 | 65..", "(| (..< 0 18) (.. 65 _))"),
+        ("a @ 1..", "(@ a (.. 1 _))"),
+    ] {
+        assert_eq!(parsed_pattern(source), tree, "{source}");
+    }
+}
+
+#[test]
 fn at_binds_more_tightly_than_a_pipe() {
     for (source, tree) in [
         ("a | b", "(| a b)"),
@@ -55,7 +95,6 @@ fn at_binds_more_tightly_than_a_pipe() {
 fn what_is_missing_is_said_where_it_is_missing() {
     for (source, code, at) in [
         ("", "syntax.unexpected_end", ""),
-        ("1", "syntax.unexpected_token", "1"),
         ("a |", "syntax.unexpected_end", ""),
         ("a | | b", "syntax.unexpected_token", "|"),
         ("| a", "syntax.unexpected_token", "|"),
@@ -68,11 +107,34 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("a b", "syntax.unexpected_token", "b"),
         ("a::", "syntax.unexpected_end", ""),
         ("a @ b %", "syntax.unexpected_character", "%"),
+        // A pattern's value must be known, so its string cannot interpolate.
+        ("\"a #{b} c\"", "syntax.pattern_interpolation", "#{"),
+        ("1..\"#{b}\"", "syntax.pattern_interpolation", "#{"),
+        // Only a `-` directly before a number is part of it (§2).
+        ("- 1", "syntax.unexpected_token", "-"),
+        ("-a", "syntax.unexpected_token", "-"),
+        ("1..- 2", "syntax.unexpected_token", "-"),
+        ("-", "syntax.unexpected_token", "-"),
+        // A range needs an end, and only a literal can be one.
+        ("..", "syntax.unexpected_end", ""),
+        ("..<", "syntax.unexpected_end", ""),
+        ("..a", "syntax.unexpected_token", "a"),
+        ("1..a", "syntax.unexpected_token", "a"),
+        ("1..2..3", "syntax.unexpected_token", ".."),
+        ("1 2", "syntax.unexpected_token", "2"),
+        ("1.abs()", "syntax.unexpected_token", "."),
+        // Parentheses group patterns, not a range's ends.
+        ("1..(2)", "syntax.unexpected_token", "("),
     ] {
         assert_eq!(refused_pattern(source), (code, at.into()), "{source}");
     }
     let message = |s| parse_pattern(s).unwrap_err().to_string();
-    assert_eq!(message("1"), "expected a pattern");
+    assert_eq!(message("+"), "expected a pattern");
+    assert_eq!(message("..a"), "expected a number, a string or bytes");
+    assert_eq!(
+        message("\"#{a}\""),
+        "a string in a pattern cannot interpolate, since its value must be known"
+    );
 }
 
 #[test]
@@ -98,6 +160,22 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     assert_eq!(children(&p), ["s @ (a | (b))", "c"]);
     assert_eq!(children(&alts[0]), ["a | (b)"]);
     assert_eq!(children(&alts[1]), Vec::<&str>::new());
+    let source = "(-1..<2) | (\"a\"..) | ..b\"z\"";
+    let PatternKind::Or(alts) = parse_pattern(source).unwrap().kind else {
+        panic!()
+    };
+    let spans: Vec<_> = alts.iter().map(|a| a.span.text(source).unwrap()).collect();
+    assert_eq!(spans, ["-1..<2", "\"a\"..", "..b\"z\""]);
+    let PatternKind::Range {
+        start: Some(start),
+        end: Some(end),
+        ..
+    } = &alts[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(start.span.text(source), Some("-1"));
+    assert_eq!(end.span.text(source), Some("2"));
     let source = "`a b` @ ready?";
     let PatternKind::Bind { name, pattern } = parse_pattern(source).unwrap().kind else {
         panic!()
@@ -128,6 +206,18 @@ fn nested_patterns_count_towards_the_depth() {
     }
 }
 
+#[test]
+fn a_range_s_ends_are_a_level_below_it() {
+    let bound = |n: usize, leaf: &str| {
+        let source = format!("{}{leaf}", "a @ ".repeat(n));
+        parse_pattern(&source).map(|_| ()).map_err(|e| e.kind)
+    };
+    assert_eq!(bound(MAX_DEPTH - 2, "1..2"), Ok(()));
+    assert_eq!(bound(MAX_DEPTH - 1, "1..2"), Err(ParseErrorKind::TooDeep));
+    // A literal alone is one level, as a name is.
+    assert_eq!(bound(MAX_DEPTH - 1, "1"), Ok(()));
+}
+
 /// Pattern text, spaced and parenthesised at random.
 fn text() -> impl Strategy<Value = String> {
     let name = prop_oneof![
@@ -144,6 +234,12 @@ fn text() -> impl Strategy<Value = String> {
         prop_oneof![
             (inner.clone(), " {0,2}").prop_map(|(p, sp)| format!("({sp}{p}{sp})")),
             ("x[a-z]?", inner.clone()).prop_map(|(n, p)| format!("{n} @ ({p})")),
+            (
+                "-?[0-9]{1,2}|\"[a-z]\"",
+                "\\.\\.<?",
+                prop::option::of("-?[0-9]")
+            )
+                .prop_map(|(a, dots, b)| format!("{a}{dots}{}", b.unwrap_or_default())),
             prop::collection::vec(inner, 2..4).prop_map(|alts| alts.join(" | ")),
         ]
     })

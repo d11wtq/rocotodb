@@ -6,6 +6,8 @@
 //! ```text
 //!   _                               Wildcard
 //!   n, order_status::shipped        Path
+//!   20, -1, "London", b"\x00"       Literal
+//!   0..<18, 65.., ..0               Range
 //!   s @ shipped                     Bind
 //!   pending | shipped               Or
 //! ```
@@ -16,7 +18,7 @@
 
 use rocoto_ir::Span;
 
-use super::{Ident, Path};
+use super::{Expr, Ident, Path};
 
 /// A pattern, and where it was written.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +36,18 @@ pub enum PatternKind {
     Wildcard,
     /// A name or path: a new variable, a variant, or a constant.
     Path(Path),
+    /// A literal, which matches a value equal to it: a number, a string
+    /// with no interpolation, or bytes.
+    Literal(Expr),
+    /// `a..b` or `a..<b`, either end of which may be left out.
+    Range {
+        /// The first value in the range, if written.
+        start: Option<Box<Expr>>,
+        /// The last value, or with `..<` the first after it, if written.
+        end: Option<Box<Expr>>,
+        /// Whether `end` is in the range: `..`, not `..<`.
+        inclusive: bool,
+    },
     /// `name @ p`: what `p` matches, bound to `name`.
     Bind {
         /// The name it is bound to.
@@ -51,7 +65,10 @@ impl Pattern {
         match &self.kind {
             PatternKind::Or(alts) => alts.iter().collect(),
             PatternKind::Bind { pattern, .. } => vec![pattern],
-            PatternKind::Wildcard | PatternKind::Path(_) => vec![],
+            PatternKind::Wildcard
+            | PatternKind::Path(_)
+            | PatternKind::Literal(_)
+            | PatternKind::Range { .. } => vec![],
         }
     }
 
@@ -66,6 +83,9 @@ impl Pattern {
     /// for (a, b) in [
     ///     ("_", "a"), ("a", "b"), ("a::b", "a"), ("a | b", "a | c"), ("a | b", "a | b | c"),
     ///     ("a | b", "a"), ("a @ b", "a @ c"), ("a @ b", "c @ b"), ("a @ b", "b"),
+    ///     ("1", "2"), ("1", "-1"), ("\"a\"", "\"b\""), ("1", "\"1\""), ("1", "a"),
+    ///     ("1..2", "1..<2"), ("1..2", "0..2"), ("1..2", "1..3"), ("1..", "1..2"),
+    ///     ("..2", "1..2"), ("..1", "1.."), ("1..2", "1"),
     /// ] {
     ///     assert!(!p(a).same_tree(&p(b)), "{a} {b}");
     /// }
@@ -80,9 +100,27 @@ impl Pattern {
         let same_all = |a: &[Pattern], b: &[Pattern]| {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_tree(y))
         };
+        let same_end = |a: &Option<Box<Expr>>, b: &Option<Box<Expr>>| match (a, b) {
+            (Some(a), Some(b)) => a.same_tree(b),
+            (None, None) => true,
+            _ => false,
+        };
         match (&self.kind, &other.kind) {
             (PatternKind::Wildcard, PatternKind::Wildcard) => true,
             (PatternKind::Path(a), PatternKind::Path(b)) => a == b,
+            (PatternKind::Literal(a), PatternKind::Literal(b)) => a.same_tree(b),
+            (
+                PatternKind::Range {
+                    start: s,
+                    end: e,
+                    inclusive: i,
+                },
+                PatternKind::Range {
+                    start: t,
+                    end: f,
+                    inclusive: j,
+                },
+            ) => i == j && same_end(s, t) && same_end(e, f),
             (
                 PatternKind::Bind {
                     name: m,

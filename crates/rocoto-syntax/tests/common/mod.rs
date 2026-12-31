@@ -225,9 +225,20 @@ pub(crate) fn refused_type(source: &str) -> (&'static str, String) {
     }
 }
 
-/// A pattern as an S-expression: `_`, `a::b`, `(@ s p)`, `(| p q)`.
+/// A pattern as an S-expression: `_`, `a::b`, `#-1`, `"s"`, `(.. #1 #2)`,
+/// `(..< _ #2)`, `(@ s p)`, `(| p q)`.
 pub(crate) fn pattern(p: &Pattern) -> String {
+    let end = |e: &Option<Box<Expr>>| e.as_ref().map_or("_".to_owned(), |e| sexp(e));
     match &p.kind {
+        PatternKind::Literal(e) => sexp(e),
+        PatternKind::Range {
+            start,
+            end: last,
+            inclusive,
+        } => {
+            let dots = if *inclusive { ".." } else { "..<" };
+            format!("({dots} {} {})", end(start), end(last))
+        }
         PatternKind::Wildcard => "_".to_owned(),
         PatternKind::Path(p) => {
             let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();

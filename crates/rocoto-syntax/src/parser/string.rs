@@ -18,14 +18,15 @@
 //! whole, as one token.
 
 use super::Parser;
-use super::error::{Expected, ParseError};
+use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
 use crate::ast::{ExprKind, Prec, Str, StrPart};
 use crate::lexer::{Token, TokenKind};
 
 impl Parser<'_> {
-    /// A string, from its `"`, which is taken.
-    pub(super) fn string(&mut self, open: Token) -> Result<Parsed, ParseError> {
+    /// A string, from its `"`, which is taken. A pattern's string may not
+    /// `interpolate` (§6.2), since its value must be known.
+    pub(super) fn string(&mut self, open: Token, interpolate: bool) -> Result<Parsed, ParseError> {
         let mut parts = Vec::new();
         let mut text = String::new();
         let mut depth = 0;
@@ -49,6 +50,10 @@ impl Parser<'_> {
                     kind: TokenKind::InterpOpen,
                     span,
                 }) => {
+                    if !interpolate {
+                        let kind = ParseErrorKind::PatternInterpolation;
+                        return Err(ParseError { kind, span });
+                    }
                     self.bump();
                     if !text.is_empty() {
                         parts.push(StrPart::Text(std::mem::take(&mut text)));

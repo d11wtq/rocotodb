@@ -146,7 +146,7 @@ impl Parser<'_> {
             }
             TokenKind::StrOpen => {
                 self.bump();
-                self.string(token)
+                self.string(token, true)
             }
             TokenKind::BytesOpen => {
                 self.bump();
@@ -242,7 +242,7 @@ impl Parser<'_> {
 
     /// The number literal `token`, after a `-` written directly before
     /// it, if there is one.
-    fn number(
+    pub(super) fn number(
         &mut self,
         token: Token,
         kind: NumberKind,
@@ -261,7 +261,7 @@ impl Parser<'_> {
 }
 
 /// Which kind of number `token` is, if it is one.
-fn number_kind(token: Token) -> Option<NumberKind> {
+pub(super) fn number_kind(token: Token) -> Option<NumberKind> {
     match token.kind {
         TokenKind::Int(radix) => Some(NumberKind::Int(radix)),
         TokenKind::Decimal => Some(NumberKind::Decimal),
