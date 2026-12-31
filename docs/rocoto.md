@@ -1883,6 +1883,35 @@ there is no `void`:
   }
   ```
 
+#### Statements
+
+A block holds statements, each ended by `;`, and may end with an
+expression, which is its value:
+
+```
+{
+  let total = 0;                    // a declaration (§9)
+  total := total + 1;               // an assignment
+  for i in 1..10 {                  // an expression ending in a block:
+    total := total + i;             //   no `;` after its `}`
+  }
+  total                             // the block's value
+}
+```
+
+- An expression that ends in a block needs no `;` when it is a statement
+  of its own: `if`, `match`, `while`, `for`, a `transaction` block, and a
+  block. Such a statement ends at its `}`, as in Rust, so at the start of
+  a statement `if a { b } - 1` is the `if`, then `-1`. To use its value
+  in a larger expression there, write parentheses: `(if a { b }) - 1`.
+- Assignment, `x := e`, is a statement, not an expression, so
+  `f(x := 1)` is an error. It gives `{}`. What it assigns to is a name
+  or a path: `n`, `s`, `app::orders`. A relvar's tuples change with
+  `insert`, `update` and `delete` (§8), and other values do not change in
+  place.
+- A multiple assignment, `a := x, b := y;`, evaluates every right-hand
+  side first, then assigns them all (§8).
+
 #### Closures
 
 `|x| e` is a closure. A parameter of type `fn(T) -> U` takes one, as in
