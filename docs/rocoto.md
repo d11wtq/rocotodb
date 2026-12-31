@@ -1146,18 +1146,27 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
   leave out their label and their value (§11.1): `rollback 'tx none`,
   `rollback 'tx`, `rollback`. A value is there when the next token can
   begin an expression, so `rollback; x` and `{ commit }` have none, as
-  with Rust's `return`. (`{ commit }` is a block: see below.)
+  with Rust's `return`. (`{ commit }` is a block, as below.)
 
 The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
 Some forms are told apart by the tokens that follow:
 
-- `union {`, `intersect {`, `join {` and `compose {` where an operand
-  begins are the n-ary forms of §7.1. A variable with one of those names
-  is projected as `r#union { … }`.
-- `commit` and `rollback` where an operand begins are the forms of
-  §11.1, not names, so `{ commit }` is a block, not the tuple
-  `{ commit: commit }` (§5). A variable with one of those names is
-  written `r#commit`.
+- Where an operand begins, a contextual word (§2) that begins an
+  expression is that expression, not a name, when the next token fits
+  it:
+
+  | Word | Followed by | Begins |
+  |---|---|---|
+  | `commit`, `rollback` | anything | leaving a transaction (§11.1) |
+  | `transaction` | a label or `{` | a transaction block (§11.1) |
+  | `tuple` | `{` | a tuple (§5) |
+  | `relation` | `{` or `[` | a relation (§5) |
+  | `union`, `intersect`, `join`, `compose` | `{` | the n-ary forms (§7.1) |
+
+  So `{ commit }` is a block, not the tuple `{ commit: commit }`, and
+  `union { a, b }` is a union, not a projection of a variable named
+  `union`. A raw identifier is always a name: `r#union { a, b }`
+  projects that variable, and `r#commit` reads one named `commit`.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
