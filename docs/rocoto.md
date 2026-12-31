@@ -2374,7 +2374,11 @@ readings join sites                            // every attribute, in name order
 - A brace form (§7.2) shows them in the order it writes them. A bare
   `...` shows the input's remaining attributes at its place, in the
   input's order: those that `except` does not remove and the form does
-  not name elsewhere. So `r { sno, ... }` moves `sno` to the front.
+  not move. An entry moves an attribute when its value is that attribute,
+  unchanged: `sno`, or `sno: sno`. So `r { sno, ... }` moves `sno` to the
+  front. Any other value for a name the input has is still the clash of
+  §7.2: `s { ..., status: 0 }` is an error, and changing a value is
+  `update`'s job.
 - A spread of a value, `...t`, shows `t`'s attributes at its place, in
   `t`'s order. It is not a rest, so a name it shares with the rest of the
   form is still a clash (§3.4): `r { ...supplier, sno }` is an error if
@@ -2395,16 +2399,20 @@ readings join sites                            // every attribute, in name order
   any other order.
 - The same rules apply inside: a relation-valued attribute, a tuple and an
   array of tuples have an order for their own attributes.
-- A relation or an array has one order for all its tuples, since Arrow
-  gives it one schema. A literal takes its first tuple's, so
-  `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`. An empty one takes its
-  written type's, as in `relation { sno: sno, city: str } []`, or, with no
-  type written, name order.
-- The first tuple decides at every depth, nested relations, tuples and
-  arrays included, so one schema holds. In
-  `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`,
-  every `v` shows `b, a`: the first `v` is empty, so its written type
-  gives the order.
+- The order is worked out from the code, by the checker, never from the
+  values. So a relation or an array has one order for all its tuples,
+  at every depth, as its one Arrow schema needs, and a computed relation
+  gets its order from the operators that built it, whatever its tuples
+  hold.
+- Where values from several places meet, the first written decides, at
+  every depth: the first tuple of a literal, the first branch of an `if`
+  or a `match`, the left operand of `|`. So
+  `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`, and in
+  `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`
+  every `v` shows `b, a`, from the first `v`'s written type.
+- An empty literal takes its written type's order, as in
+  `relation { sno: sno, city: str } []`, or, with no type written, name
+  order.
 
 So a query gets the columns people read from one final brace form or
 `rename`, with quoted names for the titles (§2). Clients keep the order:
