@@ -981,8 +981,10 @@ relation { sno: sno } []                       // an empty relation
 
 #### Punning
 
-In every brace form, a bare name `a` means `a: a`. There is
-one rule, not one per construct:
+In every brace form, a bare name `a` means `a: a`, where the second `a`
+is always read as a name. That matters only for a contextual word that
+can begin an expression (§6.3): `{ commit }` means `{ commit: r#commit }`.
+There is one rule, not one per construct:
 
 | Form | Written | Means |
 |---|---|---|
@@ -1001,6 +1003,8 @@ Rocoto a `{` in expression position starts a tuple when it is followed by
 `}`, by a name and then `,`, `:` or `}`, or by `...`. Otherwise it starts a
 block. A block whose only content is a name gains nothing from the braces,
 so nothing is lost, and the parser needs to look only two tokens ahead.
+A contextual word (§2) counts as a name here, and a pun is always a
+name, so `r { commit }` reads the attribute `commit` (§6.3).
 
 ## 6. Scalar expressions
 
@@ -1067,6 +1071,125 @@ characters where weapon is weapon::rifle { caliber, auto: true, ... } and calibe
 **Deferred until after the first release:** whether a `where ... is` test
 should narrow a later `match`, so that the excluded arms can be left out.
 That is flow typing.
+
+### 6.3 Precedence
+
+The parser sees symbols, not types, so a symbol binds the same way
+whatever its operands are: `-` is subtraction and difference (§7.1), `*`
+multiplication and product, `^` exclusive or and exclusive union. From
+tightest to loosest:
+
+| | Operators | Grouping |
+|---|---|---|
+| 1 | `a.f`, `a.f(…)`, `f(…)`, `a[i]`, the brace form `a { … }` (§7.2) | left to right |
+| 2 | unary `-` | prefix |
+| 3 | `*`, `/`, `&`, `join`, `left join`, `full join`, `compose` | left to right |
+| 4 | `+`, `-`, `\|`, `^` | left to right |
+| 5 | `=~`, `!~` | left to right |
+| 6 | `??` | right to left |
+| 7 | `..`, `..<` | does not chain |
+| 8 | `=`, `!=`, `<`, `<=`, `>`, `>=`, `is` | does not chain |
+| 9 | `not` | prefix |
+| 10 | `and` | left to right |
+| 11 | `or` | left to right |
+| 12 | the clauses: `where`, `rename`, `group … by`, `ungroup`, `order by … limit … offset`, `traverse` | left to right |
+| 13 | closures `\|x\| e`, `return`, `break`, `continue`, `commit`, `rollback` | prefix |
+
+- `&` binds like `*`, and `|` like `+`, as "and" and "or" do in Boolean
+  algebra. A join of relations with no common attributes is their product,
+  so `join` and `*` share a level. `^` is addition without carry, so it
+  sits with `+`.
+- So `^` binds more tightly than `=`, and an exclusive or of two
+  comparisons needs parentheses: `(a > 1) ^ (b > 1)`. Without them,
+  `a > 1 ^ b > 1` chains two comparisons, which is an error.
+- Comparisons do not chain: `a < b < c` is an error, not
+  `(a < b) < c`. Write `a < b and b < c`. A range includes its start,
+  so `(a..<c).contains(b)` is `a <= b and b < c`.
+- `not` binds more loosely than comparisons, as in SQL and Python, so
+  `not a = b` is `not (a = b)`, and `not x is some(_)` is
+  `not (x is some(_))`.
+- `??` binds more tightly than `..`, so `1..limit ?? 10` is
+  `1..(limit ?? 10)`, and more loosely than arithmetic, so
+  `a ?? 0 + 1` is `a ?? (0 + 1)`, as in Swift and C#.
+- A `-` written directly before a literal is part of it (§2), so `-1.abs()`
+  calls `abs` on `-1`, while `-x.abs()` is `-(x.abs())`.
+
+A clause applies to everything before it, so a query reads from left to
+right, as SQL does:
+
+```
+s join sp where qty > 100 and city = "Paris" order by { qty desc }
+// is ((s join sp) where (qty > 100 and city = "Paris")) order by { qty desc }
+```
+
+- A clause's own operands, such as the predicate of `where` and the
+  counts of `limit` and `offset`, take any expression but a clause. So a
+  predicate runs to the next clause, and `r where a or b where c` is
+  `(r where a or b) where c`.
+- A brace form directly after a clause that ends in a name or a `}`,
+  as `group … by { … }`, `rename { … }`, `traverse { … }`, `ungroup x`
+  and an `order by { … }` with no `limit` or `offset` do, applies to the
+  clause's result. That is how a summary is written:
+  `sp group items by { sno } { sno, total: sum(items, qty) }`.
+- A clause that ends in an expression, as `where`, `limit` and `offset`
+  do, ends where that expression does, so a brace form after it is part
+  of the expression. In `s where city = "Paris" { sno }` it projects
+  `"Paris"`, which is a type error: write `(s where city = "Paris")
+  { sno }`. In `r order by { k } limit cfg { n }.n`, the count is
+  `cfg { n }.n`. `update` has `set` for the same reason (§8).
+- Levels 1 to 11 bind more tightly than a clause, so a restriction used
+  as one of their operands needs parentheses:
+  `(s where status > 10) join sp`.
+- The prefix forms of level 13 reach as far to the right as they can,
+  clauses included, wherever they begin: `return r where p` returns
+  `r where p`, in `|t| t where p` the closure's body is `t where p`, and
+  even inside a predicate, `r where return s where p` returns
+  `s where p`.
+- A closure always has a body, and `break` and `continue` never take an
+  operand. `return e` may leave out `e`, and `commit` and `rollback` may
+  leave out their label and their value (§11.1): `rollback 'tx none`,
+  `rollback 'tx`, `rollback`. A value is there when the next token can
+  begin an expression, so `rollback; x` and `{ commit; }` have none, as
+  with Rust's `return`.
+
+The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
+Some forms are told apart by the tokens that follow:
+
+- Where an operand begins, a contextual word (§2) that begins an
+  expression is that expression, not a name, when the next token fits
+  it. Two rules come first, and the word is a name in both:
+
+  - A pun (§5) is a name, whatever the word: `r { commit }` reads the
+    attribute `commit`, and `{ commit }` is the tuple
+    `{ commit: r#commit }`. A block that only commits is `{ commit; }`.
+  - In the head of `if`, `while`, `match` and `for`, a `{` ends the head
+    (§6.1), so `if transaction { … }` tests a variable named
+    `transaction`. A transaction block in a head needs parentheses,
+    with or without a label: `if (transaction 'tx { … }) { … }`.
+
+  Elsewhere:
+
+  | Word | Followed by | Begins |
+  |---|---|---|
+  | `commit`, `rollback` | anything | leaving a transaction (§11.1) |
+  | `transaction` | a label or `{` | a transaction block (§11.1) |
+  | `tuple` | `{` | a tuple (§5) |
+  | `relation` | `{` or `[` | a relation (§5) |
+  | `union`, `intersect`, `join`, `compose` | `{` | the n-ary forms (§7.1) |
+
+  So `let x = commit;` leaves a transaction, and `union { a, b }` is a
+  union, not a projection of a variable named `union`. A raw identifier
+  is always a name: `r#union { a, b }` projects that variable, and
+  `let x = r#commit;` reads one named `commit`. Outside those two
+  rules, then, an attribute named `commit` or `rollback` is written raw:
+  `commits where r#commit = $id`, though `if commit { … }` needs no
+  `r#`. Their form can take a value, so the token after the word could
+  not tell it from a name.
+- `left` and `full` are operators only before `join`.
+- After a name, `<` begins type arguments when its `>` is followed by
+  `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
+  (Rust's `::<`). A comparison can never be followed that way, because
+  comparisons do not chain and `::` begins no operand.
 
 ## 7. Relational expressions
 
