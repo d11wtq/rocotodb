@@ -1151,6 +1151,7 @@ match status {
 | `{ sno, status: 20, ... }` | a tuple, by its attributes |
 | `20`, `-1`, `"London"`, `b"\x00"` | a value equal to the literal |
 | `0..<18`, `65..`, `..0` | a value in the range |
+| `a @ 0..<18`, `s @ (pending \| shipped)` | what the pattern after `@` matches, and binds it as `a` or `s` |
 | `pending \| shipped` | what either pattern matches |
 | `(p)` | what `p` matches |
 
@@ -1168,9 +1169,13 @@ match status {
 - `|` binds most loosely, and each alternative must bind the same names,
   with the same types. In a pattern it is never union, so
   `x is pending | shipped` tests for either variant.
+- `@` binds more tightly than `|`, so `s @ pending | shipped` is
+  `(s @ pending) | shipped`, which is an error, since only one side binds
+  `s`. The name before `@` always binds, even when the matched type has a
+  variant of that name. Unlike a guard, the pattern after `@` counts
+  when the checker decides whether a match is exhaustive.
 - A pattern counts towards the depth limit (§6.3), as an expression does.
-- **Deferred:** binding a whole value that a pattern also tests, as
-  Rust's `n @ 1..=5`, and array patterns. A guard covers both for now.
+- **Deferred:** array patterns. A guard covers them for now.
 
 `x is pattern` tests a match and returns a `bool`. The pattern reaches as
 far as a pattern can, so in `x is some(n) and n > 0` it ends before `and`.
