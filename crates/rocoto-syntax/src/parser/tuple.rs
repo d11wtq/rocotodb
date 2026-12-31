@@ -9,7 +9,7 @@
 //!
 //! ```text
 //!   {}   { ... }   { a }   { a, … }   { a: … }   { ready? }    tuples
-//!   { a + 1 }   { f(x); }   { a }.b                           (blocks)
+//!   { a + 1 }   { f(x); }   { a.b }                           (blocks)
 //! ```
 //!
 //! A name may end in a `?` or `!` that the lexer leaves apart (§2), so
