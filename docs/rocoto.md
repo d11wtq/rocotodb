@@ -513,6 +513,8 @@ tuple { n: i32 }[]
   an array of options, and `i32[]?` an option of an array.
 - A type's arguments close with `>`, even where the next token begins
   with one: in `let n: option<i32>= 1`, the `>=` is `>` and then `=`.
+  Likewise `str??` is an option of an option, though `??` alone is an
+  operator (§6.3).
 - `struct` is not needed: a tuple is already a struct with named, unordered
   fields.
 - Rust-style positional tuples `(a, b)` are not included.
