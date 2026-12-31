@@ -77,7 +77,9 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
-And in `rocoto-syntax`, the lexer, with a fuzz target for it.
+And in `rocoto-syntax`, the lexer, and the start of the parser, which
+so far reads operands such as names and numbers, each with a fuzz
+target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -121,9 +123,12 @@ test checks that both are on the same Unicode version. Comments and
 strings refuse the bidi controls, which could make code display other
 than it runs (Trojan Source), so a stored view reads as it runs.
 
-The parser is hand-written, with precedence climbing for operators. Its
-recursion has a depth limit, so a deeply nested script fails with a
-`syntax` error rather than overflowing the stack.
+The parser is hand-written, with precedence climbing for operators, and
+looks a token or two ahead. A tree may be at most 256 deep (`MAX_DEPTH`,
+§6.3), and each node knows its depth as it is built, so a deep script
+fails with `syntax.too_deep` rather than overflowing the stack. Every
+later pass may then recurse on the tree without a check of its own. The
+parser also counts its own recursion, only to stop a deep script early.
 
 Types nest too, through tuple and relation attributes, and the IR
 recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
@@ -535,7 +540,7 @@ Authentication comes before the server listens on anything but loopback
 - **Property tests:** key encodings sort as their values do and are
   prefix-free; an AST prints and parses back to itself; the parser and
   checker never panic, and their spans fall inside the input.
-- **Fuzzing:** the lexer so far; then the parser and checker, storage
+- **Fuzzing:** the lexer and parser so far; then the checker, storage
   decoding, and Flight messages and batches. Runs nightly, each target
   from the corpus the last night left; finds become regression tests.
   `fuzz/` is a workspace of its own, since cargo-fuzz needs nightly and

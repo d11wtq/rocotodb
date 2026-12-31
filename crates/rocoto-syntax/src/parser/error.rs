@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Parse errors: tokens in an order the grammar doesn't allow.
+//!
+//! As with the lexer's, each error has a span and a code from §14.3, and
+//! the code is the contract. A lexical error reaches the parser first,
+//! and keeps the lexer's code. The parser's own:
+//!
+//! ```text
+//!   syntax.unexpected_token     `(a b)`, `a::1`
+//!   syntax.unexpected_end       `(a`, `a::`
+//!   syntax.too_deep             nested past MAX_DEPTH (§6.3)
+//! ```
+//!
+//! The parser stops at its first error, for now. A script's statements
+//! will each be parsed on their own, so that one bad statement doesn't
+//! hide errors in the rest.
+
+use std::fmt;
+
+use rocoto_ir::Span;
+
+use super::MAX_DEPTH;
+use crate::lexer::{LexError, LexErrorKind, Punct};
+
+/// Tokens the grammar doesn't allow where they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    /// What is wrong.
+    pub kind: ParseErrorKind,
+    /// The text it is about.
+    pub span: Span,
+}
+
+/// What is wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseErrorKind {
+    /// Text that is not a token at all.
+    Lex(LexErrorKind),
+    /// A token where something else was expected.
+    UnexpectedToken {
+        /// What was expected.
+        expected: Expected,
+    },
+    /// The end of the script, where something more was expected.
+    UnexpectedEnd {
+        /// What was expected.
+        expected: Expected,
+    },
+    /// Nesting deeper than [`MAX_DEPTH`].
+    TooDeep,
+}
+
+/// What the parser expected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expected {
+    /// The start of an operand: a name, a literal or `(`.
+    Operand,
+    /// A name, such as after `::`.
+    Name,
+    /// This symbol.
+    Punct(Punct),
+    /// Nothing more: the end of the script.
+    End,
+}
+
+impl From<LexError> for ParseError {
+    fn from(e: LexError) -> Self {
+        ParseError {
+            kind: ParseErrorKind::Lex(e.kind),
+            span: e.span,
+        }
+    }
+}
+
+impl ParseError {
+    /// The error's code (§14.3).
+    pub fn code(&self) -> &'static str {
+        match self.kind {
+            ParseErrorKind::Lex(kind) => LexError {
+                kind,
+                span: self.span,
+            }
+            .code(),
+            ParseErrorKind::UnexpectedToken { .. } => "syntax.unexpected_token",
+            ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
+            ParseErrorKind::TooDeep => "syntax.too_deep",
+        }
+    }
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Expected::Operand => f.write_str("an operand"),
+            Expected::Name => f.write_str("a name"),
+            Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
+            Expected::End => f.write_str("the end of the script"),
+        }
+    }
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            ParseErrorKind::Lex(kind) => LexError {
+                kind,
+                span: self.span,
+            }
+            .fmt(f),
+            ParseErrorKind::UnexpectedToken { expected } => write!(f, "expected {expected}"),
+            ParseErrorKind::UnexpectedEnd { expected } => {
+                write!(f, "expected {expected}, but the script ends")
+            }
+            ParseErrorKind::TooDeep => {
+                write!(f, "the expression is nested more than {MAX_DEPTH} deep")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_error_has_its_code_and_message() {
+        let cases = [
+            (
+                ParseErrorKind::Lex(LexErrorKind::UnexpectedCharacter('%')),
+                "syntax.unexpected_character",
+                "unexpected character `%`",
+            ),
+            (
+                ParseErrorKind::UnexpectedToken {
+                    expected: Expected::Operand,
+                },
+                "syntax.unexpected_token",
+                "expected an operand",
+            ),
+            (
+                ParseErrorKind::UnexpectedToken {
+                    expected: Expected::Punct(Punct::RParen),
+                },
+                "syntax.unexpected_token",
+                "expected `)`",
+            ),
+            (
+                ParseErrorKind::UnexpectedEnd {
+                    expected: Expected::Name,
+                },
+                "syntax.unexpected_end",
+                "expected a name, but the script ends",
+            ),
+            (
+                ParseErrorKind::UnexpectedToken {
+                    expected: Expected::End,
+                },
+                "syntax.unexpected_token",
+                "expected the end of the script",
+            ),
+            (
+                ParseErrorKind::TooDeep,
+                "syntax.too_deep",
+                "the expression is nested more than 256 deep",
+            ),
+        ];
+        for (kind, code, message) in cases {
+            let error = ParseError {
+                kind,
+                span: Span::new(0, 1),
+            };
+            assert_eq!(error.code(), code);
+            assert_eq!(error.to_string(), message);
+        }
+    }
+}

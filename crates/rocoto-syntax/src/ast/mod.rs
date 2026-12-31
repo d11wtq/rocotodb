@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! The AST: a script as it was written, as a tree.
+//!
+//! The parser builds it from tokens, and the checker reads it to build
+//! the IR. It keeps what the IR drops: every node's [`Span`], so an
+//! error can point at the text, and the forms the script used, such as a
+//! number's digits as written.
+//!
+//! ```text
+//!   a + b * -1
+//!
+//!   Binary(Add)               span 0..10
+//!   ├── Path(a)               span 0..1
+//!   └── Binary(Mul)           span 4..10
+//!       ├── Path(b)           span 4..5
+//!       └── Number(-1)        span 8..10
+//! ```
+//!
+//! (Operators come in the next step; so far the tree's leaves are all
+//! there is.) Parentheses are not nodes. They only group, and the tree's
+//! shape already says how, so `(a + b) * c` is a `Mul` whose left operand
+//! is an `Add`. A printer, to come, will write back the parentheses a tree
+//! needs, so that printing a tree and parsing the text gives the same
+//! tree.
+//!
+//! [`Span`]: rocoto_ir::Span
+
+pub mod expr;
+
+pub use expr::{Expr, ExprKind, Number, NumberKind, Path};
