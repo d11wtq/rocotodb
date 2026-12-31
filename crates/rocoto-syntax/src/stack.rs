@@ -9,8 +9,8 @@
 //! the build (a debug build's frames are several times a release
 //! build's), and it grows as the grammar does. Measured in a debug build,
 //! a pair of parentheses takes about 6 KiB a level, so 256 of them need
-//! 1.5 MiB, three quarters of a test thread's 2 MiB, and the call syntax
-//! to come needs more than all of it.
+//! 1.5 MiB, three quarters of a test thread's 2 MiB, and a nested call,
+//! at about 10 KiB, needs more than all of it.
 //!
 //! So each recursive step goes through [`guard`], which, when less than
 //! [`RED_ZONE`] of the stack is left, goes on in a new segment of
@@ -20,9 +20,11 @@
 //!
 //! The rule for code that walks a tree: every function that recurses on
 //! it goes through [`guard`], once per level. Here that is the parser's
-//! `climb` and the printer's `write`. Dropping a tree recurses too, but
-//! on frames small enough that the limit keeps it safe, and a test checks
-//! that on a small stack.
+//! `climb`, the printer's `write` and [`Expr::same_tree`]. Dropping a
+//! tree recurses too, but on frames small enough that the limit keeps it
+//! safe, and a test checks that on a small stack.
+//!
+//! [`Expr::same_tree`]: crate::ast::Expr::same_tree
 //!
 //! ```text
 //!   thread stack            heap

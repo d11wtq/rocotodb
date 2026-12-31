@@ -74,6 +74,8 @@ pub enum Expected {
     Name,
     /// This symbol.
     Punct(Punct),
+    /// A `,`, as a list goes on, or this symbol, which ends it.
+    CommaOr(Punct),
     /// Nothing more: the end of the script.
     End,
 }
@@ -112,6 +114,7 @@ impl fmt::Display for Expected {
             Expected::Operand => f.write_str("an operand"),
             Expected::Name => f.write_str("a name"),
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
+            Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
             Expected::End => f.write_str("the end of the script"),
         }
     }
@@ -175,6 +178,13 @@ mod tests {
                 },
                 "syntax.unexpected_token",
                 "expected `)`",
+            ),
+            (
+                ParseErrorKind::UnexpectedToken {
+                    expected: Expected::CommaOr(Punct::RParen),
+                },
+                "syntax.unexpected_token",
+                "expected `,` or `)`",
             ),
             (
                 ParseErrorKind::UnexpectedEnd {

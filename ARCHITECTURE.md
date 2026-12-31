@@ -78,8 +78,8 @@ buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
-for expressions of names, numbers and operators, each with a fuzz
-target.
+for expressions of names, numbers, operators, fields, calls and
+indexing, each with a fuzz target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -133,13 +133,13 @@ A tree may be at most 256 deep (`MAX_DEPTH`,
 fails with `syntax.too_deep` rather than overflowing the stack. Every
 later pass may then recurse on the tree without a check of its own. The
 limit is on the tree, not on the parser's recursion, because `a + a + a`
-deepens the tree without recursing. The parser counts its recursion
-too, only to stop a deep script early.
+or `a.b.c.d` deepens the tree without recursing. The parser counts its
+recursion too, only to stop a deep script early.
 
 The limit is the language's rule, the same in every build, but the
 stack a level takes is not: measured, a pair of parentheses takes about
-6 KiB in a debug build and 1 KiB in release, and the figure grows with
-the grammar. So every function that recurses on a tree goes through
+6 KiB in a debug build and 1 KiB in release, a nested call 10 KiB and
+under 2 KiB, and the figures grow with the grammar. So every function that recurses on a tree goes through
 `rocoto_syntax::stack::guard`, which carries on in a new segment of stack
 on the heap when under 128 KiB is left (`stacker`, as rustc does). A
 script within the limit then never overflows, on any thread, and a test

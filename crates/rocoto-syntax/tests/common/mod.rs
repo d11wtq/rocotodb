@@ -10,6 +10,7 @@ use rocoto_syntax::parse_expr;
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
 pub(crate) fn sexp(e: &Expr) -> String {
+    let all = |es: &[&Expr]| es.iter().map(|e| sexp(e)).collect::<Vec<_>>().join(" ");
     match &e.kind {
         ExprKind::Path(p) => p
             .segments
@@ -20,37 +21,20 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Number(n) => format!("{}{}", if n.negative { "-" } else { "" }, n.text),
         ExprKind::Param(name) => format!("${}", name.as_str()),
         ExprKind::SelfValue => "self".into(),
-        ExprKind::Unary { op, operand } => format!("({} {})", op.as_str(), sexp(operand)),
-        ExprKind::Binary { op, lhs, rhs } => {
-            format!("({} {} {})", op.as_str(), sexp(lhs), sexp(rhs))
+        ExprKind::Unary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
+        ExprKind::Binary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
+        ExprKind::Field(f) => format!("(.{} {})", f.field.name.as_str(), all(&e.children())),
+        ExprKind::Call(_) => format!("(call {})", all(&e.children())),
+        ExprKind::MethodCall(m) => {
+            format!("(.{}() {})", m.method.name.as_str(), all(&e.children()))
         }
+        ExprKind::Index(_) => format!("([] {})", all(&e.children())),
     }
 }
 
 /// Whether `a` and `b` are the same tree, wherever each was written.
 pub(crate) fn same(a: &Expr, b: &Expr) -> bool {
-    match (&a.kind, &b.kind) {
-        (ExprKind::Path(x), ExprKind::Path(y)) => x == y,
-        (ExprKind::Number(x), ExprKind::Number(y)) => x == y,
-        (ExprKind::Param(x), ExprKind::Param(y)) => x == y,
-        (ExprKind::SelfValue, ExprKind::SelfValue) => true,
-        (
-            ExprKind::Unary { op, operand },
-            ExprKind::Unary {
-                op: op2,
-                operand: o2,
-            },
-        ) => op == op2 && same(operand, o2),
-        (
-            ExprKind::Binary { op, lhs, rhs },
-            ExprKind::Binary {
-                op: op2,
-                lhs: l2,
-                rhs: r2,
-            },
-        ) => op == op2 && same(lhs, l2) && same(rhs, r2),
-        _ => false,
-    }
+    a.same_tree(b)
 }
 
 /// `source`, parsed and shown as an S-expression.

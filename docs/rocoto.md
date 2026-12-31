@@ -1064,6 +1064,9 @@ name, so `r { commit }` reads the attribute `commit` (§6.3).
 - **Method calls:** `x.f(args)` means `f(x, args)`, for functions and protocol
   operators (§3.6). `t.sno` reads a field and `t.sno()` calls a method, so
   the parentheses tell them apart even when the names are the same.
+  `(t.f)(x)` calls whatever the field `t.f` holds.
+- **Indexing:** `a[i]` is an element of an array (§7.6).
+- An argument list may end with a comma, as any list may: `f(a, b,)`.
 - Relational operators are not methods. A query is written
   `s join sp where qty > 100`, never `s.join(sp).where(...)`, so there is
   one way to write it.
