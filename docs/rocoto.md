@@ -1178,7 +1178,10 @@ Some forms are told apart by the tokens that follow:
   So `let x = commit;` leaves a transaction, and `union { a, b }` is a
   union, not a projection of a variable named `union`. A raw identifier
   is always a name: `r#union { a, b }` projects that variable, and
-  `let x = r#commit;` reads one named `commit`.
+  `let x = r#commit;` reads one named `commit`. Outside a pun, then, an
+  attribute named `commit` or `rollback` is always written raw:
+  `commits where r#commit = $id`. Their form can take a value, so the
+  word could not be told from a name by the token after it.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
