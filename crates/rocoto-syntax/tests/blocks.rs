@@ -64,6 +64,8 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("{ let x = 1 }", "syntax.unexpected_token", "}"),
         ("{ a b }", "syntax.unexpected_token", "b"),
         ("{ a;", "syntax.unexpected_end", ""),
+        // Only an expression statement may leave out its `;` (§10).
+        ("{ let x = { 1 } x }", "syntax.unexpected_token", "x"),
         // The block ends the statement, so nothing may be applied to it.
         ("{ { a; }.f }", "syntax.unexpected_token", "."),
         // Assignment is a statement, not an expression (§10).

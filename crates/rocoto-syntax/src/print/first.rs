@@ -22,15 +22,18 @@ use crate::ast::{Expr, ExprKind, Prec};
 /// Whether `test` holds for `e`, or for what its text begins with, and so
 /// on.
 pub fn begins_with(e: &Expr, test: impl Fn(&Expr) -> bool) -> bool {
+    leading(e, test).is_some()
+}
+
+/// The first of `e`, what its text begins with, and so on, for which
+/// `test` holds.
+pub fn leading(e: &Expr, test: impl Fn(&Expr) -> bool) -> Option<&Expr> {
     let mut e = e;
     loop {
         if test(e) {
-            return true;
+            return Some(e);
         }
-        match first(e) {
-            Some(next) => e = next,
-            None => return false,
-        }
+        e = first(e)?;
     }
 }
 

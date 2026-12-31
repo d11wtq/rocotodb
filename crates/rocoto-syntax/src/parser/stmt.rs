@@ -8,11 +8,14 @@
 //!   e              an expression
 //! ```
 //!
-//! Each statement ends with `;`, but for one that ends in a block, which
-//! needs none and ends at its `}`, as in Rust. So at the start of a
-//! statement, `{ a; } - 1` is a block and then `-1`. A `{` begins a block
-//! there only where §5 says it begins no tuple, so `{ a }` is a tuple, as
-//! it is anywhere.
+//! Each statement ends with `;`, but for an expression statement that
+//! ends in a block, which needs none and ends at its `}`, as in Rust
+//! (§10). The parser knows one by how it begins: so far, with a block
+//! itself, and later with `if`, `while` and the like. So at the start of
+//! a statement, `{ a; } - 1` is a block and then `-1`, while a `let` whose
+//! value is a block, `let x = { 1 }`, still needs its `;`. A `{` begins a
+//! block there only where §5 says it begins no tuple, so `{ a }` is a
+//! tuple, as it is anywhere.
 //!
 //! In a block, a last expression with no `;` after it is the block's
 //! value.
@@ -24,8 +27,9 @@ use crate::ast::{Block, ExprKind, Let, Prec, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
-/// A statement, how deep its deepest expression is, and whether it ends
-/// in a block, so needs no `;`.
+/// A statement, how deep its deepest expression is, and whether it is an
+/// expression that begins with a block and ends at its `}`, so needs no
+/// `;`.
 struct Parts {
     stmt: Stmt,
     depth: usize,
