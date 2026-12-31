@@ -7,6 +7,7 @@
 //!   type    = prefix ( "[" "]" | "?" )*
 //!   prefix  = "fn" "(" types ")" ( "->" type )?
 //!           | "(" type ")"
+//!           | ("tuple" | "relation") "{" heading "}"
 //!           | path ( "<" args ">" )?
 //! ```
 //!
@@ -23,8 +24,10 @@
 //!   `?`: `str??` is an option of an option.
 //!
 //! Like an expression, a type counts towards [`super::MAX_DEPTH`]: each
-//! node, `<…>` and pair of parentheses is a level. Arguments are read by
-//! [`super::generic`].
+//! node, `<…>`, heading and pair of parentheses is a level. Arguments
+//! are read by [`super::generic`], and headings by [`super::heading`].
+//! `tuple` and `relation` are contextual words (§2): they begin a heading
+//! only when `{` follows, and are names otherwise.
 
 use rocoto_ir::{Name, Span};
 
@@ -123,7 +126,22 @@ impl Parser<'_> {
                     depth,
                 })
             }
-            TokenKind::Ident | TokenKind::QuotedName => self.named_ty(),
+            TokenKind::Ident | TokenKind::QuotedName => {
+                let brace = self.peek(1)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::LBrace));
+                let tuple = self.is_word(first, "tuple");
+                if !brace || !(tuple || self.is_word(first, "relation")) {
+                    return self.named_ty();
+                }
+                self.bump();
+                let open = self.expect(Punct::LBrace)?;
+                let (heading, depth, close) = self.heading(open)?;
+                let kind = if tuple {
+                    TypeKind::Tuple(heading)
+                } else {
+                    TypeKind::Relation(heading)
+                };
+                ParsedType::node(kind, first.span.to(close), &[depth])
+            }
             _ => Err(self.unexpected(Expected::Type)?),
         }
     }

@@ -40,4 +40,4 @@ pub use ident::Ident;
 pub use postfix::{Call, Field, Index, MethodCall};
 pub use stmt::{Assign, Block, Let, Script, Stmt, StmtKind};
 pub use string::{Str, StrPart};
-pub use ty::{Type, TypeArg, TypeKind};
+pub use ty::{Heading, HeadingEntry, ShapeSpread, Type, TypeArg, TypeKind};

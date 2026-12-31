@@ -12,16 +12,17 @@
 //!   Array(Fn(i32))            fn(i32)[]
 //! ```
 //!
-//! A `?` or `!` after a type's name is never part of it, so a name that
-//! ends in one is quoted, as `` `ready?` `` is, though it would be bare in
-//! an expression.
+//! Some names are quoted that would be bare in an expression. A `?` or
+//! `!` after a type's name is never part of it, so `` `ready?` `` is
+//! quoted, and a name `tuple` or `relation` alone is too, since a `{`
+//! after it would begin a heading.
 
 use std::fmt::{self, Write};
 
 use rocoto_ir::Name;
 
 use super::name::{name, quoted};
-use crate::ast::{Path, Type, TypeArg, TypeKind};
+use crate::ast::{Heading, HeadingEntry, Path, Type, TypeArg, TypeKind};
 use crate::stack;
 
 /// `t` as text.
@@ -29,8 +30,8 @@ use crate::stack;
 /// ```
 /// use rocoto_syntax::{parse_type, print};
 ///
-/// let t = parse_type("(fn(decimal< 12,-2 >)->(i32 ?))[]").unwrap();
-/// assert_eq!(print::ty(&t), "(fn(decimal<12, -2>) -> i32?)[]");
+/// let t = parse_type("relation{a:(i32 ?)[],...s except{b}}").unwrap();
+/// assert_eq!(print::ty(&t), "relation { a: i32?[], ...s except { b } }");
 /// ```
 pub fn ty(t: &Type) -> String {
     let mut out = String::new();
@@ -68,6 +69,14 @@ fn write_node(out: &mut impl Write, t: &Type) -> fmt::Result {
                 }
             }
             out.write_char('>')
+        }
+        TypeKind::Tuple(h) => {
+            out.write_str("tuple ")?;
+            heading(out, h)
+        }
+        TypeKind::Relation(h) => {
+            out.write_str("relation ")?;
+            heading(out, h)
         }
         TypeKind::Fn { params, result } => {
             out.write_str("fn(")?;
@@ -114,22 +123,63 @@ fn suffixed(out: &mut impl Write, t: &Type) -> fmt::Result {
     out.write_char(')')
 }
 
-/// Writes a type's path, quoting each name that would not read back as
-/// it is.
+/// Writes a type's or shape's path, quoting each name that would not read
+/// back as it is.
 fn path(out: &mut impl Write, p: &Path) -> fmt::Result {
     for (i, segment) in p.segments.iter().enumerate() {
         if i > 0 {
             out.write_str("::")?;
         }
-        type_name(out, segment)?;
+        let alone = p.segments.len() == 1;
+        type_name(out, segment, alone)?;
     }
     Ok(())
 }
 
-/// Writes one name of a type's path.
-fn type_name(out: &mut impl Write, n: &Name) -> fmt::Result {
-    if n.as_str().ends_with(['?', '!']) {
+/// Writes one name of a type's path; `alone` if it is the whole path.
+fn type_name(out: &mut impl Write, n: &Name, alone: bool) -> fmt::Result {
+    let text = n.as_str();
+    let marked = text.ends_with(['?', '!']);
+    let heading = alone && matches!(text, "tuple" | "relation");
+    if marked || heading {
         return quoted(out, n);
     }
     name(out, n)
+}
+
+/// Writes a heading, in its braces.
+fn heading(out: &mut impl Write, h: &Heading) -> fmt::Result {
+    if h.entries.is_empty() {
+        return out.write_str("{}");
+    }
+    out.write_str("{ ")?;
+    for (i, entry) in h.entries.iter().enumerate() {
+        if i > 0 {
+            out.write_str(", ")?;
+        }
+        match entry {
+            HeadingEntry::Attr { name: n, ty } => {
+                name(out, &n.name)?;
+                out.write_str(": ")?;
+                write(out, ty)?;
+            }
+            HeadingEntry::Spread(s) => {
+                out.write_str("...")?;
+                if let Some(shape) = &s.shape {
+                    path(out, shape)?;
+                }
+                if !s.except.is_empty() {
+                    out.write_str(" except { ")?;
+                    for (i, n) in s.except.iter().enumerate() {
+                        if i > 0 {
+                            out.write_str(", ")?;
+                        }
+                        name(out, &n.name)?;
+                    }
+                    out.write_str(" }")?;
+                }
+            }
+        }
+    }
+    out.write_str(" }")
 }

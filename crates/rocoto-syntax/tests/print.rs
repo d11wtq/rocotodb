@@ -10,9 +10,9 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let,
-    MethodCall, Number, NumberKind, Path, Script, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
-    Type, TypeArg, TypeKind, UnaryOp,
+    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Heading, HeadingEntry,
+    Ident, Index, Let, MethodCall, Number, NumberKind, Path, Script, ShapeSpread, Spread, Stmt,
+    StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -171,7 +171,19 @@ fn types_are_written_with_the_fewest_parentheses_and_quotes() {
         ("`save!`[]", "`save!`[]"),
         ("`where`", "`where`"),
         ("a::`b?`", "a::`b?`"),
-        ("tuple", "tuple"),
+        ("`tuple`", "`tuple`"),
+        ("`relation`?", "`relation`?"),
+        ("tuple::`tuple`", "tuple::tuple"),
+        ("tuple{a:(fn()->b)}", "tuple { a: fn() -> b }"),
+        ("tuple{}", "tuple {}"),
+        (
+            "relation { ... except{a,b} }",
+            "relation { ... except { a, b } }",
+        ),
+        (
+            "tuple { `ready?`: bool, ...`a?` }",
+            "tuple { ready?: bool, ...`a?` }",
+        ),
         ("(fn(i32) -> i32)[]", "(fn(i32) -> i32)[]"),
         ("(fn(i32) -> i32)?", "(fn(i32) -> i32)?"),
         ("(fn(i32))[]", "fn(i32)[]"),
@@ -269,7 +281,28 @@ fn ty() -> impl Strategy<Value = Type> + Clone {
                 inner.clone().prop_map(TypeArg::Type),
                 number().prop_map(|n| TypeArg::Const(n, Span::empty(0))),
             ];
+            let entry = prop_oneof![
+                (name(), inner.clone())
+                    .prop_map(|(n, ty)| HeadingEntry::Attr { name: ident(n), ty }),
+                (
+                    prop::option::of(path.clone()),
+                    prop::collection::vec(name().prop_map(ident), 0..3)
+                )
+                    .prop_map(|(shape, except)| HeadingEntry::Spread(
+                        ShapeSpread {
+                            shape,
+                            except,
+                            span: Span::empty(0),
+                        }
+                    )),
+            ];
+            let heading =
+                prop::collection::vec(entry, 0..3).prop_map(|entries| Heading { entries });
             prop_oneof![
+                (any::<bool>(), heading).prop_map(|(tuple, h)| match tuple {
+                    true => TypeKind::Tuple(h),
+                    false => TypeKind::Relation(h),
+                }),
                 (path.clone(), prop::collection::vec(arg, 1..3))
                     .prop_map(|(path, args)| TypeKind::Named { path, args }),
                 (

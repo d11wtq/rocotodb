@@ -72,9 +72,7 @@ impl Parser<'_> {
         };
         let mut except = Vec::new();
         if self.except_ahead()? {
-            self.bump();
-            self.bump();
-            let (names, _, close) = self.list(Punct::RBrace, |p| Ok((p.ident()?, 0)))?;
+            let (names, close) = self.except_names()?;
             except = names;
             span = span.to(close);
         }
@@ -89,13 +87,22 @@ impl Parser<'_> {
     }
 
     /// Whether the next tokens are the word `except` and a `{`.
-    fn except_ahead(&mut self) -> Result<bool, ParseError> {
+    pub(super) fn except_ahead(&mut self) -> Result<bool, ParseError> {
         Ok(match (self.peek(0)?, self.peek(1)?) {
             (Some(word), Some(open)) => {
                 self.is_word(word, "except") && open.kind == TokenKind::Punct(Punct::LBrace)
             }
             _ => false,
         })
+    }
+
+    /// The names after `except`, from the `except`, which
+    /// [`Parser::except_ahead`] found, to the `}`, whose span comes too.
+    pub(super) fn except_names(&mut self) -> Result<(Vec<Ident>, Span), ParseError> {
+        self.bump();
+        self.bump();
+        let (names, _, close) = self.list(Punct::RBrace, |p| Ok((p.ident()?, 0)))?;
+        Ok((names, close))
     }
 
     /// A name, bare or quoted, as an attribute, field or method.

@@ -6,18 +6,21 @@
 //! ```text
 //!   i32, app::qty                     Named, no arguments
 //!   decimal<12, 2>, option<str>       Named, with arguments (§3.5)
+//!   tuple { a: i32, ...S }            Tuple, of a heading (§3.3, §3.4)
+//!   relation { a: i32, ... }          Relation
 //!   fn(i32, str) -> bool              Fn (§3.3)
 //!   i32[]                             Array
 //!   str?                              Optional: `option<str>` (§3.5)
 //! ```
 //!
-//! Which names are types or constants is the checker's to work out, so
+//! Which names are types, shapes or constants is the checker's to work
+//! out, so
 //! an argument written as a name, such as `SCALE` in
 //! `decimal<12, SCALE>`, is a `Named` type here.
 
 use rocoto_ir::Span;
 
-use super::{Number, Path};
+use super::{Ident, Number, Path};
 
 /// A type, and where it was written.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +41,10 @@ pub enum TypeKind {
         /// The arguments in `<…>`, in order: none if there were no `<…>`.
         args: Vec<TypeArg>,
     },
+    /// `tuple { … }`.
+    Tuple(Heading),
+    /// `relation { … }`.
+    Relation(Heading),
     /// `fn(T, …) -> U`.
     Fn {
         /// The parameters' types, in order.
@@ -60,6 +67,38 @@ pub enum TypeArg {
     Const(Number, Span),
 }
 
+/// A heading's attributes and spreads, in the order written (§3.3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heading {
+    /// The entries.
+    pub entries: Vec<HeadingEntry>,
+}
+
+/// One entry in a heading.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HeadingEntry {
+    /// `name: T`.
+    Attr {
+        /// The attribute's name.
+        name: Ident,
+        /// Its type.
+        ty: Type,
+    },
+    /// `...S`, `...S except { a }`, or a bare `...` (§3.4, §3.5).
+    Spread(ShapeSpread),
+}
+
+/// A spread in a heading.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeSpread {
+    /// The shape spread, or none for an anonymous rest: `...`.
+    pub shape: Option<Path>,
+    /// The attributes left out, after `except`.
+    pub except: Vec<Ident>,
+    /// Where it was written, from the `...`.
+    pub span: Span,
+}
+
 impl Type {
     /// The types directly in this one, in order.
     pub fn children(&self) -> Vec<&Type> {
@@ -69,6 +108,14 @@ impl Type {
                 .filter_map(|a| match a {
                     TypeArg::Type(t) => Some(t),
                     TypeArg::Const(..) => None,
+                })
+                .collect(),
+            TypeKind::Tuple(h) | TypeKind::Relation(h) => h
+                .entries
+                .iter()
+                .filter_map(|e| match e {
+                    HeadingEntry::Attr { ty, .. } => Some(ty),
+                    HeadingEntry::Spread(_) => None,
                 })
                 .collect(),
             TypeKind::Fn { params, result } => params.iter().chain(result.as_deref()).collect(),
@@ -91,6 +138,12 @@ impl Type {
     ///     ("a<b>", "a<c>"), ("a<1>", "a<-1>"), ("a<1>", "a<1.0>"),
     ///     ("fn(a)", "fn(a) -> b"), ("fn(a) -> b", "fn(a)"), ("fn(a) -> b", "fn(a) -> c"),
     ///     ("fn(a)", "fn(b)"), ("fn(a)", "fn(a, a)"), ("fn(a)", "a"),
+    ///     ("tuple { a: b }", "relation { a: b }"), ("tuple { a: b }", "tuple { a: c }"),
+    ///     ("tuple { a: b }", "tuple { c: b }"), ("tuple { a: b }", "tuple { a: b, c: d }"),
+    ///     ("tuple { ...a }", "tuple { ...b }"), ("tuple { ...a }", "tuple { ... }"),
+    ///     ("tuple { ...a }", "tuple { ...a except { b } }"), ("tuple { a: b }", "tuple { ...a }"),
+    ///     ("tuple { ...a }", "tuple { a: b }"),
+    ///     ("tuple { ...a except { b } }", "tuple { ...a except { c } }"),
     /// ] {
     ///     assert!(!t(a).same_tree(&t(b)), "{a} {b}");
     /// }
@@ -106,6 +159,25 @@ impl Type {
             (TypeArg::Const(m, _), TypeArg::Const(n, _)) => m == n,
             _ => false,
         };
+        let same_names = |a: &[Ident], b: &[Ident]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name)
+        };
+        let same_entry = |a: &HeadingEntry, b: &HeadingEntry| match (a, b) {
+            (HeadingEntry::Attr { name: m, ty: s }, HeadingEntry::Attr { name: n, ty: t }) => {
+                m.name == n.name && s.same_tree(t)
+            }
+            (HeadingEntry::Spread(s), HeadingEntry::Spread(t)) => {
+                s.shape == t.shape && same_names(&s.except, &t.except)
+            }
+            _ => false,
+        };
+        let same_heading = |a: &Heading, b: &Heading| {
+            a.entries.len() == b.entries.len()
+                && a.entries
+                    .iter()
+                    .zip(&b.entries)
+                    .all(|(x, y)| same_entry(x, y))
+        };
         let same_all = |a: &[Type], b: &[Type]| {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_tree(y))
         };
@@ -113,6 +185,8 @@ impl Type {
             (TypeKind::Named { path: p, args: a }, TypeKind::Named { path: q, args: b }) => {
                 p == q && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_arg(x, y))
             }
+            (TypeKind::Tuple(a), TypeKind::Tuple(b))
+            | (TypeKind::Relation(a), TypeKind::Relation(b)) => same_heading(a, b),
             (
                 TypeKind::Fn {
                     params: p,
