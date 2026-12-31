@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! The deepest trees the language allows parse and print on any thread,
+//! however small its stack: the stack grows when it runs low
+//! (`rocoto_syntax::stack`). A failure here is a crash, not a panic, so
+//! these run in a thread of their own, with a small stack.
+
+use rocoto_syntax::parser::MAX_DEPTH;
+use rocoto_syntax::{parse_expr, print};
+
+/// Each way to nest an expression, as deep as the limit allows.
+fn deepest() -> Vec<String> {
+    let n = MAX_DEPTH - 1;
+    let nested = |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
+    vec![
+        nested("(", ")"),
+        nested("- ", ""),
+        nested("not ", ""),
+        nested("a ?? ", ""),
+        // Each `(-` is two levels.
+        format!("{}a{}", "(-".repeat(n / 2), ")".repeat(n / 2)),
+    ]
+}
+
+#[test]
+fn the_deepest_trees_parse_and_print_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            for source in deepest() {
+                let e =
+                    parse_expr(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
+                let text = print::expr(&e);
+                let again = parse_expr(&text).unwrap();
+                assert_eq!(print::expr(&again), text, "{}", &source[..12]);
+                // Both trees are dropped here, on the small stack too.
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

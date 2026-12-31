@@ -27,6 +27,7 @@ pub mod ast;
 pub mod lexer;
 pub mod parser;
 pub mod print;
+pub mod stack;
 
 pub use lexer::{LexError, Lexer, Token, TokenKind, lex};
 pub use parser::{ParseError, Parser, parse_expr};

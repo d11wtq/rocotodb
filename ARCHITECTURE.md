@@ -136,6 +136,16 @@ limit is on the tree, not on the parser's recursion, because `a + a + a`
 deepens the tree without recursing. The parser counts its recursion
 too, only to stop a deep script early.
 
+The limit is the language's rule, the same in every build, but the
+stack a level takes is not: measured, a pair of parentheses takes about
+6 KiB in a debug build and 1 KiB in release, and the figure grows with
+the grammar. So every function that recurses on a tree goes through
+`rocoto_syntax::stack::guard`, which carries on in a new segment of stack
+on the heap when under 128 KiB is left (`stacker`, as rustc does). A
+script within the limit then never overflows, on any thread, and a test
+parses, prints and drops the deepest trees on a 128 KiB thread. Later
+passes that recurse on the AST or IR use the same guard.
+
 Types nest too, through tuple and relation attributes, and the IR
 recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
 nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
