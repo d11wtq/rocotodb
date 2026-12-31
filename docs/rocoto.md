@@ -1284,7 +1284,8 @@ s { ... except { bar }, foo: bar * 2 }       // remove `bar`, add `foo` computed
 
 ### 7.3 Sugar
 
-`r rename { old -> new }` is shorthand for `r { ... except { old }, new: old }`.
+`r rename { old -> new }` is shorthand for `r { ... except { old }, new: old }`,
+except that it shows `new` where `old` was, not last (§13).
 
 Tutorial D's `WRAP` and `UNWRAP` have no keywords. They are rarely used, and
 the brace form already says them:
@@ -2370,21 +2371,35 @@ readings join sites                            // every attribute, in name order
 - A relvar, a stored variable and a type show their attributes in the
   order their declaration wrote them, as SQL's `SELECT *` does.
   `alter … add` puts new attributes last.
-- A brace form (§7.2) shows them in the order it writes them. A `...` or a
-  spread shows the attributes it brings at its place, in their own order,
-  without those `except` removes or the form names elsewhere. So
-  `r { sno, ... }` moves `sno` to the front.
+- A brace form (§7.2) shows them in the order it writes them. A bare
+  `...` shows the input's remaining attributes at its place, in the
+  input's order: those that `except` does not remove and the form does
+  not name elsewhere. So `r { sno, ... }` moves `sno` to the front.
+- A spread of a value, `...t`, shows `t`'s attributes at its place, in
+  `t`'s order. It is not a rest, so a name it shares with the rest of the
+  form is still a clash (§3.4): `r { ...supplier, sno }` is an error if
+  `supplier` has `sno`.
 - What keeps the heading keeps the order: `where`, `order by`, `limit` and
   `offset`, `sole`, and the operators that need matching headings or
   return their left operand's, `|`, `&`, `-`, `^`, `=~` and `!~`, which
   take the order of their left operand. `insert`, `delete` and `update`
   return their tuples (§8) in their relvar's order.
-- `rename` keeps each attribute where it was, under its new name.
+- `rename` keeps each attribute where it was, under its new name. Its
+  expansion in §7.3 is the same relation, but would put the new name
+  last, so it is the shorthand that says the order.
 - Everything else that builds a heading, such as `join`, `*`, `compose`,
   `group`, `ungroup` and `traverse`, shows its attributes in name order.
-  A final brace form gives any other order.
+  Names are compared by their Unicode code points, one after another,
+  with no case folding and no locale, so `B` comes before `a`, `Z` before
+  `é`, and every client sees the same order. A final brace form gives
+  any other order.
 - The same rules apply inside: a relation-valued attribute, a tuple and an
   array of tuples have an order for their own attributes.
+- A relation or an array has one order for all its tuples, since Arrow
+  gives it one schema. A literal takes its first tuple's, so
+  `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`. An empty one takes its
+  written type's, as in `relation { sno: sno, city: str } []`, or, with no
+  type written, name order.
 
 So a query gets the columns people read from one final brace form or
 `rename`, with quoted names for the titles (§2). Clients keep the order:
