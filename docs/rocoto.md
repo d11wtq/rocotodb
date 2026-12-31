@@ -492,6 +492,7 @@ tuple { n: i32 }[]
 ```
 
 - A *heading* is a set of `name: type` pairs, and the order is irrelevant.
+  Results still show their attributes in an order, for display (§13).
   Tuple and relation types are structural: two with the same heading are the
   same type.
 - An attribute can have any type, including tuple and relation types, which
@@ -1284,7 +1285,8 @@ s { ... except { bar }, foo: bar * 2 }       // remove `bar`, add `foo` computed
 
 ### 7.3 Sugar
 
-`r rename { old -> new }` is shorthand for `r { ... except { old }, new: old }`.
+`r rename { old -> new }` is shorthand for `r { ... except { old }, new: old }`,
+except that it shows `new` where `old` was, not last (§13).
 
 Tutorial D's `WRAP` and `UNWRAP` have no keywords. They are rarely used, and
 the brace form already says them:
@@ -2348,6 +2350,89 @@ ok(5)                              { kind: "ok", fields: [5] }
   `switch (w.kind)` narrows and checks for exhaustiveness. Ruby's pattern
   matching (`case w in { kind: "crossbow", fields: [a] }`) needs nothing
   generated.
+
+#### Attribute order
+
+A heading is a set (§3.3), but a result is shown as a table, and Arrow's
+columns come in an order. So every result has a display order for its
+attributes. It is presentation only: no type, comparison, join or key ever
+sees it, and two relations that differ only in it are equal.
+
+```
+stored let readings: relation { site: str, taken: timestamp, temp: f64 } key { site, taken };
+
+readings                                       // site, taken, temp: as declared
+readings where temp > 30.0                     // site, taken, temp: kept
+readings { temp, site }                        // temp, site: as written
+readings rename { temp -> `Temp (°C)` }        // site, taken, `Temp (°C)`: renamed in place
+readings join sites                            // every attribute, in name order
+(readings join sites) { `Site`: name, `Temp (°C)`: temp }   // `Site`, `Temp (°C)`
+```
+
+- A relvar, a stored variable and a type show their attributes in the
+  order their declaration wrote them, as SQL's `SELECT *` does.
+  `alter … add` puts new attributes last.
+- A brace form (§7.2) shows them in the order it writes them. A bare
+  `...` shows the input's remaining attributes at its place, in the
+  input's order: those that `except` does not remove and the form does
+  not move. An entry moves an attribute when its value is that attribute,
+  unchanged: `sno`, or `sno: sno`. So `r { sno, ... }` moves `sno` to the
+  front. Any other value for a name that `...` still brings is the
+  clash of §7.2: `s { ..., status: 0 }` is an error, and changing a value
+  is `update`'s job. `s { ... except { status }, status: 0 }` removes it
+  first, so it is fine, and shows the new `status` where it is written.
+- A spread of a value, `...t`, shows `t`'s attributes at its place, in
+  `t`'s order. It is not a rest, so a name it shares with the rest of the
+  form is still a clash (§3.4): `r { ...supplier, sno }` is an error if
+  `supplier` has `sno`.
+- What keeps the heading keeps the order: `where`, `order by`, `limit` and
+  `offset`, `sole`, and the operators that need matching headings or
+  return their left operand's, `|`, `&`, `-`, `^`, `=~` and `!~`, which
+  take the order of their left operand. `insert`, `delete` and `update`
+  return their tuples (§8) in their relvar's order.
+- `rename` keeps each attribute where it was, under its new name. Its
+  expansion in §7.3 is the same relation, but would put the new name
+  last, so it is the shorthand that says the order.
+- Everything else that builds a heading, such as `join`, `*`, `compose`,
+  `group`, `ungroup` and `traverse`, shows its attributes in name order.
+  Names are compared by their Unicode code points, one after another,
+  with no case folding and no locale, so `B` comes before `a`, `Z` before
+  `é`, and every client sees the same order. A final brace form gives
+  any other order.
+- The same rules apply inside: a relation-valued attribute, a tuple and an
+  array of tuples have an order for their own attributes.
+- The order is worked out from the code, by the checker, never from the
+  values. So a relation or an array has one order for all its tuples,
+  at every depth, as its one Arrow schema needs, and a computed relation
+  gets its order from the operators that built it, whatever its tuples
+  hold.
+- Where values from several places meet, the first written that has an
+  order there decides, at every depth: the first tuple of a literal, the
+  first branch of an `if` or a `match`, the left operand of `|`. One with
+  no tuple at that depth, such as a `none`, gives none, so in
+  `[{ v: none }, { v: some({ b: 1, a: 2 }) }]` the `v`s show `b, a`. If
+  none has an order, it is name order. So
+  `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`, and in
+  `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`
+  every `v` shows `b, a`, from the first `v`'s written type.
+- A function passes order through. A parameter takes its argument's
+  order, and a type written on a parameter or a result says which
+  attributes there are, not their order: `big(r)` in §3.5 shows `r`'s
+  order, though its parameter type writes `qty` first. Each call is
+  checked with its own arguments' orders, as a generic function is
+  instantiated at each call (§3.5).
+- Where nothing in the code gives an order, it is name order. A request
+  parameter (`$x`, §13.1) is one such place: its value arrives with the
+  request, and the order a client sent it in is data, not code. So a
+  prepared `id($x)` shows `$x`'s attributes in name order.
+- An empty literal takes its written type's order, as in
+  `relation { sno: sno, city: str } []`, or, with no type written, name
+  order.
+
+So a query gets the columns people read from one final brace form or
+`rename`, with quoted names for the titles (§2). Clients keep the order:
+the Arrow schema lists the columns in it, and a client library builds its
+records in it, as a Ruby `Hash` keeps the order of its keys.
 
 ### 13.1 Parameters
 
