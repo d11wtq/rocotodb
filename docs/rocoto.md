@@ -2420,6 +2420,10 @@ readings join sites                            // every attribute, in name order
   order, though its parameter type writes `qty` first. Each call is
   checked with its own arguments' orders, as a generic function is
   instantiated at each call (§3.5).
+- Where nothing in the code gives an order, it is name order. A request
+  parameter (`$x`, §13.1) is one such place: its value arrives with the
+  request, and the order a client sent it in is data, not code. So a
+  prepared `id($x)` shows `$x`'s attributes in name order.
 - An empty literal takes its written type's order, as in
   `relation { sno: sno, city: str } []`, or, with no type written, name
   order.
