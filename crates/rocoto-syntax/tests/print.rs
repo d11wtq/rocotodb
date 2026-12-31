@@ -140,7 +140,7 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         (r##""#{{ a }}""##, r##""#{{ a }}""##),
         (r###""##{x}""###, r###""##{x}""###),
         (r#"br"\d""#, r#"b"\\d""#),
-        (r#"b"\x7f\"\x41\n""#, r#"b"\x7f\"A\n""#),
+        (r#"b"\x7f\"\x41\n\x00\r\t""#, r#"b"\x7f\"A\n\0\r\t""#),
         (r#""é ✓".len()"#, r#""é ✓".len()"#),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
