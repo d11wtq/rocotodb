@@ -5,12 +5,15 @@
 //!
 //! ```text
 //!   type    = prefix ( "[" "]" | "?" )*
-//!   prefix  = "(" type ")"
-//!           | path
+//!   prefix  = "fn" "(" types ")" ( "->" type )?
+//!           | "(" type ")"
+//!           | path ( "<" args ">" )?
 //! ```
 //!
 //! `[]` and `?` apply to the type before them, left to right: `i32?[]` is
-//! an array of options.
+//! an array of options. A function type's result is a whole type, so it
+//! takes every suffix after it, as in Rust: `fn(i32) -> i32[]` gives an
+//! array, and `(fn(i32) -> i32)[]` is an array of functions.
 //!
 //! Two rules differ from expressions:
 //!
@@ -20,14 +23,15 @@
 //!   `?`: `str??` is an option of an option.
 //!
 //! Like an expression, a type counts towards [`super::MAX_DEPTH`]: each
-//! node and pair of parentheses is a level.
+//! node, `<…>` and pair of parentheses is a level. Arguments are read by
+//! [`super::generic`].
 
 use rocoto_ir::{Name, Span};
 
 use super::error::{Expected, ParseError};
 use super::{Parser, too_deep};
 use crate::ast::{Path, Type, TypeKind};
-use crate::lexer::{Punct, Token, TokenKind};
+use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
 /// A type as parsed: the type, its text with any parentheses around it,
@@ -100,6 +104,10 @@ impl Parser<'_> {
             return Err(self.unexpected(Expected::Type)?);
         };
         match first.kind {
+            TokenKind::Keyword(Keyword::Fn) => {
+                self.bump();
+                self.fn_ty(first)
+            }
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(first.span)?;
@@ -115,12 +123,29 @@ impl Parser<'_> {
                     depth,
                 })
             }
-            TokenKind::Ident | TokenKind::QuotedName => {
-                let (path, span) = self.type_path()?;
-                ParsedType::node(TypeKind::Named(path), span, &[])
-            }
+            TokenKind::Ident | TokenKind::QuotedName => self.named_ty(),
             _ => Err(self.unexpected(Expected::Type)?),
         }
+    }
+
+    /// `fn(…) -> T`, after its `fn`.
+    fn fn_ty(&mut self, word: Token) -> Result<ParsedType, ParseError> {
+        let open = self.expect(Punct::LParen)?;
+        self.deeper(open.span)?;
+        let (params, depth, close) = self.list(Punct::RParen, |p| {
+            let t = p.ty()?;
+            Ok((t.ty, t.depth))
+        })?;
+        self.shallower();
+        let (result, depth, end) = match self.eat(Punct::Arrow)? {
+            Some(_) => {
+                let r = self.ty()?;
+                (Some(Box::new(r.ty)), depth.max(r.depth), r.outer)
+            }
+            None => (None, depth, close),
+        };
+        let kind = TypeKind::Fn { params, result };
+        ParsedType::node(kind, word.span.to(end), &[depth])
     }
 
     /// A type's path: names joined by `::`.

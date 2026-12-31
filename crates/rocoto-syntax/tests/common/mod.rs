@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart, Type, TypeKind};
+use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind};
 use rocoto_syntax::{parse_expr, parse_script, parse_type};
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
@@ -147,12 +147,37 @@ pub(crate) fn refused_script(source: &str) -> (&'static str, String) {
     }
 }
 
-/// A type as an S-expression: `a::b`, `([] i32)`, `(? i32)`.
+/// A type as an S-expression: `a::b`, `(option<> str)`, `(decimal<> #12)`,
+/// `(fn i32 -> str)`, `([] i32)`, `(? i32)`.
 pub(crate) fn ty(t: &Type) -> String {
+    let path = |p: &rocoto_syntax::ast::Path| {
+        let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
+        names.join("::")
+    };
     match &t.kind {
-        TypeKind::Named(p) => {
-            let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
-            names.join("::")
+        TypeKind::Named { path: p, args } if args.is_empty() => path(p),
+        TypeKind::Named { path: p, args } => {
+            let mut out = format!("({}<>", path(p));
+            for a in args {
+                match a {
+                    TypeArg::Type(t) => out += &format!(" {}", ty(t)),
+                    TypeArg::Const(n, _) => {
+                        let sign = if n.negative { "-" } else { "" };
+                        out += &format!(" #{sign}{}", n.text);
+                    }
+                }
+            }
+            out + ")"
+        }
+        TypeKind::Fn { params, result } => {
+            let mut out = "(fn".to_owned();
+            for p in params {
+                out += &format!(" {}", ty(p));
+            }
+            if let Some(r) = result {
+                out += &format!(" -> {}", ty(r));
+            }
+            out + ")"
         }
         TypeKind::Array(t) => format!("([] {})", ty(t)),
         TypeKind::Optional(t) => format!("(? {})", ty(t)),

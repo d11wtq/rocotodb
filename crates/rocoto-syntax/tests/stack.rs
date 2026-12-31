@@ -60,7 +60,17 @@ fn the_deepest_types_parse_and_print_on_a_small_stack() {
             let n = MAX_DEPTH - 1;
             let nested =
                 |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
-            for source in [nested("(", ")"), nested("", "[]"), nested("", "?")] {
+            for source in [
+                nested("(", ")"),
+                nested("a<", ">"),
+                nested("fn(", ")"),
+                nested("fn() -> ", ""),
+                nested("", "[]"),
+                nested("", "?"),
+                // Each level is three: the array, the parentheses and the
+                // function.
+                format!("{}a{}", "(fn() -> ".repeat(n / 3), ")[]".repeat(n / 3)),
+            ] {
                 let t =
                     parse_type(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
                 let text = print::ty(&t);
