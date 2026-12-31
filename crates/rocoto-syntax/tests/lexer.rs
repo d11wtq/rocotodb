@@ -5,7 +5,7 @@
 //! and properties that hold for any input at all.
 
 use proptest::prelude::*;
-use rocoto_syntax::lexer::{Keyword, LexError, Punct, Radix, TokenKind};
+use rocoto_syntax::lexer::{Keyword, LexError, LexErrorKind, Punct, Radix, TokenKind};
 use rocoto_syntax::{Token, lex};
 
 /// Each token's kind and text, or an error's code and text.
@@ -177,6 +177,7 @@ fn script() -> impl Strategy<Value = String> {
         any::<String>(),
         "[a-z0-9_ .:<>=!?~$'#r/\n+*^&|(){}\\[\\]eExob-]{0,40}",
         "[0-9_.eE+xob-]{1,12}",
+        "[a-z0-9 \"\\\\#{}rbux]{0,40}",
     ]
 }
 
@@ -186,12 +187,24 @@ proptest! {
     #[test]
     fn tokens_and_errors_cover_the_script_in_order(source in script()) {
         let mut at = 0;
-        for item in lex(&source) {
+        let items: Vec<_> = lex(&source).collect();
+        // What was left open is reported once, as the last item.
+        let unterminated = items.iter().position(|item| {
+            matches!(item, Err(LexError { kind: LexErrorKind::Unterminated { .. }, .. }))
+        });
+        prop_assert!(unterminated.is_none_or(|i| i + 1 == items.len()), "{items:?}");
+        for item in items {
             let span = match item {
                 Ok(token) => token.span,
                 Err(LexError { span, .. }) => span,
             };
-            prop_assert!(!span.is_empty(), "empty span at {span}");
+            // Only a string left open has an empty span, at the end.
+            let open = matches!(
+                item,
+                Err(LexError { kind: LexErrorKind::Unterminated { .. }, .. })
+            );
+            let at_end = open && span.start() == source.len();
+            prop_assert!(!span.is_empty() || at_end, "empty span at {span}");
             // On character boundaries, so `text` slices it.
             let gap = source.get(at..span.start());
             prop_assert!(span.text(&source).is_some(), "{span} splits a character");
