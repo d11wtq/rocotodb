@@ -34,6 +34,7 @@ pub mod expr;
 pub mod list;
 pub mod operand;
 pub mod postfix;
+pub mod string;
 pub mod tuple;
 
 use std::collections::VecDeque;
@@ -145,9 +146,18 @@ impl<'s> Parser<'s> {
 
     /// Takes the next token, which must be `punct`.
     fn expect(&mut self, punct: Punct) -> Result<Token, ParseError> {
-        match self.eat(punct)? {
-            Some(t) => Ok(t),
-            None => Err(self.unexpected(Expected::Punct(punct))?),
+        self.expect_kind(TokenKind::Punct(punct), Expected::Punct(punct))
+    }
+
+    /// Takes the next token, which must be of `kind`, or says what was
+    /// `expected` there.
+    fn expect_kind(&mut self, kind: TokenKind, expected: Expected) -> Result<Token, ParseError> {
+        match self.peek(0)? {
+            Some(t) if t.kind == kind => {
+                self.bump();
+                Ok(t)
+            }
+            _ => Err(self.unexpected(expected)?),
         }
     }
 

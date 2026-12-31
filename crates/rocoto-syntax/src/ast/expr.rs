@@ -11,6 +11,7 @@ use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
 use super::postfix::{Call, Field, Index, MethodCall};
+use super::string::Str;
 use crate::lexer::Radix;
 use crate::stack;
 
@@ -34,6 +35,10 @@ pub enum ExprKind {
     Param(Name),
     /// `self`: the value inside a type's `where` (§3.2).
     SelfValue,
+    /// A string, such as `"total: #{n}"` or `r"C:\temp"`.
+    Str(Str),
+    /// Bytes, such as `b"\x7fELF"` or `br"\d"`.
+    Bytes(Vec<u8>),
     /// `-a` or `not a`.
     Unary {
         /// Which.
@@ -215,9 +220,11 @@ impl Expr {
     /// ```
     pub fn children(&self) -> Vec<&Expr> {
         match &self.kind {
-            ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Param(_) | ExprKind::SelfValue => {
-                vec![]
-            }
+            ExprKind::Path(_)
+            | ExprKind::Number(_)
+            | ExprKind::Param(_)
+            | ExprKind::SelfValue
+            | ExprKind::Bytes(_) => vec![],
             ExprKind::Unary { operand, .. } => vec![operand],
             ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
             ExprKind::Field(f) => vec![&f.base],
@@ -228,6 +235,7 @@ impl Expr {
                 .chain(b.entries.iter().filter_map(Entry::value))
                 .collect(),
             ExprKind::Tuple(t) => t.entries.iter().filter_map(Entry::value).collect(),
+            ExprKind::Str(s) => s.interps().collect(),
         }
     }
 
@@ -255,6 +263,13 @@ impl Expr {
     /// assert!(!t.same_tree(&parse_expr("t { a, b: 1 }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("{ a, b: 1, ... }").unwrap()));
     /// assert!(!parse_expr("{ a }").unwrap().same_tree(&parse_expr("{ b }").unwrap()));
+    /// let s = parse_expr(r#""a#{x}b""#).unwrap();
+    /// assert!(s.same_tree(&parse_expr(r#""\u{61}#{(x)}b""#).unwrap()));
+    /// assert!(!s.same_tree(&parse_expr(r#""a#{y}b""#).unwrap()));
+    /// assert!(!s.same_tree(&parse_expr(r#""a#{x}c""#).unwrap()));
+    /// assert!(!s.same_tree(&parse_expr(r#""a#{x}""#).unwrap()));
+    /// assert!(!s.same_tree(&parse_expr(r#""a#{x}#{x}""#).unwrap()));
+    /// assert!(!s.same_tree(&parse_expr(r##""#{a}#{x}b""##).unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { a: a, b: 1, ... }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { c, b: 1, ... }").unwrap()));
     /// let spreads = parse_expr("t { ...a, ... }").unwrap();
@@ -276,6 +291,7 @@ impl Expr {
             (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
             (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Tuple(a), ExprKind::Tuple(b)) => same_shape(&a.entries, &b.entries),
+            (ExprKind::Str(a), ExprKind::Str(b)) => a.same_text(b),
             (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
                 true
             }
@@ -284,7 +300,8 @@ impl Expr {
                 a @ (ExprKind::Path(_)
                 | ExprKind::Number(_)
                 | ExprKind::Param(_)
-                | ExprKind::SelfValue),
+                | ExprKind::SelfValue
+                | ExprKind::Bytes(_)),
                 b,
             ) => a == b,
             _ => false,

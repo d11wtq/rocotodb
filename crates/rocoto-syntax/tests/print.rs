@@ -11,11 +11,11 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     BinaryOp, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, MethodCall, Number,
-    NumberKind, Path, Spread, Tuple, UnaryOp,
+    NumberKind, Path, Spread, Str, StrPart, Tuple, UnaryOp,
 };
-use rocoto_syntax::lexer::Radix;
+use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{parse_expr, print};
+use rocoto_syntax::{lex, parse_expr, print};
 
 fn reprinted(source: &str) -> String {
     print::expr(&parse_expr(source).unwrap_or_else(|e| panic!("{source:?}: {e}")))
@@ -132,6 +132,16 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "t { ...(except { a }) { b } }",
             "t { ...`except` { a } { b } }",
         ),
+        (r#"r"a\b""#, r#""a\\b""#),
+        (r##"r#"say "hi""#"##, r#""say \"hi\"""#),
+        (r#""a\#{b} \u{202E}\u{7}#""#, r#""a\#{b} \u{202e}\u{7}#""#),
+        ("\"tab\there\nand\r\0\"", r#""tab\there\nand\r\0""#),
+        (r##""#{ x }#{"#{y}"}""##, r##""#{x}#{"#{y}"}""##),
+        (r##""#{{ a }}""##, r##""#{{ a }}""##),
+        (r###""##{x}""###, r###""##{x}""###),
+        (r#"br"\d""#, r#"b"\\d""#),
+        (r#"b"\x7f\"\x41\n\x00\r\t""#, r#"b"\x7f\"A\n\0\r\t""#),
+        (r#""é ✓".len()"#, r#""é ✓".len()"#),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -205,6 +215,7 @@ fn tree() -> impl Strategy<Value = Expr> {
         number().prop_map(|n| node(ExprKind::Number(n))),
         param().prop_map(|p| node(ExprKind::Param(p))),
         Just(node(ExprKind::SelfValue)),
+        prop::collection::vec(any::<u8>(), 0..4).prop_map(|b| node(ExprKind::Bytes(b))),
     ];
     leaf.prop_recursive(8, 128, 2, |inner| {
         prop_oneof![
@@ -251,9 +262,38 @@ fn tree() -> impl Strategy<Value = Expr> {
                     entries,
                 })
             )),
-            entries(inner).prop_map(|entries| node(ExprKind::Tuple(Tuple { entries }))),
+            entries(inner.clone()).prop_map(|entries| node(ExprKind::Tuple(Tuple { entries }))),
+            prop::collection::vec(
+                prop_oneof![
+                    text().prop_map(StrPart::Text),
+                    inner.prop_map(StrPart::Interp)
+                ],
+                0..4
+            )
+            .prop_map(|parts| node(ExprKind::Str(Str {
+                parts: one_form(parts)
+            }))),
         ]
     })
+}
+
+/// A string's text: characters it must escape, and some it needn't.
+fn text() -> impl Strategy<Value = String> {
+    "[a #{}\"\\\\\n\r\t\u{0}\u{7}\u{202e}\u{200b}é]{0,4}"
+}
+
+/// `parts`, with texts side by side joined and empty ones dropped, as the
+/// parser gives them.
+fn one_form(parts: Vec<StrPart>) -> Vec<StrPart> {
+    let mut out: Vec<StrPart> = Vec::new();
+    for part in parts {
+        match (part, out.last_mut()) {
+            (StrPart::Text(t), _) if t.is_empty() => {}
+            (StrPart::Text(t), Some(StrPart::Text(last))) => last.push_str(&t),
+            (part, _) => out.push(part),
+        }
+    }
+    out
 }
 
 /// A brace form's entries, with values from `value`.
@@ -289,8 +329,7 @@ proptest! {
     fn printing_needs_no_parenthesis_it_leaves_out(e in tree()) {
         // Each pair it writes is needed: without it, the tree changes.
         let text = print::expr(&e);
-        for (open, _) in text.match_indices('(') {
-            let close = matching(&text, open);
+        for (open, close) in pairs(&text) {
             let without = format!("{}{}{}", &text[..open], &text[open + 1..close], &text[close + 1..]);
             if let Ok(other) = parse_expr(&without) {
                 prop_assert!(!same(&e, &other), "{text:?}: the pair at {open} is not needed");
@@ -311,16 +350,21 @@ proptest! {
     }
 }
 
-/// The offset of the `)` that closes the `(` at `open`.
-fn matching(text: &str, open: usize) -> usize {
-    let mut depth = 0;
-    for (i, c) in text.char_indices().skip_while(|&(i, _)| i < open) {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 1 => return i,
-            ')' => depth -= 1,
+/// The offsets of each pair of parentheses in `text`, as tokens: a `(`
+/// in a string or a quoted name is not one.
+fn pairs(text: &str) -> Vec<(usize, usize)> {
+    let mut open = Vec::new();
+    let mut pairs = Vec::new();
+    for token in lex(text) {
+        let token = token.unwrap_or_else(|e| panic!("{text:?}: {e}"));
+        match token.kind {
+            TokenKind::Punct(Punct::LParen) => open.push(token.span.start()),
+            TokenKind::Punct(Punct::RParen) => {
+                let start = open.pop().unwrap_or_else(|| panic!("unbalanced {text:?}"));
+                pairs.push((start, token.span.start()));
+            }
             _ => {}
         }
     }
-    panic!("unbalanced {text:?}")
+    pairs
 }

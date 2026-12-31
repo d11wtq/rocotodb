@@ -118,7 +118,6 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("a::", "syntax.unexpected_end", ""),
         ("a::1", "syntax.unexpected_token", "1"),
         ("-", "syntax.unexpected_end", ""),
-        ("\"s\"", "syntax.unexpected_token", "\""),
         ("'x", "syntax.unexpected_token", "'x"),
         ("1x", "syntax.invalid_number", "1x"),
         ("(%", "syntax.unexpected_character", "%"),

@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Entry, Expr, ExprKind};
+use rocoto_syntax::ast::{Entry, Expr, ExprKind, StrPart};
 use rocoto_syntax::parse_expr;
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
@@ -21,6 +21,17 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Number(n) => format!("{}{}", if n.negative { "-" } else { "" }, n.text),
         ExprKind::Param(name) => format!("${}", name.as_str()),
         ExprKind::SelfValue => "self".into(),
+        ExprKind::Str(s) => {
+            let mut out = "(str".to_owned();
+            for part in &s.parts {
+                match part {
+                    StrPart::Text(t) => out += &format!(" {t:?}"),
+                    StrPart::Interp(e) => out += &format!(" {}", sexp(e)),
+                }
+            }
+            out + ")"
+        }
+        ExprKind::Bytes(b) => format!("(bytes {:?})", String::from_utf8_lossy(b)),
         ExprKind::Unary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
         ExprKind::Binary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
         ExprKind::Field(f) => format!("(.{} {})", f.field.name.as_str(), all(&e.children())),
