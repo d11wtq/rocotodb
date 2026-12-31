@@ -63,6 +63,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
+      # cargo-fuzz builds for the platform it was itself built for unless
+      # given `--target`, and install-action may fetch a musl build of it,
+      # for which the toolchain has no standard library. So `--target` is
+      # always rustc's own platform.
+      - run: |
+          echo "HOST=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz@0.13.2
@@ -86,7 +92,7 @@ jobs:
       # should drop `--sanitizer none`, for AddressSanitizer.
       - id: fuzz
         run: >
-          cargo fuzz run --sanitizer none "${{ matrix.target }}" --
+          cargo fuzz run --sanitizer none --target "$HOST" "${{ matrix.target }}" --
           -max_total_time=900 -timeout=10
       - if: failure() && steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@v7
@@ -103,7 +109,7 @@ jobs:
         if: >
           !cancelled() &&
           (steps.fuzz.outcome == 'success' || steps.fuzz.outcome == 'failure')
-        run: cargo fuzz cmin --sanitizer none "${{ matrix.target }}"
+        run: cargo fuzz cmin --sanitizer none --target "$HOST" "${{ matrix.target }}"
       - if: "!cancelled() && steps.cmin.outcome == 'success'"
         uses: actions/cache/save@v6
         with:
