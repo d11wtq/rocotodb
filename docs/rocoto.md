@@ -38,14 +38,18 @@ must be able to add without changing what is already decided.
   name may end in `?` by
   convention for a predicate (`empty?`). A name ending in `!` marks a
   procedure (§10), and that ending is enforced.
-- An identifier is made of ASCII letters, digits and `_`, and does not
-  begin with a digit. Other letters are kept out of names, so that two
-  names that look the same, such as one with a Cyrillic `а` for a Latin
-  `a`, can't be different names. Strings and comments may hold any
-  text. `_` alone is not a name: it is the pattern that matches anything
-  (§6.2).
-- **Raw identifiers:** `r#type` names an attribute or variable `type`
-  despite the keyword.
+- A bare identifier is made of ASCII letters, digits and `_`, and does
+  not begin with a digit. Other letters are kept out of bare names, so
+  that two names that look the same, such as one with a Cyrillic `а` for
+  a Latin `a`, can't be different names in ordinary code. `_` alone is
+  not a name: it is the pattern that matches anything (§6.2).
+- **Quoted names:** any other name is written in backticks:
+  `` `unit price` ``, `` `Temp (°C)` ``, `` `CO₂` ``, or `` `type` `` for a
+  name that is also a keyword. The backticks mark the name as out of the
+  ordinary, so it may hold almost any text (below). They are not part of
+  the name: `` `sno` `` is `sno`. A quoted name is always a name, never a
+  keyword, so `` `_` `` is a name too. Labels and parameters (below)
+  have bare names only.
 - **Strings** use double quotes. `"#{expr}"` interpolates a value. See
   "Literals" below, for strings and for numbers and bytes.
 - **Labels** are written `'name`, as in Rust (§11). A single quote is used
@@ -61,11 +65,45 @@ be both an empty pattern and the start of a comment. A prefixed string such
 as `re"pattern"` would have neither problem, and still marks the value as a
 regex and not a string.
 
-**Deferred:** display labels, such as "Unit price" for an attribute
-`unit_price`. They would be given in a presentation step at the output and
-sent as Arrow field metadata. The attribute keeps its name, so joins,
-keys and patterns never see the label. Backticks are kept unused, in case
-quoted names such as `` `unit price` `` are wanted as well.
+#### Quoted names
+
+A quoted name is how a result gets the column titles people read, so it
+takes the symbols those use: `` `Unit price` ``, `` `Temp (°C)` ``,
+`` `m²` ``. There is no separate display label to learn. A final rename
+gives the titles: ``r rename { temp -> `Temp (°C)` }``.
+
+- A quoted name holds any characters but these, each of which would let
+  two names look the same, or text look other than it reads:
+
+  | Refused | Why |
+  |---|---|
+  | control characters (Unicode `Cc`), line breaks included | invisible, and a name is one line |
+  | format characters (`Cf`), such as the bidi controls and U+200B ZERO WIDTH SPACE, except U+200C and U+200D | invisible; the two joiners are needed by some scripts and by emoji sequences |
+  | spaces other than U+0020, and line and paragraph separators (`Zs`, `Zl`, `Zp`) | they look like a plain space |
+  | a space at the start or the end | it can't be seen |
+  | code points not yet assigned by Unicode | their normalization could change once they are |
+
+- `` \` `` is a backtick in the name, and `\\` a backslash:
+  `` `the \`best\` one` ``. Any other backslash is an error,
+  `syntax.invalid_escape`, as in a string, so escapes can be added later
+  without changing what a name already means.
+- A quoted name is normalized to Unicode's NFC as it is read, so `é` is
+  one name however it was typed: as one code point, or as `e` and a
+  combining accent. NFC, not NFKC, so `m²` stays `m²` and is not `m2`.
+- A name, bare or quoted, is at most 255 bytes once its escapes are
+  read and it is normalized.
+- A `?` or `!` directly after the closing backtick is not joined to the
+  name, as it is after a bare one (the first rule of §2). A quoted name
+  ends in `?` or `!` by having it inside the backticks: `` `ready?` ``.
+- The errors are `syntax.invalid_name`, which says which character was
+  refused, `syntax.invalid_escape`, `syntax.name_too_long` and
+  `syntax.unterminated_name`.
+
+The bidi controls are refused in comments and in strings too, where Trojan
+Source attacks (CVE-2021-42574) hide them, so that code under review reads
+as it runs. A string can still hold them written as escapes, such as
+`"\u{202E}"`, for right-to-left text. A raw string has no escapes, so it
+cannot hold them. The error is `syntax.bidi_control`.
 
 ### Keywords
 
@@ -135,9 +173,7 @@ Any other backslash is a lexical error. `#{expr}` interpolates the value of
 
 **Raw strings:** `r"…"`, as in Rust. They have no escapes and no
 interpolation, so `r"C:\temp"` is seven characters. To put a `"` in one,
-put the same number of `#`s on each side: `r#"a "quoted" word"#`. A raw
-identifier, `r#type`, differs because a letter, not a `"`, follows the
-`#`.
+put the same number of `#`s on each side: `r#"a "quoted" word"#`.
 
 **Bytes:** `b"…"`, as in Rust, and `br"…"` raw. Their characters must be
 ASCII. They take the escapes of strings except `\u` and `\#`, and add
@@ -385,7 +421,10 @@ field to name, and its value is read with a conversion: `i32::from(q)`.
 
 An enum is a sum type. A variant has no fields, positional fields
 `name(T, ...)`, or named fields `name { a: T, ... }`. A field can carry its
-own `where`, in which the field's own name refers to its value.
+own `where`, in which the field's own name refers to its value. A named
+field's name cannot be all digits, as `` `0` `` could be (§2): that is a
+positional field, so write it as one. On the wire, positional fields are
+named by their positions (§13).
 
 ```
 stored type arrow = enum { flint, steel };
@@ -983,7 +1022,8 @@ relation { sno: sno } []                       // an empty relation
 
 In every brace form, a bare name `a` means `a: a`, where the second `a`
 is always read as a name. That matters only for a contextual word that
-can begin an expression (§6.3): `{ commit }` means `{ commit: r#commit }`.
+can begin an expression (§6.3): `{ commit }` means
+`` { commit: `commit` } ``.
 There is one rule, not one per construct:
 
 | Form | Written | Means |
@@ -1161,7 +1201,7 @@ Some forms are told apart by the tokens that follow:
 
   - A pun (§5) is a name, whatever the word: `r { commit }` reads the
     attribute `commit`, and `{ commit }` is the tuple
-    `{ commit: r#commit }`. A block that only commits is `{ commit; }`.
+    `` { commit: `commit` } ``. A block that only commits is `{ commit; }`.
   - In the head of `if`, `while`, `match` and `for`, a `{` ends the head
     (§6.1), so `if transaction { … }` tests a variable named
     `transaction`. A transaction block in a head needs parentheses,
@@ -1178,13 +1218,13 @@ Some forms are told apart by the tokens that follow:
   | `union`, `intersect`, `join`, `compose` | `{` | the n-ary forms (§7.1) |
 
   So `let x = commit;` leaves a transaction, and `union { a, b }` is a
-  union, not a projection of a variable named `union`. A raw identifier
-  is always a name: `r#union { a, b }` projects that variable, and
-  `let x = r#commit;` reads one named `commit`. Outside those two
-  rules, then, an attribute named `commit` or `rollback` is written raw:
-  `commits where r#commit = $id`, though `if commit { … }` needs no
-  `r#`. Their form can take a value, so the token after the word could
-  not tell it from a name.
+  union, not a projection of a variable named `union`. A quoted name is
+  always a name (§2): `` `union` { a, b } `` projects that variable, and
+  ``let x = `commit`;`` reads one named `commit`. Outside those two
+  rules, then, an attribute named `commit` or `rollback` is quoted:
+  ``commits where `commit` = $id``, though `if commit { … }` needs no
+  backticks. Their form can take a value, so the token after the word
+  could not tell it from a name.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
@@ -2282,9 +2322,9 @@ ok(5)                              { kind: "ok", fields: [5] }
   ```
 
   Positional fields are named by position, `0`, `1` and so on, as in
-  `crossbow: Struct { 0: i64 }`. No identifier can be a number, so a reader
-  can always tell positional fields from named ones, and turn them into the
-  array of the tagged form. A field that is itself an enum is that enum's
+  `crossbow: Struct { 0: i64 }`. A named field's name is never all digits
+  (§3.2), so a reader can always tell positional fields from named ones,
+  and turn them into the array of the tagged form. A field that is itself an enum is that enum's
   own struct, so `weapon::crossbow(arrow::flint)` nests one inside the
   other.
 
