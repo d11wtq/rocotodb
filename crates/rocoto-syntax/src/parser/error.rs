@@ -77,6 +77,8 @@ pub enum Expected {
     Name,
     /// An entry of a brace form: a name or `...` (§7.2).
     Entry,
+    /// The start of a type (§3.3): a name or `(`.
+    Type,
     /// This symbol.
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
@@ -131,6 +133,7 @@ impl fmt::Display for Expected {
             Expected::Entry => f.write_str("a name or `...`"),
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
+            Expected::Type => f.write_str("a type"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
@@ -165,7 +168,7 @@ impl fmt::Display for ParseError {
                 then.as_str()
             ),
             ParseErrorKind::TooDeep => {
-                write!(f, "the expression is nested more than {MAX_DEPTH} deep")
+                write!(f, "this is nested more than {MAX_DEPTH} deep")
             }
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
@@ -256,7 +259,7 @@ mod tests {
             (
                 ParseErrorKind::TooDeep,
                 "syntax.too_deep",
-                "the expression is nested more than 256 deep",
+                "this is nested more than 256 deep",
             ),
         ];
         for (kind, code, message) in cases {

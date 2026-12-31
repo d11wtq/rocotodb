@@ -5,6 +5,7 @@
 //!
 //! ```text
 //!   let total = 0;                    Let { total, 0 }
+//!   let n: i64 = 0;                   Let { n, i64, 0 }
 //!   total := total + 1;               Assign [total := total + 1]
 //!   a := b, b := a;                   Assign [a := b, b := a]
 //!   f(x);                             Expr
@@ -18,7 +19,7 @@
 
 use rocoto_ir::Span;
 
-use super::{Expr, Ident, Path};
+use super::{Expr, Ident, Path, Type};
 
 /// A statement, and where it was written, without its `;`.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +47,8 @@ pub enum StmtKind {
 pub struct Let {
     /// The name declared.
     pub name: Ident,
+    /// Its type, if written: `let n: i32 = 0`.
+    pub ty: Option<Type>,
     /// Its value.
     pub value: Expr,
 }
@@ -103,10 +106,22 @@ impl Stmt {
     /// let u = parse_script("let b = 1; a := 1, c := 2; c := 3, d := 4").unwrap().stmts;
     /// assert!([(0, 0), (1, 1), (3, 2)].iter().all(|&(i, j)| !s[i].same_shape(&u[j])));
     /// assert!(!s[0].same_shape(&s[1]) && !s[1].same_shape(&s[2]) && !s[2].same_shape(&s[0]));
+    /// // A different type, or a type against none.
+    /// let typed = |source| parse_script(source).unwrap().stmts.remove(0);
+    /// assert!(typed("let a: i32 = 1").same_shape(&typed("let a: (i32) = 2")));
+    /// assert!(!typed("let a: i32 = 1").same_shape(&typed("let a: i64 = 1")));
+    /// assert!(!typed("let a: i32 = 1").same_shape(&s[0]) && !s[0].same_shape(&typed("let a: i32 = 1")));
     /// ```
     pub fn same_shape(&self, other: &Stmt) -> bool {
         match (&self.kind, &other.kind) {
-            (StmtKind::Let(a), StmtKind::Let(b)) => a.name.name == b.name.name,
+            (StmtKind::Let(a), StmtKind::Let(b)) => {
+                a.name.name == b.name.name
+                    && match (&a.ty, &b.ty) {
+                        (Some(s), Some(t)) => s.same_tree(t),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
             (StmtKind::Assign(a), StmtKind::Assign(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target)
             }

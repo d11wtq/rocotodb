@@ -80,7 +80,8 @@ with a check for write conflicts, and savepoints inside them.
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
 for scripts of `let`, assignment and expressions: names, numbers,
 strings, operators, fields, calls, indexing, tuples, the brace form and
-blocks, each with a fuzz target.
+blocks; and for types, as in `let n: str? = …`. Each has a fuzz
+target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -127,7 +128,9 @@ than it runs (Trojan Source), so a stored view reads as it runs.
 The parser is hand-written, with precedence climbing for operators, and
 looks at most three tokens ahead. That is what telling a tuple from a
 block takes (§5): the `{`, a name, which may end in a `?` that the lexer
-leaves apart (§2), and the token after it. One table gives every
+leaves apart (§2), and the token after it. The lexer reads `??` whole,
+and after a type the parser splits it, as Rust's does `>>`: `str??` is an
+option of an option (§3.3). One table gives every
 operator's level and grouping (§6.3), so the parser and the printer
 can't disagree. The
 printer writes the fewest parentheses that keep a tree's shape, so its

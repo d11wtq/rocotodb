@@ -12,11 +12,11 @@ use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let,
     MethodCall, Number, NumberKind, Path, Script, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
-    UnaryOp,
+    Type, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{lex, parse_expr, parse_script, print};
+use rocoto_syntax::{lex, parse_expr, parse_script, parse_type, print};
 
 fn reprinted(source: &str) -> String {
     print::expr(&parse_expr(source).unwrap_or_else(|e| panic!("{source:?}: {e}")))
@@ -159,6 +159,25 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
 }
 
 #[test]
+fn types_are_written_with_the_fewest_parentheses_and_quotes() {
+    let reprinted = |source| print::ty(&parse_type(source).unwrap());
+    for (source, printed) in [
+        ("((i32))", "i32"),
+        ("(i32?)[]", "i32?[]"),
+        ("str ? ?", "str??"),
+        ("a :: b", "a::b"),
+        // Quoted where a bare name would read differently.
+        ("`ready?`", "`ready?`"),
+        ("`save!`[]", "`save!`[]"),
+        ("`where`", "`where`"),
+        ("a::`b?`", "a::`b?`"),
+        ("tuple", "tuple"),
+    ] {
+        assert_eq!(reprinted(source), printed, "{source}");
+    }
+}
+
+#[test]
 fn printed_text_is_no_deeper_than_the_tree() {
     // Each spread is quoted, not parenthesised, so this prints as deep as
     // it parsed, right up to the limit.
@@ -178,7 +197,7 @@ fn printed_text_is_no_deeper_than_the_tree() {
 }
 
 /// A name, which may need quoting.
-fn name() -> impl Strategy<Value = Name> {
+fn name() -> impl Strategy<Value = Name> + Clone {
     prop_oneof![
         "[a-z_][a-z0-9_]{0,3}[?!]?",
         Just("where".to_owned()),
@@ -197,7 +216,7 @@ fn param() -> impl Strategy<Value = Name> {
     "[a-z][a-z0-9_]{0,3}[?!]?".prop_map(Name::new)
 }
 
-fn number() -> impl Strategy<Value = Number> {
+fn number() -> impl Strategy<Value = Number> + Clone {
     let kind = prop_oneof![
         ("0|[1-9][0-9]{0,3}", Just(NumberKind::Int(Radix::Decimal))),
         ("0x[0-9a-f]{1,3}", Just(NumberKind::Int(Radix::Hex))),
@@ -220,6 +239,27 @@ fn ident(name: Name) -> Ident {
 
 fn node(kind: ExprKind) -> Expr {
     Expr {
+        kind,
+        span: Span::empty(0),
+    }
+}
+
+/// Any type the parser could give.
+fn ty() -> impl Strategy<Value = Type> + Clone {
+    let path = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    path.prop_map(|p| type_node(TypeKind::Named(p)))
+        .prop_recursive(6, 64, 3, |inner| {
+            (any::<bool>(), inner).prop_map(|(array, t)| {
+                type_node(match array {
+                    true => TypeKind::Array(Box::new(t)),
+                    false => TypeKind::Optional(Box::new(t)),
+                })
+            })
+        })
+}
+
+fn type_node(kind: TypeKind) -> Type {
+    Type {
         kind,
         span: Span::empty(0),
     }
@@ -320,8 +360,9 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
         value,
     });
     prop_oneof![
-        (name(), e.clone()).prop_map(|(n, value)| StmtKind::Let(Let {
+        (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Let(Let {
             name: ident(n),
+            ty,
             value
         })),
         prop::collection::vec(assign, 1..3).prop_map(StmtKind::Assign),
@@ -374,6 +415,14 @@ fn entries(value: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = 
 }
 
 proptest! {
+    #[test]
+    fn printing_then_parsing_a_type_gives_the_same_type(t in ty()) {
+        let text = print::ty(&t);
+        let again = parse_type(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+        prop_assert!(t.same_tree(&again), "{:?}", text);
+        prop_assert_eq!(print::ty(&again), text);
+    }
+
     #[test]
     fn printing_then_parsing_a_script_gives_the_same_statements(
         stmts in prop::collection::vec(stmt(tree()), 0..4),

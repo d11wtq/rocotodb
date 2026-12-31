@@ -37,12 +37,13 @@ pub mod postfix;
 pub mod stmt;
 pub mod string;
 pub mod tuple;
+pub mod ty;
 
 use std::collections::VecDeque;
 
 use rocoto_ir::Span;
 
-use crate::ast::{Expr, Script};
+use crate::ast::{Expr, Script, Type};
 use crate::lexer::{Lexer, Punct, Token, TokenKind};
 
 pub use error::{Expected, ParseError, ParseErrorKind};
@@ -82,6 +83,23 @@ pub fn parse_expr(source: &str) -> Result<Expr, ParseError> {
 /// ```
 pub fn parse_script(source: &str) -> Result<Script, ParseError> {
     Parser::new(source).script()
+}
+
+/// Parses `source` as one type (§3.3).
+///
+/// ```
+/// use rocoto_syntax::ast::TypeKind;
+/// use rocoto_syntax::parse_type;
+///
+/// let t = parse_type("str?[]").unwrap();
+/// let TypeKind::Array(inner) = t.kind else { panic!() };
+/// assert!(matches!(inner.kind, TypeKind::Optional(_)));
+/// ```
+pub fn parse_type(source: &str) -> Result<Type, ParseError> {
+    let mut parser = Parser::new(source);
+    let t = parser.ty()?;
+    parser.end()?;
+    Ok(t.ty)
 }
 
 /// The state of a parse: where it is in the tokens.

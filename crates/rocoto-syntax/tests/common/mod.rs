@@ -5,8 +5,8 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart};
-use rocoto_syntax::{parse_expr, parse_script};
+use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart, Type, TypeKind};
+use rocoto_syntax::{parse_expr, parse_script, parse_type};
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
 pub(crate) fn sexp(e: &Expr) -> String {
@@ -108,7 +108,13 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
 /// `(; e)` for an expression.
 pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
-        StmtKind::Let(l) => format!("(let {} {})", l.name.name.as_str(), sexp(&l.value)),
+        StmtKind::Let(l) => {
+            let name = l.name.name.as_str();
+            match &l.ty {
+                Some(t) => format!("(let {name}: {} {})", ty(t), sexp(&l.value)),
+                None => format!("(let {name} {})", sexp(&l.value)),
+            }
+        }
         StmtKind::Assign(assigns) => {
             let mut out = "(:=".to_owned();
             for a in assigns {
@@ -137,6 +143,35 @@ pub(crate) fn refused_script(source: &str) -> (&'static str, String) {
             "{source:?} parsed as {:?}",
             s.stmts.iter().map(stmt).collect::<Vec<_>>()
         ),
+        Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
+    }
+}
+
+/// A type as an S-expression: `a::b`, `([] i32)`, `(? i32)`.
+pub(crate) fn ty(t: &Type) -> String {
+    match &t.kind {
+        TypeKind::Named(p) => {
+            let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
+            names.join("::")
+        }
+        TypeKind::Array(t) => format!("([] {})", ty(t)),
+        TypeKind::Optional(t) => format!("(? {})", ty(t)),
+    }
+}
+
+/// `source`, parsed as a type, as an S-expression.
+pub(crate) fn parsed_type(source: &str) -> String {
+    match parse_type(source) {
+        Ok(t) => ty(&t),
+        Err(e) => panic!("{source:?}: {e}"),
+    }
+}
+
+/// The code of the error `source` gives as a type, and the text it
+/// covers.
+pub(crate) fn refused_type(source: &str) -> (&'static str, String) {
+    match parse_type(source) {
+        Ok(t) => panic!("{source:?} parsed as {}", ty(&t)),
         Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
     }
 }
