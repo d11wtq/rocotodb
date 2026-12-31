@@ -9,7 +9,7 @@
 
 use rocoto_ir::{Name, Span};
 
-use super::braces::{BraceForm, Entry};
+use super::braces::{BraceForm, Entry, Tuple};
 use super::postfix::{Call, Field, Index, MethodCall};
 use crate::lexer::Radix;
 use crate::stack;
@@ -60,6 +60,8 @@ pub enum ExprKind {
     Index(Index),
     /// `a { … }` (§7.2).
     BraceForm(BraceForm),
+    /// `{ … }` or `tuple { … }` (§5).
+    Tuple(Tuple),
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -225,6 +227,7 @@ impl Expr {
             ExprKind::BraceForm(b) => std::iter::once(&*b.base)
                 .chain(b.entries.iter().filter_map(Entry::value))
                 .collect(),
+            ExprKind::Tuple(t) => t.entries.iter().filter_map(Entry::value).collect(),
         }
     }
 
@@ -250,6 +253,8 @@ impl Expr {
     /// assert!(!t.same_tree(&parse_expr("t { a, c: 1, ... }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { a, b: 1, ...c }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { a, b: 1 }").unwrap()));
+    /// assert!(!t.same_tree(&parse_expr("{ a, b: 1, ... }").unwrap()));
+    /// assert!(!parse_expr("{ a }").unwrap().same_tree(&parse_expr("{ b }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { a: a, b: 1, ... }").unwrap()));
     /// assert!(!t.same_tree(&parse_expr("t { c, b: 1, ... }").unwrap()));
     /// let spreads = parse_expr("t { ...a, ... }").unwrap();
@@ -270,6 +275,7 @@ impl Expr {
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
             (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
             (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
+            (ExprKind::Tuple(a), ExprKind::Tuple(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
                 true
             }

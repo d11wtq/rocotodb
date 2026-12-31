@@ -264,8 +264,9 @@ fn tree() -> impl Strategy<Value = String> {
                     format!("({f})({}{comma})", args.join(", "))
                 }),
             (inner.clone(), inner.clone()).prop_map(|(a, i)| format!("({a})[{i}]")),
-            (inner.clone(), entries(inner), " {0,2}")
+            (inner.clone(), entries(inner.clone()), " {0,2}")
                 .prop_map(|(a, es, sp)| format!("({a}){sp}{{{sp}{es}{sp}}}")),
+            (entries(inner), "(tuple ?)?").prop_map(|(es, word)| format!("{word}{{ {es} }}")),
         ]
     })
 }
@@ -312,7 +313,7 @@ proptest! {
 
     #[test]
     fn any_tokens_parse_or_are_refused_with_a_span_in_the_script(
-        source in "[a-c1 ()+*?<.=-]{0,30}|(not |and |or |join |- |\\( |\\) |a |1 |< |\\?\\? |\\.\\. ){0,12}|(\\{ |\\} |a |, |: |\\.\\.\\. |except |1 |\\( |\\) ){0,14}",
+        source in "[a-c1 ()+*?<.=-]{0,30}|(not |and |or |join |- |\\( |\\) |a |1 |< |\\?\\? |\\.\\. ){0,12}|(\\{ |\\} |a |, |: |\\.\\.\\. |except |tuple |1 |\\( |\\) ){0,14}",
     ) {
         match parse_expr(&source) {
             Ok(e) => spans_are_texts(&source, &e),

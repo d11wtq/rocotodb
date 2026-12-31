@@ -23,6 +23,13 @@ pub fn name(out: &mut impl Write, name: &Name) -> fmt::Result {
     if is_bare(text) {
         return out.write_str(text);
     }
+    quoted(out, name)
+}
+
+/// Writes `name` quoted, as a contextual word must be where it would
+/// otherwise begin a form: `` `tuple` { a } `` (§6.3).
+pub fn quoted(out: &mut impl Write, name: &Name) -> fmt::Result {
+    let text = name.as_str();
     out.write_char('`')?;
     for c in text.chars() {
         if matches!(c, '`' | '\\') {

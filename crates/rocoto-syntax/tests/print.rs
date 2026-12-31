@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     BinaryOp, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, MethodCall, Number,
-    NumberKind, Path, Spread, UnaryOp,
+    NumberKind, Path, Spread, Tuple, UnaryOp,
 };
 use rocoto_syntax::lexer::Radix;
 use rocoto_syntax::{parse_expr, print};
@@ -85,6 +85,12 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("(-t) { a }", "(-t) { a }"),
         ("-(1 { a })", "- 1 { a }"),
         ("s { }", "s {}"),
+        ("tuple { a: 1 }", "{ a: 1 }"),
+        ("tuple{}", "{}"),
+        ("{ a } { b }", "{ a } { b }"),
+        ("`tuple` { a }", "`tuple` { a }"),
+        ("(tuple) { a }", "`tuple` { a }"),
+        ("{ ...{ a }, b: { } }", "{ ...{ a }, b: {} }"),
         (
             "t { `where`, `a b`: 1, ready? }",
             "t { `where`, `a b`: 1, ready? }",
@@ -123,6 +129,7 @@ fn name() -> impl Strategy<Value = Name> {
         Just("_".to_owned()),
         Just("where?".to_owned()),
         Just("except".to_owned()),
+        Just("tuple".to_owned()),
         "[a-z]( [a-z]{1,2})?[`\\\\°]?",
     ]
     .prop_map(Name::new)
@@ -209,12 +216,13 @@ fn tree() -> impl Strategy<Value = Expr> {
                 base: Box::new(base),
                 index: Box::new(index),
             }))),
-            (inner.clone(), entries(inner)).prop_map(|(base, entries)| node(ExprKind::BraceForm(
-                BraceForm {
+            (inner.clone(), entries(inner.clone())).prop_map(|(base, entries)| node(
+                ExprKind::BraceForm(BraceForm {
                     base: Box::new(base),
                     entries,
-                }
-            ))),
+                })
+            )),
+            entries(inner).prop_map(|entries| node(ExprKind::Tuple(Tuple { entries }))),
         ]
     })
 }
