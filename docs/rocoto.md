@@ -87,6 +87,7 @@ gives the titles: ``r rename { temp -> `Temp (°C)` }``.
   `` `the \`best\` one` ``. Any other backslash is an error,
   `syntax.invalid_escape`, as in a string, so escapes can be added later
   without changing what a name already means.
+- A quoted name is not empty: `` `` `` is an error.
 - A quoted name is normalized to Unicode's NFC as it is read, so `é` is
   one name however it was typed: as one code point, or as `e` and a
   combining accent. NFC, not NFKC, so `m²` stays `m²` and is not `m2`.

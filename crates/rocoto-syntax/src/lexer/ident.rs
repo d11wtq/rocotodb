@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Names: identifiers, raw identifiers, labels and parameters (§2).
+//! Bare names: identifiers, labels and parameters (§2). Quoted names
+//! are in [`super::quoted`].
 //!
 //! An identifier is an ASCII letter or `_`, then any number of ASCII
-//! letters, digits and `_`s. `_` alone is not one: it is the pattern
-//! that matches anything. The other three forms are an identifier with a
-//! prefix:
+//! letters, digits and `_`s, up to [`MAX_NAME_LEN`]. `_` alone is not
+//! one: it is the pattern that matches anything. The other two forms are
+//! an identifier with a prefix:
 //!
 //! ```text
-//!   r#type    a raw identifier: the name `type`, though `type` is a word
 //!   'outer    a label (§11)
 //!   $email    a parameter (§13.1)
 //! ```
@@ -19,7 +19,9 @@
 //! depends on what the name names, which the checker knows.
 //!
 //! A reserved word after `'` or `$` is a name, since those prefixes mean
-//! nothing else, so `$type` needs no `r#`.
+//! nothing else, so `$type` needs no backticks.
+
+use rocoto_ir::MAX_NAME_LEN;
 
 use super::{Keyword, LexErrorKind, Scanned, TokenKind};
 
@@ -43,20 +45,19 @@ pub(super) fn end_of_word(source: &str, from: usize) -> usize {
 pub(super) fn word(source: &str, start: usize) -> Scanned {
     let end = end_of_word(source, start);
     let kind = match &source[start..end] {
-        "_" => TokenKind::Underscore,
-        text => Keyword::from_text(text).map_or(TokenKind::Ident, TokenKind::Keyword),
+        "_" => Ok(TokenKind::Underscore),
+        text if text.len() > MAX_NAME_LEN => Err(too_long(text)),
+        text => Ok(Keyword::from_text(text).map_or(TokenKind::Ident, TokenKind::Keyword)),
     };
-    (Ok(kind), end)
+    (kind, end)
 }
 
-/// A raw identifier, `r#name`, at `start`. `None` if no identifier
-/// character follows the `r#`, for the `r` to be lexed as a word.
-pub(super) fn raw(source: &str, start: usize) -> Option<Scanned> {
-    let from = start + 2;
-    if !source.as_bytes().get(from).is_some_and(|&b| is_start(b)) {
-        return None;
+/// The error for a name `text` past the limit.
+fn too_long(text: &str) -> LexErrorKind {
+    LexErrorKind::NameTooLong {
+        len: text.len(),
+        max: MAX_NAME_LEN,
     }
-    Some(named(source, from, "r#", TokenKind::RawIdent))
 }
 
 /// A label, `'name`, at `start`.
@@ -79,6 +80,7 @@ fn named(source: &str, from: usize, prefix: &'static str, kind: TokenKind) -> Sc
     };
     match &source[from..end] {
         "" | "_" => (Err(LexErrorKind::ExpectedName { after: prefix }), end),
+        text if text.len() > MAX_NAME_LEN => (Err(too_long(text)), end),
         _ => (Ok(kind), end),
     }
 }
@@ -99,10 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn r_hash_without_a_name_is_not_raw() {
-        assert_eq!(raw("r#", 0), None);
-        assert_eq!(raw("r#1", 0), None);
-        assert_eq!(raw("r#type", 0), Some((Ok(TokenKind::RawIdent), 6)));
+    fn a_name_is_at_most_the_limit() {
+        let at_limit = "a".repeat(MAX_NAME_LEN);
+        assert_eq!(word(&at_limit, 0), (Ok(TokenKind::Ident), MAX_NAME_LEN));
+        let over = "a".repeat(MAX_NAME_LEN + 1);
+        let too_long = Err(LexErrorKind::NameTooLong {
+            len: MAX_NAME_LEN + 1,
+            max: MAX_NAME_LEN,
+        });
+        assert_eq!(word(&over, 0), (too_long, over.len()));
+        assert_eq!(param(&format!("${over}"), 0), (too_long, over.len() + 1));
+        assert_eq!(label(&format!("'{at_limit}"), 0).0, Ok(TokenKind::Label));
     }
 
     #[test]
@@ -110,7 +119,6 @@ mod tests {
         let expected = |after| Err(LexErrorKind::ExpectedName { after });
         assert_eq!(label("' ", 0), (expected("'"), 1));
         assert_eq!(param("$_ ", 0), (expected("$"), 2));
-        assert_eq!(raw("r#_", 0), Some((expected("r#"), 3)));
         assert_eq!(param("$type", 0), (Ok(TokenKind::Param), 5));
         assert_eq!(label("'outer:", 0), (Ok(TokenKind::Label), 6));
     }

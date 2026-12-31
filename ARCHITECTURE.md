@@ -112,6 +112,13 @@ reading an escape again. Interpolations nest at most 16 deep
 (`MAX_INTERPOLATION_DEPTH`), so the stack is bounded. Raw strings and
 raw bytes have no escapes or interpolation, so each is one token.
 
+A quoted name, `` `Temp (°C)` ``, is one token too. The lexer refuses
+the characters that could make two names look alike, and the name it
+gives has its escapes read and is in Unicode's NFC, so the rest of the
+pipeline compares names by their bytes and never meets an escape. The
+NFC and general-category tables come from two `unicode-rs` crates, and a
+test checks that both are on the same Unicode version.
+
 The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a
 `syntax` error rather than overflowing the stack.

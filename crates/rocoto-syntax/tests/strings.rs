@@ -129,12 +129,11 @@ fn a_bad_escape_is_an_error_and_the_string_goes_on() {
 #[test]
 fn raw_forms_and_the_words_that_look_like_them() {
     assert_eq!(
-        lexed(r###"r"\d" r#"a "b""# br"\x" r#type r b br rb"###),
+        lexed(r###"r"\d" r#"a "b""# br"\x" r b br rb"###),
         [
             (Ok(TokenKind::RawStr), r#"r"\d""#),
             (Ok(TokenKind::RawStr), r##"r#"a "b""#"##),
             (Ok(TokenKind::RawBytes), r#"br"\x""#),
-            (Ok(TokenKind::RawIdent), "r#type"),
             (IDENT, "r"),
             (IDENT, "b"),
             (IDENT, "br"),

@@ -10,9 +10,14 @@
 //! ```text
 //!   syntax.unexpected_character   a character that starts no token: `%`, `é`
 //!   syntax.expected_name          `'` or `$` with no name after it, or `_`
-//!                                 alone after `'`, `$` or `r#`
+//!                                 alone after one
+//!   syntax.invalid_name           a quoted name with a character it can't
+//!                                 hold, or empty, or edged with a space
+//!   syntax.name_too_long          a name past 255 bytes
+//!   syntax.unterminated_name      a quoted name with no closing backtick
+//!                                 on its line
 //!   syntax.invalid_number         `1__0`, `0b12`, `1e`, `5u8`
-//!   syntax.invalid_escape         `"\q"`, `"\u{D800}"`, `b"\x7"`
+//!   syntax.invalid_escape         `"\q"`, `"\u{D800}"`, `b"\x7"`, `` `\n` ``
 //!   syntax.not_ascii              `b"é"`: bytes are ASCII
 //!   syntax.unterminated_string    a `"` that nothing closes
 //!   syntax.unterminated_interpolation
@@ -28,15 +33,15 @@
 //! its opening. Either way it is the last item: only the innermost thing
 //! left open is reported.
 //!
-//! `r#` followed by neither a letter nor `_` is not a raw identifier at
-//! all: it lexes as the name `r`, then whatever follows, so `r#1` is `r`
-//! and an unexpected `#`. That leaves `r#"` free to begin a raw string.
+//! A quoted name is one token, so an error in it covers it whole, and
+//! names the first character or escape that is wrong. One with no closing
+//! backtick ends at its line break, since a name is one line.
 
 use std::fmt;
 
 use rocoto_ir::Span;
 
-use super::{EscapeError, MAX_INTERPOLATION_DEPTH, NumberError};
+use super::{EscapeError, MAX_INTERPOLATION_DEPTH, NameError, NumberError};
 
 /// Text that is not a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,15 +57,26 @@ pub struct LexError {
 pub enum LexErrorKind {
     /// A character that starts no token.
     UnexpectedCharacter(char),
-    /// `'` or `$` with no name after it, or `_` alone after `'`, `$` or
-    /// `r#`, since `_` is not a name.
+    /// `'` or `$` with no name after it, or `_` alone after one, since
+    /// `_` is not a name.
     ExpectedName {
         /// The prefix.
         after: &'static str,
     },
+    /// A quoted name that is not a valid name.
+    InvalidName(NameError),
+    /// A name longer than [`rocoto_ir::MAX_NAME_LEN`].
+    NameTooLong {
+        /// Its length, in bytes, once read.
+        len: usize,
+        /// The longest allowed.
+        max: usize,
+    },
+    /// A quoted name with no closing backtick on its line.
+    UnterminatedName,
     /// A malformed number.
     Number(NumberError),
-    /// A malformed escape in a string or bytes.
+    /// A malformed escape in a string, bytes or a quoted name.
     InvalidEscape(EscapeError),
     /// A character in bytes that isn't ASCII.
     NotAscii(char),
@@ -98,6 +114,9 @@ impl LexError {
         match self.kind {
             LexErrorKind::UnexpectedCharacter(_) => "syntax.unexpected_character",
             LexErrorKind::ExpectedName { .. } => "syntax.expected_name",
+            LexErrorKind::InvalidName(_) => "syntax.invalid_name",
+            LexErrorKind::NameTooLong { .. } => "syntax.name_too_long",
+            LexErrorKind::UnterminatedName => "syntax.unterminated_name",
             LexErrorKind::Number(_) => "syntax.invalid_number",
             LexErrorKind::InvalidEscape(_) => "syntax.invalid_escape",
             LexErrorKind::NotAscii(_) => "syntax.not_ascii",
@@ -114,6 +133,10 @@ impl LexError {
 impl fmt::Display for LexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
+            LexErrorKind::UnexpectedCharacter(c) if c.is_alphanumeric() => write!(
+                f,
+                "unexpected character `{c}`: a bare name is ASCII, and one with other letters is quoted, as in `` `attaché` ``"
+            ),
             LexErrorKind::UnexpectedCharacter(c) => {
                 write!(f, "unexpected character `{}`", c.escape_debug())
             }
@@ -121,6 +144,13 @@ impl fmt::Display for LexError {
                 "expected a label's name after `'`; strings are written in double quotes",
             ),
             LexErrorKind::ExpectedName { after } => write!(f, "expected a name after `{after}`"),
+            LexErrorKind::InvalidName(e) => e.fmt(f),
+            LexErrorKind::NameTooLong { len, max } => {
+                write!(f, "the name is {len} bytes long, past the limit of {max}")
+            }
+            LexErrorKind::UnterminatedName => f.write_str(
+                "the quoted name is never closed by a backtick on its line; a name is one line",
+            ),
             LexErrorKind::Number(e) => e.fmt(f),
             LexErrorKind::InvalidEscape(e) => e.fmt(f),
             LexErrorKind::NotAscii(c) => write!(
@@ -216,6 +246,36 @@ mod tests {
                 LexErrorKind::TooLong { len: 9, max: 8 },
                 "syntax.too_long",
                 "the script is 9 bytes long, past the limit of 8",
+            ),
+            (
+                LexErrorKind::UnexpectedCharacter('é'),
+                "syntax.unexpected_character",
+                "unexpected character `é`: a bare name is ASCII, and one with other letters is quoted, as in `` `attaché` ``",
+            ),
+            (
+                LexErrorKind::InvalidName(NameError::Refused('\u{200B}')),
+                "syntax.invalid_name",
+                "a name can't hold `\\u{200b}` (U+200B): it can't be seen, or looks like another character",
+            ),
+            (
+                LexErrorKind::InvalidName(NameError::Empty),
+                "syntax.invalid_name",
+                "a name can't be empty",
+            ),
+            (
+                LexErrorKind::InvalidName(NameError::EdgeSpace),
+                "syntax.invalid_name",
+                "a name can't start or end with a space",
+            ),
+            (
+                LexErrorKind::NameTooLong { len: 256, max: 255 },
+                "syntax.name_too_long",
+                "the name is 256 bytes long, past the limit of 255",
+            ),
+            (
+                LexErrorKind::UnterminatedName,
+                "syntax.unterminated_name",
+                "the quoted name is never closed by a backtick on its line; a name is one line",
             ),
         ];
         for (kind, code, message) in cases {

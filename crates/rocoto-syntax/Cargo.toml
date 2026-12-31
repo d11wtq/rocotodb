@@ -18,6 +18,8 @@ publish.workspace = true
 
 [dependencies]
 rocoto-ir.workspace = true
+unicode-normalization.workspace = true
+unicode-properties.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

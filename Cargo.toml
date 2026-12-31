@@ -26,6 +26,11 @@ proptest = "1.12"
 # 256-bit integers, for decimals of more than 38 digits (rocoto-ir).
 # No default features, so no dependencies.
 ethnum = { version = "1.5", default-features = false }
+# Unicode data for quoted names (rocoto-syntax, §2): NFC normalization,
+# and general categories, to refuse invisible and unassigned characters.
+# Both must be on the same Unicode version, which a test checks.
+unicode-normalization = "0.1.26"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 # The storage engine under rocoto-storage, behind its `Engine` trait.
 fjall = "3.1"
 # Temporary directories for on-disk tests, as a dev-dependency only.
