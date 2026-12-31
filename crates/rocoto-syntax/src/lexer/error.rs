@@ -19,6 +19,8 @@
 //!   syntax.invalid_number         `1__0`, `0b12`, `1e`, `5u8`
 //!   syntax.invalid_escape         `"\q"`, `"\u{D800}"`, `b"\x7"`, `` `\n` ``
 //!   syntax.not_ascii              `b"é"`: bytes are ASCII
+//!   syntax.bidi_control           a bidi control in a comment or a string,
+//!                                 not written as an escape ([`super::bidi`])
 //!   syntax.unterminated_string    a `"` that nothing closes
 //!   syntax.unterminated_interpolation
 //!                                 a `#{` that nothing closes
@@ -80,6 +82,10 @@ pub enum LexErrorKind {
     InvalidEscape(EscapeError),
     /// A character in bytes that isn't ASCII.
     NotAscii(char),
+    /// A bidi control in a comment or a string ([`super::bidi`]). In a
+    /// string the error covers the control; a comment or a raw string is
+    /// one piece, so it covers that.
+    BidiControl(char),
     /// A string or interpolation that nothing closes.
     Unterminated {
         /// Where it was opened: its quote, with any prefix, or its `#{`.
@@ -120,6 +126,7 @@ impl LexError {
             LexErrorKind::Number(_) => "syntax.invalid_number",
             LexErrorKind::InvalidEscape(_) => "syntax.invalid_escape",
             LexErrorKind::NotAscii(_) => "syntax.not_ascii",
+            LexErrorKind::BidiControl(_) => "syntax.bidi_control",
             LexErrorKind::Unterminated { what, .. } => match what {
                 Unclosed::String => "syntax.unterminated_string",
                 Unclosed::Interpolation => "syntax.unterminated_interpolation",
@@ -157,6 +164,12 @@ impl fmt::Display for LexError {
                 f,
                 "`{}` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes, in `b\"…\"`, since raw bytes have none",
                 c.escape_debug()
+            ),
+            LexErrorKind::BidiControl(c) => write!(
+                f,
+                "U+{:04X} is a bidi control, which can make code display other than it runs; a string can hold it as the escape `{}`",
+                u32::from(c),
+                c.escape_unicode()
             ),
             LexErrorKind::Unterminated { opened, what } => match what {
                 Unclosed::String => write!(f, "the string opened at {opened} is never closed"),
@@ -271,6 +284,11 @@ mod tests {
                 LexErrorKind::NameTooLong { len: 256, max: 255 },
                 "syntax.name_too_long",
                 "the name is 256 bytes long, past the limit of 255",
+            ),
+            (
+                LexErrorKind::BidiControl('\u{202E}'),
+                "syntax.bidi_control",
+                "U+202E is a bidi control, which can make code display other than it runs; a string can hold it as the escape `\\u{202e}`",
             ),
             (
                 LexErrorKind::UnterminatedName,

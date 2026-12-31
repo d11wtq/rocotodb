@@ -25,7 +25,7 @@
 
 use rocoto_ir::Span;
 
-use super::{LexErrorKind, Scanned, TokenKind, Unclosed};
+use super::{LexErrorKind, Scanned, TokenKind, Unclosed, bidi};
 
 /// A raw string at `start`, or raw bytes if `bytes`, whose prefix (`r`
 /// or `br`) is `prefix` bytes long. `None` if no `"` follows the prefix
@@ -49,6 +49,10 @@ pub(super) fn scan(source: &str, start: usize, prefix: usize, bytes: bool) -> Op
     let end = close + 1 + hashes;
     if bytes && let Some(c) = source[contents..close].chars().find(|c| !c.is_ascii()) {
         return Some((Err(LexErrorKind::NotAscii(c)), end));
+    }
+    // A raw string has no escapes, so it can't hold a bidi control at all.
+    if let Some((_, c)) = bidi::find(&source[contents..close]) {
+        return Some((Err(LexErrorKind::BidiControl(c)), end));
     }
     let kind = match bytes {
         true => TokenKind::RawBytes,

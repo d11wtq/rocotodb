@@ -41,7 +41,7 @@
 
 use std::fmt;
 
-use super::{LexErrorKind, Scanned, TokenKind};
+use super::{LexErrorKind, Scanned, TokenKind, bidi};
 
 /// What is wrong with an escape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +85,10 @@ pub(super) fn piece(source: &str, pos: usize, bytes: bool) -> Scanned {
             let c = source[pos..].chars().next().expect("pos < len");
             (Err(LexErrorKind::NotAscii(c)), pos + c.len_utf8())
         }
+        _ if bidi::starts_at(source.as_bytes(), pos) => {
+            let c = source[pos..].chars().next().expect("pos < len");
+            (Err(LexErrorKind::BidiControl(c)), pos + c.len_utf8())
+        }
         _ => (
             Ok(TokenKind::StrText),
             text_end(source.as_bytes(), pos, bytes),
@@ -93,16 +97,17 @@ pub(super) fn piece(source: &str, pos: usize, bytes: bool) -> Scanned {
 }
 
 /// The end of the text run from `pos`: the next `"`, `\` or, in a
-/// string, `#{`; in bytes, the next character that isn't ASCII. Each
-/// stops at an ASCII byte or before a character's first byte, so on a
-/// character boundary.
+/// string, `#{` or bidi control; in bytes, the next character that isn't
+/// ASCII. Each stops at an ASCII byte or before a character's first
+/// byte, so on a character boundary.
 fn text_end(b: &[u8], pos: usize, bytes: bool) -> usize {
     let mut at = pos;
     while let Some(&c) = b.get(at) {
         let stop = match c {
             b'"' | b'\\' => true,
             b'#' => !bytes && b.get(at + 1) == Some(&b'{'),
-            c => bytes && !c.is_ascii(),
+            c if bytes => !c.is_ascii(),
+            _ => bidi::starts_at(b, at),
         };
         if stop {
             break;
@@ -190,6 +195,15 @@ fn byte(source: &str, pos: usize) -> Scanned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bidi_control_is_its_own_piece() {
+        // Text stops before one, so this piece must take it, or the
+        // lexer would make empty text forever.
+        let error = Err(LexErrorKind::BidiControl('\u{202E}'));
+        assert_eq!(piece("\u{202E}x\"", 0, false), (error, 3));
+        assert_eq!(piece("x\u{202E}", 0, false), (Ok(TokenKind::StrText), 1));
+    }
 
     fn string(source: &str) -> Scanned {
         piece(source, 0, false)

@@ -68,12 +68,19 @@ fn visit(token: Token, source: &str) {
     let _ = token.raw_contents(source);
 }
 
-/// Whether `gap` is only whitespace and comments.
+/// Whether `gap` is only whitespace and comments, with no bidi control
+/// in a comment: such a comment is an error, never trivia.
 fn is_trivia(mut gap: &str) -> bool {
     loop {
         gap = gap.trim_start_matches([' ', '\t', '\n', '\r']);
         match gap.strip_prefix("//") {
-            Some(comment) => gap = comment.split_once('\n').map_or("", |(_, rest)| rest),
+            Some(comment) => {
+                let (line, rest) = comment.split_once('\n').unwrap_or((comment, ""));
+                if line.chars().any(rocoto_syntax::lexer::bidi::is_control) {
+                    return false;
+                }
+                gap = rest;
+            }
             None => return gap.is_empty(),
         }
     }
