@@ -31,7 +31,7 @@ pub mod span;
 pub mod types;
 pub mod values;
 
-pub use name::Name;
+pub use name::{MAX_NAME_LEN, Name};
 pub use span::{MAX_SOURCE_LEN, Span};
 pub use types::{Heading, ScalarType, Type};
 pub use values::{Relation, ScalarValue, Tuple, Value};

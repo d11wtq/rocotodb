@@ -4,8 +4,8 @@
 //! Reserved words (§2, "Keywords").
 //!
 //! A reserved word starts a statement or an expression, so it can never
-//! be a name: `let let = 1` is an error. To use one as a name, write it
-//! raw: `r#type`. Contextual words, such as `key` and `join`, are not
+//! be a name: `let let = 1` is an error. To use one as a name, quote it:
+//! `` `let` ``. Contextual words, such as `key` and `join`, are not
 //! here. They are special only where the parser expects them, and lex as
 //! names.
 //!

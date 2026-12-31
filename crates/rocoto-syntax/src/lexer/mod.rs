@@ -50,9 +50,11 @@
 //! an error, and lexing goes on after it, so one pass finds every
 //! error. Each error has a code from §14.3 ([`LexError::code`]).
 //!
-//! Identifiers are ASCII (§2), and so is every token but strings and
-//! comments. Any other character outside them is an error, so names
-//! can't hide look-alike letters, such as a Cyrillic `а` for a Latin `a`.
+//! Bare identifiers are ASCII (§2), and so is every token but strings,
+//! quoted names and comments. Any other character outside them is an
+//! error, so ordinary names can't hide look-alike letters, such as a
+//! Cyrillic `а` for a Latin `a`. A name that needs other characters is
+//! quoted, `` `Temp (°C)` ``, which [`quoted`] reads.
 //!
 //! **Strings** are the one place the lexer keeps state, because a string
 //! can hold code and that code can hold strings. It keeps a stack of
@@ -79,6 +81,7 @@ pub mod ident;
 pub mod keyword;
 pub mod number;
 pub mod punct;
+pub mod quoted;
 pub mod raw;
 pub mod string;
 pub mod token;
@@ -87,6 +90,7 @@ pub use error::{LexError, LexErrorKind, Unclosed};
 pub use keyword::Keyword;
 pub use number::{NumberError, Radix};
 pub use punct::Punct;
+pub use quoted::NameError;
 pub use string::EscapeError;
 pub use token::{Token, TokenKind};
 
@@ -194,9 +198,10 @@ impl<'s> Lexer<'s> {
             b'b' if next == Some(&b'r') => {
                 raw::scan(source, start, 2, true).unwrap_or_else(|| ident::word(source, start))
             }
-            b'r' if matches!(next, Some(b'"' | b'#')) => raw::scan(source, start, 1, false)
-                .or_else(|| ident::raw(source, start))
-                .unwrap_or_else(|| ident::word(source, start)),
+            b'r' if matches!(next, Some(b'"' | b'#')) => {
+                raw::scan(source, start, 1, false).unwrap_or_else(|| ident::word(source, start))
+            }
+            b'`' => quoted::scan(source, start),
             b if ident::is_start(b) => ident::word(source, start),
             b'0'..=b'9' => number::scan(source, start),
             b'\'' => ident::label(source, start),

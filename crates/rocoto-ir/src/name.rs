@@ -4,10 +4,12 @@
 //! Names: of attributes, and later of variables, types and relvars.
 //!
 //! By the time a name reaches the IR, the lexer has checked that it is a
-//! valid identifier (§2). A raw identifier has also lost its `r#`: the
-//! attribute written `r#type` is named `type`, because `r#` only gets a
+//! valid name (§2). A quoted name has also lost its backticks, its
+//! escapes have been read, and it is in Unicode's NFC: the attribute
+//! written `` `type` `` is named `type`, because the backticks only get a
 //! keyword past the parser. So a [`Name`] is just its text, and the IR
-//! never asks whether the text is a keyword.
+//! never asks whether the text is a keyword. No name is longer than
+//! [`MAX_NAME_LEN`].
 //!
 //! Names are compared by their bytes, which for UTF-8 is by code point.
 //! That order is the canonical order of a heading's attributes
@@ -21,6 +23,10 @@
 use std::borrow::Borrow;
 use std::fmt;
 use std::sync::Arc;
+
+/// The longest a name may be, in bytes, bare or quoted, once a quoted
+/// name's escapes are read and it is normalized (§2).
+pub const MAX_NAME_LEN: usize = 255;
 
 /// A name, such as an attribute's.
 ///
@@ -66,7 +72,7 @@ impl From<&str> for Name {
     }
 }
 
-/// Prints the bare name, with no `r#`.
+/// Prints the name's text, with no backticks.
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

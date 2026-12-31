@@ -96,36 +96,6 @@ fn a_minus_is_never_part_of_a_number() {
 }
 
 #[test]
-fn a_raw_name_may_be_a_reserved_word() {
-    assert_eq!(
-        lexed("r#type type r#where r #x"),
-        [
-            (Ok(TokenKind::RawIdent), "r#type"),
-            (IDENT, "type"),
-            (Ok(TokenKind::RawIdent), "r#where"),
-            (IDENT, "r"),
-            (Err("syntax.unexpected_character"), "#"),
-            (IDENT, "x"),
-        ]
-    );
-}
-
-#[test]
-fn r_hash_is_raw_only_before_a_name() {
-    // `r#` with no letter after it is the name `r`, so `r#"` can begin a
-    // raw string; `_` is not a name, so `r#_` is an error.
-    assert_eq!(
-        lexed("r#1 r#_"),
-        [
-            (IDENT, "r"),
-            (Err("syntax.unexpected_character"), "#"),
-            (INT, "1"),
-            (Err("syntax.expected_name"), "r#_"),
-        ]
-    );
-}
-
-#[test]
 fn lexing_goes_on_after_an_error() {
     assert_eq!(
         lexed("a % 5u8 'b c'"),
@@ -178,6 +148,7 @@ fn script() -> impl Strategy<Value = String> {
         "[a-z0-9_ .:<>=!?~$'#r/\n+*^&|(){}\\[\\]eExob-]{0,40}",
         "[0-9_.eE+xob-]{1,12}",
         "[a-z0-9 \"\\\\#{}rbux]{0,40}",
+        "[a-z `\\\\\u{200B}\u{301}\n]{0,40}",
     ]
 }
 
@@ -237,7 +208,7 @@ fn token() -> impl Strategy<Value = (TokenKind, String)> {
     prop_oneof![
         word.prop_map(move |w| (kind_of(&w), w)),
         keyword,
-        word.prop_map(|w| (TokenKind::RawIdent, format!("r#{w}"))),
+        word.prop_map(|w| (TokenKind::QuotedName, format!("`{w}`"))),
         word.prop_map(|w| (TokenKind::Label, format!("'{w}"))),
         word.prop_map(|w| (TokenKind::Param, format!("${w}"))),
         Just((TokenKind::Underscore, "_".to_owned())),

@@ -10,7 +10,8 @@
 //! ```text
 //!   token      kind              text       name
 //!   city       Ident             city       city
-//!   r#type     RawIdent          r#type     type
+//!   `type`     QuotedName        `type`     type
+//!   `a\`b`     QuotedName        `a\`b`     a`b
 //!   'outer     Label             'outer     outer
 //!   $email     Param             $email     email
 //!   where      Keyword(Where)    where      —
@@ -25,9 +26,11 @@
 //! only, and are names everywhere else, so they lex as
 //! [`TokenKind::Ident`] and the parser looks at their text.
 
+use std::borrow::Cow;
+
 use rocoto_ir::Span;
 
-use super::{Keyword, Punct, Radix};
+use super::{Keyword, Punct, Radix, quoted};
 
 /// A token: what it is, and where it was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +46,9 @@ pub struct Token {
 pub enum TokenKind {
     /// A name, or a contextual word such as `key`.
     Ident,
-    /// A name written `r#name`, which may be a reserved word (§2).
-    RawIdent,
+    /// A name in backticks, such as `` `unit price` ``, which may be a
+    /// reserved word (§2).
+    QuotedName,
     /// A reserved word.
     Keyword(Keyword),
     /// `_`, alone: the pattern that matches anything (§6.2).
@@ -93,26 +97,31 @@ impl Token {
         self.span.text(source)
     }
 
-    /// The name a name, raw name, label or parameter gives, without its
-    /// `r#`, `'` or `$`. `None` for other tokens.
+    /// The name a name, quoted name, label or parameter gives, without its
+    /// backticks, `'` or `$`, and with a quoted name's escapes read and in
+    /// NFC. `None` for other tokens.
     ///
     /// ```
     /// use rocoto_syntax::lex;
     ///
-    /// let source = "r#type 'outer $email";
+    /// let source = r"`type` `a\\b` 'outer $email";
     /// let names: Vec<_> = lex(source)
     ///     .map(|t| t.unwrap().name(source).unwrap())
     ///     .collect();
-    /// assert_eq!(names, ["type", "outer", "email"]);
+    /// assert_eq!(names, ["type", r"a\b", "outer", "email"]);
     /// ```
-    pub fn name(self, source: &str) -> Option<&str> {
-        let prefix = match self.kind {
-            TokenKind::Ident => 0,
-            TokenKind::RawIdent => 2,
-            TokenKind::Label | TokenKind::Param => 1,
+    pub fn name(self, source: &str) -> Option<Cow<'_, str>> {
+        let text = self.text(source)?;
+        let name = match self.kind {
+            TokenKind::Ident => text,
+            TokenKind::QuotedName => {
+                let inside = text.strip_prefix('`')?.strip_suffix('`')?;
+                return Some(quoted::value(inside));
+            }
+            TokenKind::Label | TokenKind::Param => text.get(1..)?,
             _ => return None,
         };
-        self.text(source)?.get(prefix..)
+        Some(Cow::Borrowed(name))
     }
 
     /// The contents of a raw string or raw bytes: the text between its
@@ -158,18 +167,19 @@ mod tests {
 
     #[test]
     fn a_name_has_no_prefix() {
-        let source = "city r#type 'outer $email";
+        let source = "city `type` 'outer $email";
         let at = |kind, start, end| Token {
             kind,
             span: Span::new(start, end),
         };
         let names = [
             at(TokenKind::Ident, 0, 4),
-            at(TokenKind::RawIdent, 5, 11),
+            at(TokenKind::QuotedName, 5, 11),
             at(TokenKind::Label, 12, 18),
             at(TokenKind::Param, 19, 25),
         ]
-        .map(|t| t.name(source));
+        .map(|t| t.name(source).map(Cow::into_owned));
+        let names = names.each_ref().map(Option::as_deref);
         assert_eq!(
             names,
             [Some("city"), Some("type"), Some("outer"), Some("email")]

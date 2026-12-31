@@ -17,8 +17,9 @@
 //!        "quoted"          a `"` alone doesn't close it
 //! ```
 //!
-//! `r#type` is a raw identifier instead: a letter follows the `#`, not a
-//! `"`. Raw bytes are the same as raw strings, with ASCII contents.
+//! `r#type` is not a raw string, since a letter follows the `#`, not a
+//! `"`: it is the word `r`, then an unexpected `#`. Raw bytes are the
+//! same as raw strings, with ASCII contents.
 //!
 //! [`Token::raw_contents`]: super::Token::raw_contents
 
