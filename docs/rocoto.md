@@ -2414,6 +2414,12 @@ readings join sites                            // every attribute, in name order
   `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`, and in
   `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`
   every `v` shows `b, a`, from the first `v`'s written type.
+- A function passes order through. A parameter takes its argument's
+  order, and a type written on a parameter or a result says which
+  attributes there are, not their order: `big(r)` in §3.5 shows `r`'s
+  order, though its parameter type writes `qty` first. Each call is
+  checked with its own arguments' orders, as a generic function is
+  instantiated at each call (§3.5).
 - An empty literal takes its written type's order, as in
   `relation { sno: sno, city: str } []`, or, with no type written, name
   order.
