@@ -1136,9 +1136,17 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
 - Levels 1 to 11 bind more tightly than a clause, so a restriction used
   as one of their operands needs parentheses:
   `(s where status > 10) join sp`.
-- The prefix forms of level 13 take a whole expression, clauses
-  included: `return r where p` returns `r where p`, and in
-  `|t| t where p` the closure's body is `t where p`.
+- The prefix forms of level 13 reach as far to the right as they can,
+  clauses included, wherever they begin: `return r where p` returns
+  `r where p`, in `|t| t where p` the closure's body is `t where p`, and
+  even inside a predicate, `r where return s where p` returns
+  `s where p`.
+- A closure always has a body, and `break` and `continue` never take an
+  operand. `return e` may leave out `e`, and `commit` and `rollback` may
+  leave out their label and their value (§11.1): `rollback 'tx none`,
+  `rollback 'tx`, `rollback`. A value is there when the next token can
+  begin an expression, so `rollback; x` and `{ commit }` have none, as
+  with Rust's `return`.
 
 The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
 Some forms are told apart by the tokens that follow:
