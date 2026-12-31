@@ -4,12 +4,14 @@
 //! The postfix forms (§6.3, level 1), after an operand.
 //!
 //! They apply left to right to whatever is directly before them, so
-//! `a.b(c)[0].d` is read as it is written:
+//! `a.b(c)[0].d { e }` is read as it is written:
 //!
 //! ```text
 //!   a  .b(c)        MethodCall(a, b, [c])
 //!      [0]          Index(…, 0)
 //!      .d           Field(…, d)
+//!      { e }        BraceForm(…, [e]), whose entries [`super::braces`]
+//!                   reads (§7.2)
 //! ```
 //!
 //! A chain deepens the tree without the parser recursing, so each node's
@@ -19,9 +21,9 @@
 use rocoto_ir::Span;
 
 use super::Parser;
-use super::error::{Expected, ParseError};
+use super::error::ParseError;
 use super::operand::Parsed;
-use crate::ast::{Call, Expr, ExprKind, Field, Ident, Index, MethodCall, Prec};
+use crate::ast::{BraceForm, Call, Expr, ExprKind, Field, Index, MethodCall, Prec};
 use crate::lexer::{Punct, TokenKind};
 
 impl Parser<'_> {
@@ -31,7 +33,7 @@ impl Parser<'_> {
             base = match token.kind {
                 TokenKind::Punct(Punct::Dot) => {
                     self.bump();
-                    let field = self.field()?;
+                    let field = self.ident()?;
                     if self.eat(Punct::LParen)?.is_some() {
                         let (args, depth, close) = self.args(token.span)?;
                         let span = base.outer.to(close);
@@ -73,21 +75,20 @@ impl Parser<'_> {
                     });
                     Parsed::node(kind, span, &[base.depth, index.depth], token.span)?
                 }
+                TokenKind::Punct(Punct::LBrace) => {
+                    self.bump();
+                    let (entries, depth, close) = self.entries(token.span)?;
+                    let span = base.outer.to(close);
+                    let kind = ExprKind::BraceForm(BraceForm {
+                        base: Box::new(base.expr),
+                        entries,
+                    });
+                    Parsed::node(kind, span, &[base.depth, depth], token.span)?
+                }
                 _ => break,
             };
         }
         Ok(base)
-    }
-
-    /// The name after a `.`.
-    fn field(&mut self) -> Result<Ident, ParseError> {
-        match self.peek(0)? {
-            Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
-                let (name, span) = self.segment(t)?;
-                Ok(Ident { name, span })
-            }
-            _ => Err(self.unexpected(Expected::Name)?),
-        }
     }
 
     /// The arguments after a `(`, which is taken, up to and including the
@@ -95,23 +96,11 @@ impl Parser<'_> {
     /// `at` is the span of the token that began the call.
     fn args(&mut self, at: Span) -> Result<(Vec<Expr>, usize, Span), ParseError> {
         self.deeper(at)?;
-        let mut args = Vec::new();
-        let mut depth = 0;
-        let close = loop {
-            if let Some(close) = self.eat(Punct::RParen)? {
-                break close;
-            }
-            let arg = self.climb(Prec::Or)?;
-            depth = depth.max(arg.depth);
-            args.push(arg.expr);
-            if self.eat(Punct::Comma)?.is_none() {
-                match self.eat(Punct::RParen)? {
-                    Some(close) => break close,
-                    None => return Err(self.unexpected(Expected::CommaOr(Punct::RParen))?),
-                }
-            }
-        };
+        let args = self.list(Punct::RParen, |p| {
+            let arg = p.climb(Prec::Or)?;
+            Ok((arg.expr, arg.depth))
+        })?;
         self.shallower();
-        Ok((args, depth, close.span))
+        Ok(args)
     }
 }

@@ -25,7 +25,7 @@
 use std::fmt::{self, Write};
 
 use super::name::name;
-use crate::ast::{Assoc, Expr, ExprKind, Prec, UnaryOp};
+use crate::ast::{Assoc, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
 /// `e` as text.
@@ -99,8 +99,7 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         // A field that is called is in parentheses, `(t.f)()`, since
         // `t.f()` is a method call (§6).
         ExprKind::Call(c) => {
-            let field = matches!(c.callee.kind, ExprKind::Field(_));
-            operand_of(out, &c.callee, field || prec(&c.callee) < Prec::Postfix)?;
+            operand_of(out, &c.callee, callee_needs_parentheses(&c.callee))?;
             args(out, &c.args)
         }
         ExprKind::MethodCall(m) => {
@@ -115,6 +114,62 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
             write(out, &i.index)?;
             out.write_char(']')
         }
+        ExprKind::BraceForm(b) => {
+            base(out, &b.base)?;
+            out.write_char(' ')?;
+            entries(out, &b.entries)
+        }
+    }
+}
+
+/// Writes a brace form's entries, in their braces.
+fn entries(out: &mut impl Write, entries: &[Entry]) -> fmt::Result {
+    if entries.is_empty() {
+        return out.write_str("{}");
+    }
+    out.write_str("{ ")?;
+    for (i, entry) in entries.iter().enumerate() {
+        if i > 0 {
+            out.write_str(", ")?;
+        }
+        match entry {
+            Entry::Pun(n) => name(out, &n.name)?,
+            Entry::Named { name: n, value } => {
+                name(out, &n.name)?;
+                out.write_str(": ")?;
+                write(out, value)?;
+            }
+            Entry::Spread(s) => {
+                out.write_str("...")?;
+                if let Some(value) = &s.value {
+                    // `...except { a }` would leave out `a` (§6.3).
+                    let except = begins_with(
+                        value,
+                        |e| matches!(&e.kind, ExprKind::BraceForm(b) if word(&b.base, "except").is_some()),
+                    );
+                    operand_of(out, value, except || prec(value) < Prec::Prefix)?;
+                }
+                if !s.except.is_empty() {
+                    out.write_str(" except { ")?;
+                    for (i, n) in s.except.iter().enumerate() {
+                        if i > 0 {
+                            out.write_str(", ")?;
+                        }
+                        name(out, &n.name)?;
+                    }
+                    out.write_str(" }")?;
+                }
+            }
+        }
+    }
+    out.write_str(" }")
+}
+
+/// `e`, if it is the one bare name `text`.
+fn word<'e>(e: &'e Expr, text: &str) -> Option<&'e Path> {
+    match &e.kind {
+        ExprKind::Path(p) if p.segments.len() == 1 && p.segments[0].as_str() == text => Some(p),
+        _ => None,
     }
 }
 
@@ -122,6 +177,12 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
 /// more loosely: `(a + b).f`, `(-x).abs()`.
 fn base(out: &mut impl Write, e: &Expr) -> fmt::Result {
     operand_of(out, e, prec(e) < Prec::Postfix)
+}
+
+/// Whether what is called is written in parentheses: if it binds more
+/// loosely, or is a field, since `t.f()` is a method call (§6).
+fn callee_needs_parentheses(callee: &Expr) -> bool {
+    matches!(callee.kind, ExprKind::Field(_)) || prec(callee) < Prec::Postfix
 }
 
 /// Writes an argument list, in its parentheses.
@@ -151,16 +212,28 @@ fn operand_of(out: &mut impl Write, e: &Expr, parenthesize: bool) -> fmt::Result
 /// `1`, `1.abs()` and `0xff[i]` do: written directly after a `-`, that
 /// `-` would be the literal's (§2), so a negation needs a space.
 fn begins_with_literal(e: &Expr) -> bool {
-    let first = match &e.kind {
-        ExprKind::Number(n) => return !n.negative,
-        ExprKind::Field(f) => &f.base,
-        ExprKind::Call(c) => &c.callee,
-        ExprKind::MethodCall(m) => &m.receiver,
-        ExprKind::Index(i) => &i.base,
-        _ => return false,
-    };
-    // A base in parentheses, a prefix or infix form, gives false here.
-    begins_with_literal(first)
+    begins_with(e, |e| matches!(&e.kind, ExprKind::Number(n) if !n.negative))
+}
+
+/// Whether `test` holds for `e`, or for what its text begins with: a
+/// postfix form's base, that base's base, and so on. Text that begins
+/// with `(` or an operator, as a base in parentheses does, begins with
+/// none of them.
+fn begins_with(e: &Expr, test: impl Fn(&Expr) -> bool) -> bool {
+    let mut e = e;
+    loop {
+        if test(e) {
+            return true;
+        }
+        e = match &e.kind {
+            ExprKind::Field(f) => &f.base,
+            ExprKind::Call(c) if !callee_needs_parentheses(&c.callee) => &c.callee,
+            ExprKind::MethodCall(m) => &m.receiver,
+            ExprKind::Index(i) => &i.base,
+            ExprKind::BraceForm(b) => &b.base,
+            _ => return false,
+        };
+    }
 }
 
 /// How loosely `e` binds, as text without parentheses around it.
@@ -168,9 +241,11 @@ fn prec(e: &Expr) -> Prec {
     match &e.kind {
         ExprKind::Unary { op, .. } => op.prec(),
         ExprKind::Binary { op, .. } => op.prec(),
-        ExprKind::Field(_) | ExprKind::Call(_) | ExprKind::MethodCall(_) | ExprKind::Index(_) => {
-            Prec::Postfix
-        }
+        ExprKind::Field(_)
+        | ExprKind::Call(_)
+        | ExprKind::MethodCall(_)
+        | ExprKind::Index(_)
+        | ExprKind::BraceForm(_) => Prec::Postfix,
         ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Param(_) | ExprKind::SelfValue => {
             Prec::Atom
         }

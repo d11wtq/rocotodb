@@ -102,9 +102,7 @@ impl Parser<'_> {
                 "join" => BinaryOp::Join,
                 "compose" => BinaryOp::Compose,
                 word @ ("left" | "full") => match self.peek(1)? {
-                    Some(next)
-                        if next.kind == TokenKind::Ident && self.text(next.span) == "join" =>
-                    {
+                    Some(next) if self.is_word(next, "join") => {
                         let op = match word {
                             "left" => BinaryOp::LeftJoin,
                             _ => BinaryOp::FullJoin,

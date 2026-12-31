@@ -263,8 +263,32 @@ fn tree() -> impl Strategy<Value = String> {
                     let comma = if args.is_empty() { "" } else { comma.as_str() };
                     format!("({f})({}{comma})", args.join(", "))
                 }),
-            (inner.clone(), inner).prop_map(|(a, i)| format!("({a})[{i}]")),
+            (inner.clone(), inner.clone()).prop_map(|(a, i)| format!("({a})[{i}]")),
+            (inner.clone(), entries(inner), " {0,2}")
+                .prop_map(|(a, es, sp)| format!("({a}){sp}{{{sp}{es}{sp}}}")),
         ]
+    })
+}
+
+/// A brace form's entries, as text, with values from `value`.
+fn entries(value: impl Strategy<Value = String> + Clone) -> impl Strategy<Value = String> {
+    let entry = prop_oneof![
+        field(),
+        (field(), value.clone()).prop_map(|(f, v)| format!("{f}: ({v})")),
+        (
+            prop::option::of(value),
+            prop::collection::vec(field(), 1..3)
+        )
+            .prop_map(|(v, names)| {
+                let v = v.map(|v| format!("({v})")).unwrap_or_default();
+                format!("...{v} except {{ {} }}", names.join(", "))
+            }),
+        Just("...".to_owned()),
+    ];
+    (prop::collection::vec(entry, 0..3), ",?").prop_map(|(es, comma)| {
+        // A trailing comma only after an entry.
+        let comma = if es.is_empty() { "" } else { comma.as_str() };
+        format!("{}{comma}", es.join(", "))
     })
 }
 
@@ -288,7 +312,7 @@ proptest! {
 
     #[test]
     fn any_tokens_parse_or_are_refused_with_a_span_in_the_script(
-        source in "[a-c1 ()+*?<.=-]{0,30}|(not |and |or |join |- |\\( |\\) |a |1 |< |\\?\\? |\\.\\. ){0,12}",
+        source in "[a-c1 ()+*?<.=-]{0,30}|(not |and |or |join |- |\\( |\\) |a |1 |< |\\?\\? |\\.\\. ){0,12}|(\\{ |\\} |a |, |: |\\.\\.\\. |except |1 |\\( |\\) ){0,14}",
     ) {
         match parse_expr(&source) {
             Ok(e) => spans_are_texts(&source, &e),

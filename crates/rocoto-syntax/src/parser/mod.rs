@@ -28,8 +28,10 @@
 //! level of recursion is a level of the tree it will build, so that count
 //! stops a deep script early, and never refuses a tree the limit allows.
 
+pub mod braces;
 pub mod error;
 pub mod expr;
+pub mod list;
 pub mod operand;
 pub mod postfix;
 
@@ -132,6 +134,12 @@ impl<'s> Parser<'s> {
                 span: Span::empty(self.source.len()),
             },
         })
+    }
+
+    /// Whether `token` is the contextual word `word` (§2), written bare.
+    /// A quoted name's text has its backticks, so `` `except` `` is not.
+    fn is_word(&self, token: Token, word: &str) -> bool {
+        self.text(token.span) == word
     }
 
     /// Takes the next token, which must be `punct`.

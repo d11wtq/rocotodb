@@ -9,6 +9,7 @@
 
 use rocoto_ir::{Name, Span};
 
+use super::braces::{BraceForm, Entry};
 use super::postfix::{Call, Field, Index, MethodCall};
 use crate::lexer::Radix;
 use crate::stack;
@@ -57,6 +58,8 @@ pub enum ExprKind {
     MethodCall(MethodCall),
     /// `a[i]`.
     Index(Index),
+    /// `a { … }` (§7.2).
+    BraceForm(BraceForm),
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -219,6 +222,9 @@ impl Expr {
             ExprKind::Call(c) => std::iter::once(&*c.callee).chain(&c.args).collect(),
             ExprKind::MethodCall(m) => std::iter::once(&*m.receiver).chain(&m.args).collect(),
             ExprKind::Index(i) => vec![&i.base, &i.index],
+            ExprKind::BraceForm(b) => std::iter::once(&*b.base)
+                .chain(b.entries.iter().filter_map(Entry::value))
+                .collect(),
         }
     }
 
@@ -240,6 +246,17 @@ impl Expr {
     /// assert!(!method.same_tree(&parse_expr("t.a(x)").unwrap()));
     /// assert!(!parse_expr("-a").unwrap().same_tree(&parse_expr("not a").unwrap()));
     /// assert!(!parse_expr("f(x)").unwrap().same_tree(&parse_expr("f[x]").unwrap()));
+    /// let t = parse_expr("t { a, b: 1, ... }").unwrap();
+    /// assert!(!t.same_tree(&parse_expr("t { a, c: 1, ... }").unwrap()));
+    /// assert!(!t.same_tree(&parse_expr("t { a, b: 1, ...c }").unwrap()));
+    /// assert!(!t.same_tree(&parse_expr("t { a, b: 1 }").unwrap()));
+    /// assert!(!t.same_tree(&parse_expr("t { a: a, b: 1, ... }").unwrap()));
+    /// assert!(!t.same_tree(&parse_expr("t { c, b: 1, ... }").unwrap()));
+    /// let spreads = parse_expr("t { ...a, ... }").unwrap();
+    /// assert!(!spreads.same_tree(&parse_expr("t { ..., ...a }").unwrap()));
+    /// let except = parse_expr("t { ... except { a } }").unwrap();
+    /// assert!(!except.same_tree(&parse_expr("t { ... except { b } }").unwrap()));
+    /// assert!(!except.same_tree(&parse_expr("t { ... except { a, b } }").unwrap()));
     /// ```
     pub fn same_tree(&self, other: &Expr) -> bool {
         stack::guard(|| self.same_node(other))
@@ -252,6 +269,7 @@ impl Expr {
             (ExprKind::Binary { op, .. }, ExprKind::Binary { op: o, .. }) => op == o,
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
             (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
+            (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
                 true
             }
@@ -268,6 +286,11 @@ impl Expr {
         let (xs, ys) = (self.children(), other.children());
         here && xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| x.same_tree(y))
     }
+}
+
+/// Whether two lists of entries are the same but for their values.
+fn same_shape(a: &[Entry], b: &[Entry]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_shape(y))
 }
 
 impl Prec {

@@ -26,10 +26,12 @@
 //!
 //! [`Span`]: rocoto_ir::Span
 
+pub mod braces;
 pub mod expr;
 pub mod ident;
 pub mod postfix;
 
+pub use braces::{BraceForm, Entry, Spread};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
 pub use ident::Ident;
 pub use postfix::{Call, Field, Index, MethodCall};

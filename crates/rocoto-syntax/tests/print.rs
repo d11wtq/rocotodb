@@ -10,8 +10,8 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    BinaryOp, Call, Expr, ExprKind, Field, Ident, Index, MethodCall, Number, NumberKind, Path,
-    UnaryOp,
+    BinaryOp, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, MethodCall, Number,
+    NumberKind, Path, Spread, UnaryOp,
 };
 use rocoto_syntax::lexer::Radix;
 use rocoto_syntax::{parse_expr, print};
@@ -77,6 +77,38 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("-((1).abs())", "- 1.abs()"),
         ("-((-1).abs())", "--1.abs()"),
         ("-((a + 1).abs())", "-(a + 1).abs()"),
+        ("-((1.a)())", "-(1.a)()"),
+        ("s{sno,city:c,}", "s { sno, city: c }"),
+        ("(s join sp) { qty }", "(s join sp) { qty }"),
+        ("s join (sp { qty })", "s join sp { qty }"),
+        ("(t { a }).a", "t { a }.a"),
+        ("(-t) { a }", "(-t) { a }"),
+        ("-(1 { a })", "- 1 { a }"),
+        ("s { }", "s {}"),
+        (
+            "t { `where`, `a b`: 1, ready? }",
+            "t { `where`, `a b`: 1, ready? }",
+        ),
+        (
+            "t { ..., ...t, ...(t), ...t.u, ...-t }",
+            "t { ..., ...t, ...t, ...t.u, ...-t }",
+        ),
+        (
+            "t { ...(a ?? b), ...(not a) }",
+            "t { ...(a ?? b), ...(not a) }",
+        ),
+        (
+            "t { ...except{a,}, ...s except {b} }",
+            "t { ... except { a }, ...s except { b } }",
+        ),
+        ("t { ...`except` { a } }", "t { ...(except { a }) }"),
+        ("t { ...(except { a }).b }", "t { ...(except { a }.b) }"),
+        (
+            "t { ...except, ...except.a }",
+            "t { ...except, ...except.a }",
+        ),
+        ("t { ... except {} }", "t { ... }"),
+        ("t { ...((except {}).a)().a }", "t { ...(except {}.a)().a }"),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -90,6 +122,7 @@ fn name() -> impl Strategy<Value = Name> {
         Just("join".to_owned()),
         Just("_".to_owned()),
         Just("where?".to_owned()),
+        Just("except".to_owned()),
         "[a-z]( [a-z]{1,2})?[`\\\\°]?",
     ]
     .prop_map(Name::new)
@@ -172,12 +205,39 @@ fn tree() -> impl Strategy<Value = Expr> {
                         args,
                     }
                 ))),
-            (inner.clone(), inner).prop_map(|(base, index)| node(ExprKind::Index(Index {
+            (inner.clone(), inner.clone()).prop_map(|(base, index)| node(ExprKind::Index(Index {
                 base: Box::new(base),
                 index: Box::new(index),
             }))),
+            (inner.clone(), entries(inner)).prop_map(|(base, entries)| node(ExprKind::BraceForm(
+                BraceForm {
+                    base: Box::new(base),
+                    entries,
+                }
+            ))),
         ]
     })
+}
+
+/// A brace form's entries, with values from `value`.
+fn entries(value: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Vec<Entry>> {
+    let entry = prop_oneof![
+        name().prop_map(|n| Entry::Pun(ident(n))),
+        (name(), value.clone()).prop_map(|(n, value)| Entry::Named {
+            name: ident(n),
+            value,
+        }),
+        (
+            prop::option::of(value),
+            prop::collection::vec(name().prop_map(ident), 0..3)
+        )
+            .prop_map(|(value, except)| Entry::Spread(Spread {
+                value: value.map(Box::new),
+                except,
+                span: Span::empty(0),
+            })),
+    ];
+    prop::collection::vec(entry, 0..3)
 }
 
 proptest! {

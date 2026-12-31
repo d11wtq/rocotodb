@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Expr, ExprKind};
+use rocoto_syntax::ast::{Entry, Expr, ExprKind};
 use rocoto_syntax::parse_expr;
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
@@ -29,7 +29,36 @@ pub(crate) fn sexp(e: &Expr) -> String {
             format!("(.{}() {})", m.method.name.as_str(), all(&e.children()))
         }
         ExprKind::Index(_) => format!("([] {})", all(&e.children())),
+        ExprKind::BraceForm(b) => format!("({{}} {}{})", sexp(&b.base), entries(&b.entries)),
     }
+}
+
+/// Entries, each after a space: `a`, `(: a 1)`, `(... a)`, `(... except b)`.
+fn entries(entries: &[Entry]) -> String {
+    let mut out = String::new();
+    for entry in entries {
+        out.push(' ');
+        match entry {
+            Entry::Pun(n) => out.push_str(n.name.as_str()),
+            Entry::Named { name, value } => {
+                out += &format!("(: {} {})", name.name.as_str(), sexp(value));
+            }
+            Entry::Spread(s) => {
+                out.push_str("(...");
+                if let Some(value) = &s.value {
+                    out += &format!(" {}", sexp(value));
+                }
+                if !s.except.is_empty() {
+                    out.push_str(" except");
+                    for n in &s.except {
+                        out += &format!(" {}", n.name.as_str());
+                    }
+                }
+                out.push(')');
+            }
+        }
+    }
+    out
 }
 
 /// Whether `a` and `b` are the same tree, wherever each was written.
