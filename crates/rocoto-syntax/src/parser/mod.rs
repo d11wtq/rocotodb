@@ -34,6 +34,7 @@ pub mod expr;
 pub mod list;
 pub mod operand;
 pub mod postfix;
+pub mod stmt;
 pub mod string;
 pub mod tuple;
 

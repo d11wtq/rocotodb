@@ -11,6 +11,7 @@ use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
 use super::postfix::{Call, Field, Index, MethodCall};
+use super::stmt::{Block, Stmt};
 use super::string::Str;
 use crate::lexer::Radix;
 use crate::stack;
@@ -39,6 +40,8 @@ pub enum ExprKind {
     Str(Str),
     /// Bytes, such as `b"\x7fELF"` or `br"\d"`.
     Bytes(Vec<u8>),
+    /// `{ let x = 1; x + 1 }` (§10).
+    Block(Block),
     /// `-a` or `not a`.
     Unary {
         /// Which.
@@ -236,6 +239,12 @@ impl Expr {
                 .collect(),
             ExprKind::Tuple(t) => t.entries.iter().filter_map(Entry::value).collect(),
             ExprKind::Str(s) => s.interps().collect(),
+            ExprKind::Block(b) => b
+                .stmts
+                .iter()
+                .flat_map(Stmt::exprs)
+                .chain(b.value.as_deref())
+                .collect(),
         }
     }
 
@@ -277,6 +286,13 @@ impl Expr {
     /// let except = parse_expr("t { ... except { a } }").unwrap();
     /// assert!(!except.same_tree(&parse_expr("t { ... except { b } }").unwrap()));
     /// assert!(!except.same_tree(&parse_expr("t { ... except { a, b } }").unwrap()));
+    /// let block = parse_expr("{ let x = 1; x }").unwrap();
+    /// assert!(block.same_tree(&parse_expr("{let x=(1);(x)}").unwrap()));
+    /// assert!(!block.same_tree(&parse_expr("{ let x = 1; x; }").unwrap()));
+    /// assert!(!block.same_tree(&parse_expr("{ let y = 1; x }").unwrap()));
+    /// assert!(!block.same_tree(&parse_expr("{ x }").unwrap()));
+    /// assert!(!block.same_tree(&parse_expr("{ let x = 1; let x = 1; x }").unwrap()));
+    /// assert!(!block.same_tree(&parse_expr("{ let x = 2; x }").unwrap()));
     /// ```
     pub fn same_tree(&self, other: &Expr) -> bool {
         stack::guard(|| self.same_node(other))
@@ -292,6 +308,11 @@ impl Expr {
             (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Tuple(a), ExprKind::Tuple(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Str(a), ExprKind::Str(b)) => a.same_text(b),
+            (ExprKind::Block(a), ExprKind::Block(b)) => {
+                a.value.is_some() == b.value.is_some()
+                    && a.stmts.len() == b.stmts.len()
+                    && a.stmts.iter().zip(&b.stmts).all(|(x, y)| x.same_shape(y))
+            }
             (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
                 true
             }

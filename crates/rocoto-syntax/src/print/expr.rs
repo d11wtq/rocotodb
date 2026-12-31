@@ -24,9 +24,10 @@
 
 use std::fmt::{self, Write};
 
+use super::first::begins_with;
 use super::name::{name, quoted};
-use super::string;
-use crate::ast::{Assoc, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
+use super::{stmt, string};
+use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
 /// `e` as text.
@@ -72,19 +73,19 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::SelfValue => out.write_str("self"),
         ExprKind::Str(s) => string::string(out, s),
         ExprKind::Bytes(b) => string::bytes(out, b),
+        ExprKind::Block(b) => stmt::block_expr(out, e, b),
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
-            if *op == UnaryOp::Not || begins_with_literal(operand) {
+            let parenthesize = prec(operand) < op.prec();
+            if *op == UnaryOp::Not || !parenthesize && begins_with_literal(operand) {
                 out.write_char(' ')?;
             }
-            operand_of(out, operand, prec(operand) < op.prec())
+            operand_of(out, operand, parenthesize)
         }
         ExprKind::Binary { op, lhs, rhs } => {
-            let (p, assoc) = (op.prec(), op.assoc());
-            let (left, right) = (prec(lhs), prec(rhs));
-            let lhs_needs = left < p || (left == p && assoc != Assoc::Left);
-            let rhs_needs = right < p || (right == p && assoc != Assoc::Right);
-            operand_of(out, lhs, lhs_needs)?;
+            let (p, right) = (op.prec(), prec(rhs));
+            let rhs_needs = right < p || (right == p && op.assoc() != Assoc::Right);
+            operand_of(out, lhs, lhs_needs_parentheses(*op, lhs))?;
             // Ranges are written tight, as the spec writes them: `1..n`.
             // No operand begins or ends with a `.`, so the `..` stays one
             // token.
@@ -193,20 +194,12 @@ fn spread(out: &mut impl Write, value: &Expr) -> fmt::Result {
 }
 
 /// Whether `e`'s text begins with `except {`: a brace form on the bare
-/// name `except`, or a postfix form on one, and so on.
+/// name `except`.
 fn begins_with_except_brace(e: &Expr) -> bool {
-    let mut e = e;
-    loop {
-        e = match &e.kind {
-            ExprKind::BraceForm(b) if word(&b.base, "except").is_some() => return true,
-            ExprKind::Field(f) => &f.base,
-            ExprKind::Call(c) if !callee_needs_parentheses(&c.callee) => &c.callee,
-            ExprKind::MethodCall(m) => &m.receiver,
-            ExprKind::Index(i) => &i.base,
-            ExprKind::BraceForm(b) => &b.base,
-            _ => return false,
-        };
-    }
+    begins_with(
+        e,
+        |e| matches!(&e.kind, ExprKind::BraceForm(b) if word(&b.base, "except").is_some()),
+    )
 }
 
 /// A writer that quotes the word `except` if it is the first thing
@@ -242,7 +235,7 @@ fn base(out: &mut impl Write, e: &Expr) -> fmt::Result {
 
 /// Whether what is called is written in parentheses: if it binds more
 /// loosely, or is a field, since `t.f()` is a method call (§6).
-fn callee_needs_parentheses(callee: &Expr) -> bool {
+pub(super) fn callee_needs_parentheses(callee: &Expr) -> bool {
     matches!(callee.kind, ExprKind::Field(_)) || prec(callee) < Prec::Postfix
 }
 
@@ -259,7 +252,7 @@ fn args(out: &mut impl Write, args: &[Expr]) -> fmt::Result {
 }
 
 /// Writes `e`, in parentheses if `parenthesize`.
-fn operand_of(out: &mut impl Write, e: &Expr, parenthesize: bool) -> fmt::Result {
+pub(super) fn operand_of(out: &mut impl Write, e: &Expr, parenthesize: bool) -> fmt::Result {
     if parenthesize {
         out.write_char('(')?;
         write(out, e)?;
@@ -273,26 +266,20 @@ fn operand_of(out: &mut impl Write, e: &Expr, parenthesize: bool) -> fmt::Result
 /// `1`, `1.abs()` and `0xff[i]` do: written directly after a `-`, that
 /// `-` would be the literal's (§2), so a negation needs a space.
 ///
-/// What a text begins with is a postfix form's base, that base's base,
-/// and so on. Text that begins with `(` or an operator, as a base in
-/// parentheses does, begins with no literal.
+/// Only called where `e` is not in parentheses.
 fn begins_with_literal(e: &Expr) -> bool {
-    let mut e = e;
-    loop {
-        e = match &e.kind {
-            ExprKind::Number(n) => return !n.negative,
-            ExprKind::Field(f) => &f.base,
-            ExprKind::Call(c) if !callee_needs_parentheses(&c.callee) => &c.callee,
-            ExprKind::MethodCall(m) => &m.receiver,
-            ExprKind::Index(i) => &i.base,
-            ExprKind::BraceForm(b) => &b.base,
-            _ => return false,
-        };
-    }
+    begins_with(e, |e| matches!(&e.kind, ExprKind::Number(n) if !n.negative))
+}
+
+/// Whether the left operand of `op` is written in parentheses: if it
+/// binds more loosely, or as loosely and `op` doesn't group to the left.
+pub(super) fn lhs_needs_parentheses(op: BinaryOp, lhs: &Expr) -> bool {
+    let (p, left) = (op.prec(), prec(lhs));
+    left < p || (left == p && op.assoc() != Assoc::Left)
 }
 
 /// How loosely `e` binds, as text without parentheses around it.
-fn prec(e: &Expr) -> Prec {
+pub(super) fn prec(e: &Expr) -> Prec {
     match &e.kind {
         ExprKind::Unary { op, .. } => op.prec(),
         ExprKind::Binary { op, .. } => op.prec(),
@@ -307,6 +294,7 @@ fn prec(e: &Expr) -> Prec {
         | ExprKind::SelfValue
         | ExprKind::Str(_)
         | ExprKind::Bytes(_)
+        | ExprKind::Block(_)
         | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

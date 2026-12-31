@@ -59,16 +59,22 @@ fn a_tuple_nests_and_spreads() {
 }
 
 #[test]
-fn a_brace_that_begins_no_tuple_is_refused_for_now() {
-    // It begins a block, which comes with statements.
-    for (source, code, at) in [
-        ("{ a + 1 }", "syntax.unexpected_token", "{"),
+fn a_brace_that_begins_no_tuple_begins_a_block() {
+    for (source, tree) in [
+        ("{ a + 1 }", "(block (+ a 1))"),
         // A `?` apart from the name is not part of it (§2).
-        ("{ a ? }", "syntax.unexpected_token", "{"),
-        ("{ a b }", "syntax.unexpected_token", "{"),
-        ("{ 1 }", "syntax.unexpected_token", "{"),
-        ("{ a", "syntax.unexpected_token", "{"),
-        ("{", "syntax.unexpected_token", "{"),
+        ("{ a ?? b }", "(block (?? a b))"),
+        ("{ 1 }", "(block 1)"),
+        ("{ a; }", "(block (; a))"),
+        ("{ (a) }", "(block a)"),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+    for (source, code, at) in [
+        ("{ a ? }", "syntax.unexpected_token", "?"),
+        ("{ a b }", "syntax.unexpected_token", "b"),
+        ("{ a", "syntax.unexpected_end", ""),
+        ("{", "syntax.unexpected_end", ""),
         // After `tuple`, it is always a tuple.
         ("tuple { 1 }", "syntax.unexpected_token", "1"),
         ("tuple { a + 1 }", "syntax.unexpected_token", "+"),
