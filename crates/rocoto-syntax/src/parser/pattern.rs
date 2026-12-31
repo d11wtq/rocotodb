@@ -9,12 +9,15 @@
 //!           | "_" | "(" pattern ")"
 //!           | literal ( ( ".." | "..<" ) literal? )?
 //!           | ( ".." | "..<" ) literal
-//!           | path
+//!           | "{" fields "}"
+//!           | path ( "(" patterns ")" | "{" fields "}" )?
+//!   fields  = ( name ( ":" pattern )? "," )* ( "..." name? )?
 //! ```
 //!
 //! `@` binds more tightly than `|`, so `a @ b | c` is `(a @ b) | c`. A
 //! literal is a number, with a `-` directly before it if negative (§2), a
-//! string with no interpolation, or bytes.
+//! string with no interpolation, or bytes. The names in braces may end
+//! with one `...`, and nothing comes after it.
 //!
 //! Like an expression, a pattern counts towards [`super::MAX_DEPTH`]:
 //! each node and pair of parentheses is a level.
@@ -24,7 +27,7 @@ use rocoto_ir::Span;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::{Parsed, number_kind};
 use super::{Parser, too_deep};
-use crate::ast::{Expr, Ident, Pattern, PatternKind};
+use crate::ast::{Expr, FieldPattern, Fields, Ident, Pattern, PatternKind, Rest};
 use crate::lexer::{Punct, Token, TokenKind};
 use crate::stack;
 
@@ -103,6 +106,12 @@ impl Parser<'_> {
                     depth,
                 })
             }
+            TokenKind::Punct(Punct::LBrace) => {
+                self.bump();
+                let (fields, depth, close) = self.field_patterns(first)?;
+                let kind = PatternKind::Tuple(fields);
+                ParsedPattern::node(kind, first.span.to(close), &[depth])
+            }
             TokenKind::Punct(Punct::DotDot | Punct::DotDotLt) => self.range(None, first.span),
             TokenKind::Ident | TokenKind::QuotedName => self.path_pattern(first),
             _ if starts_literal(first) => {
@@ -121,7 +130,8 @@ impl Parser<'_> {
         }
     }
 
-    /// A pattern that begins with a name: a binding with `@`, or a path.
+    /// A pattern that begins with a name: a binding with `@`, a path, or
+    /// a variant with its fields.
     fn path_pattern(&mut self, first: Token) -> Result<ParsedPattern, ParseError> {
         let (path, span) = self.name_path(first)?;
         let Some(next) = self.peek(0)? else {
@@ -146,8 +156,67 @@ impl Parser<'_> {
                 };
                 ParsedPattern::node(kind, span.to(inner.outer), &[inner.depth])
             }
+            (TokenKind::Punct(Punct::LParen), _) => {
+                self.bump();
+                self.deeper(next.span)?;
+                let (fields, depth, close) = self.list(Punct::RParen, |p| {
+                    let f = p.pattern()?;
+                    Ok((f.pattern, f.depth))
+                })?;
+                self.shallower();
+                let kind = PatternKind::Positional { path, fields };
+                ParsedPattern::node(kind, span.to(close), &[depth])
+            }
+            (TokenKind::Punct(Punct::LBrace), _) => {
+                self.bump();
+                let (fields, depth, close) = self.field_patterns(next)?;
+                let kind = PatternKind::Named { path, fields };
+                ParsedPattern::node(kind, span.to(close), &[depth])
+            }
             _ => ParsedPattern::node(PatternKind::Path(path), span, &[]),
         }
+    }
+
+    /// The fields in braces, from the `open`, which is taken, to the `}`.
+    fn field_patterns(&mut self, open: Token) -> Result<(Fields, usize, Span), ParseError> {
+        self.deeper(open.span)?;
+        let mut rest: Option<Rest> = None;
+        let (fields, depth, close) = self.list(Punct::RBrace, |p| {
+            if rest.is_some() {
+                // Nothing comes after the `...`.
+                return Err(p.unexpected(Expected::Punct(Punct::RBrace))?);
+            }
+            if let Some(dots) = p.eat(Punct::Ellipsis)? {
+                let name = match p.peek(0)? {
+                    Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
+                        Some(p.ident()?)
+                    }
+                    _ => None,
+                };
+                let span = name.as_ref().map_or(dots.span, |n| dots.span.to(n.span));
+                rest = Some(Rest { name, span });
+                return Ok((None, 0));
+            }
+            let name = p.ident()?;
+            if p.eat(Punct::Colon)?.is_none() {
+                return Ok((
+                    Some(FieldPattern {
+                        name,
+                        pattern: None,
+                    }),
+                    0,
+                ));
+            }
+            let f = p.pattern()?;
+            let pattern = Some(f.pattern);
+            Ok((Some(FieldPattern { name, pattern }), f.depth))
+        })?;
+        self.shallower();
+        let fields = Fields {
+            fields: fields.into_iter().flatten().collect(),
+            rest,
+        };
+        Ok((fields, depth, close))
     }
 
     /// A range, from its `..` or `..<`, which is next, after `start` if

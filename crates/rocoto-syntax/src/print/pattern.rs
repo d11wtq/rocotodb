@@ -11,12 +11,15 @@
 //!   Or(Bind(s, p), q)      s @ p | q
 //!   Or(Or(p, q), r)        (p | q) | r
 //! ```
+//!
+//! Fields and positional fields hold whole patterns, so `some(a | b)` and
+//! `{ a: b | c }` need none.
 
 use std::fmt::{self, Write};
 
 use super::expr::{self, path};
 use super::name::name;
-use crate::ast::{Pattern, PatternKind};
+use crate::ast::{Fields, Pattern, PatternKind};
 use crate::stack;
 
 /// `p` as text.
@@ -24,8 +27,8 @@ use crate::stack;
 /// ```
 /// use rocoto_syntax::{parse_pattern, print};
 ///
-/// let p = parse_pattern("s@(a|(b))|((-1..<2|\"x\"))").unwrap();
-/// assert_eq!(print::pattern(&p), "s @ (a | b) | (-1..<2 | \"x\")");
+/// let p = parse_pattern("s@(a|(b))|w::r{c:(1..<2),...rest}|some((x))").unwrap();
+/// assert_eq!(print::pattern(&p), "s @ (a | b) | w::r { c: 1..<2, ...rest } | some(x)");
 /// ```
 pub fn pattern(p: &Pattern) -> String {
     let mut out = String::new();
@@ -44,6 +47,23 @@ fn write_node(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     match &p.kind {
         PatternKind::Wildcard => out.write_char('_'),
         PatternKind::Path(p) => path(out, p),
+        PatternKind::Positional { path: p, fields } => {
+            path(out, p)?;
+            out.write_char('(')?;
+            for (i, f) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.write_str(", ")?;
+                }
+                write(out, f)?;
+            }
+            out.write_char(')')
+        }
+        PatternKind::Named { path: p, fields } => {
+            path(out, p)?;
+            out.write_char(' ')?;
+            braces(out, fields)
+        }
+        PatternKind::Tuple(fields) => braces(out, fields),
         PatternKind::Literal(e) => expr::write(out, e),
         PatternKind::Range {
             start,
@@ -84,4 +104,32 @@ fn alternative(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     out.write_char('(')?;
     write(out, p)?;
     out.write_char(')')
+}
+
+/// Writes fields in their braces: `{}` when there are none.
+fn braces(out: &mut impl Write, f: &Fields) -> fmt::Result {
+    if f.fields.is_empty() && f.rest.is_none() {
+        return out.write_str("{}");
+    }
+    out.write_str("{ ")?;
+    for (i, field) in f.fields.iter().enumerate() {
+        if i > 0 {
+            out.write_str(", ")?;
+        }
+        name(out, &field.name.name)?;
+        if let Some(p) = &field.pattern {
+            out.write_str(": ")?;
+            write(out, p)?;
+        }
+    }
+    if let Some(rest) = &f.rest {
+        if !f.fields.is_empty() {
+            out.write_str(", ")?;
+        }
+        out.write_str("...")?;
+        if let Some(n) = &rest.name {
+            name(out, &n.name)?;
+        }
+    }
+    out.write_str(" }")
 }

@@ -10,9 +10,10 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Heading, HeadingEntry,
-    Ident, Index, Let, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Script,
-    ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp,
+    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, FieldPattern, Fields,
+    Heading, HeadingEntry, Ident, Index, Let, MethodCall, Number, NumberKind, Path, Pattern,
+    PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type,
+    TypeArg, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -225,6 +226,14 @@ fn patterns_are_written_with_the_fewest_parentheses() {
         ("r\"a\\b\"", "\"a\\\\b\""),
         ("br\"x\"", "b\"x\""),
         ("\"\\#{\"", "\"\\#{\""),
+        ("some( (a|b) , )", "some(a | b)"),
+        ("a()", "a()"),
+        ("w::r{c,d:(1),...}", "w::r { c, d: 1, ... }"),
+        ("a {}", "a {}"),
+        ("{...r}", "{ ...r }"),
+        ("{ `a b`: _, ...`c d` }", "{ `a b`: _, ...`c d` }"),
+        ("{ a: (b | c) }", "{ a: b | c }"),
+        ("s @ {}", "s @ {}"),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -355,6 +364,7 @@ fn ty() -> impl Strategy<Value = Type> + Clone {
 /// Any pattern the parser could give.
 fn pattern() -> impl Strategy<Value = Pattern> {
     let path = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    let paths = path.clone();
     // A literal: a number, bytes, or a string with no interpolation.
     let literal = prop_oneof![
         number().prop_map(|n| node(ExprKind::Number(n))),
@@ -381,13 +391,29 @@ fn pattern() -> impl Strategy<Value = Pattern> {
     );
     let leaf = prop_oneof![
         Just(PatternKind::Wildcard),
-        path.prop_map(PatternKind::Path),
+        paths.prop_map(PatternKind::Path),
         literal.prop_map(PatternKind::Literal),
         range,
     ];
     leaf.prop_map(pattern_node)
-        .prop_recursive(6, 64, 3, |inner| {
+        .prop_recursive(6, 64, 3, move |inner| {
+            let field =
+                (name(), prop::option::of(inner.clone())).prop_map(|(n, pattern)| FieldPattern {
+                    name: ident(n),
+                    pattern,
+                });
+            let rest = prop::option::of(prop::option::of(name()).prop_map(|name| Rest {
+                name: name.map(ident),
+                span: Span::empty(0),
+            }));
+            let fields = (prop::collection::vec(field, 0..3), rest)
+                .prop_map(|(fields, rest)| Fields { fields, rest });
             prop_oneof![
+                (path.clone(), prop::collection::vec(inner.clone(), 0..3))
+                    .prop_map(|(path, fields)| PatternKind::Positional { path, fields }),
+                (path.clone(), fields.clone())
+                    .prop_map(|(path, fields)| PatternKind::Named { path, fields }),
+                fields.prop_map(PatternKind::Tuple),
                 (name(), inner.clone()).prop_map(|(n, p)| PatternKind::Bind {
                     name: ident(n),
                     pattern: Box::new(p),
