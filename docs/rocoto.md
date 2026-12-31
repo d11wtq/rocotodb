@@ -2376,9 +2376,10 @@ readings join sites                            // every attribute, in name order
   input's order: those that `except` does not remove and the form does
   not move. An entry moves an attribute when its value is that attribute,
   unchanged: `sno`, or `sno: sno`. So `r { sno, ... }` moves `sno` to the
-  front. Any other value for a name the input has is still the clash of
-  §7.2: `s { ..., status: 0 }` is an error, and changing a value is
-  `update`'s job.
+  front. Any other value for a name that `...` still brings is the
+  clash of §7.2: `s { ..., status: 0 }` is an error, and changing a value
+  is `update`'s job. `s { ... except { status }, status: 0 }` removes it
+  first, so it is fine, and shows the new `status` where it is written.
 - A spread of a value, `...t`, shows `t`'s attributes at its place, in
   `t`'s order. It is not a rest, so a name it shares with the rest of the
   form is still a clash (§3.4): `r { ...supplier, sno }` is an error if
@@ -2404,9 +2405,12 @@ readings join sites                            // every attribute, in name order
   at every depth, as its one Arrow schema needs, and a computed relation
   gets its order from the operators that built it, whatever its tuples
   hold.
-- Where values from several places meet, the first written decides, at
-  every depth: the first tuple of a literal, the first branch of an `if`
-  or a `match`, the left operand of `|`. So
+- Where values from several places meet, the first written that has an
+  order there decides, at every depth: the first tuple of a literal, the
+  first branch of an `if` or a `match`, the left operand of `|`. One with
+  no tuple at that depth, such as a `none`, gives none, so in
+  `[{ v: none }, { v: some({ b: 1, a: 2 }) }]` the `v`s show `b, a`. If
+  none has an order, it is name order. So
   `[{ a: 1, b: 2 }, { b: 3, a: 4 }]` shows `a, b`, and in
   `[{ v: relation { b: i64, a: i64 } [] }, { v: relation [{ a: 1, b: 2 }] }]`
   every `v` shows `b, a`, from the first `v`'s written type.
