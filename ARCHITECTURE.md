@@ -117,7 +117,9 @@ the characters that could make two names look alike, and the name it
 gives has its escapes read and is in Unicode's NFC, so the rest of the
 pipeline compares names by their bytes and never meets an escape. The
 NFC and general-category tables come from two `unicode-rs` crates, and a
-test checks that both are on the same Unicode version.
+test checks that both are on the same Unicode version. Comments and
+strings refuse the bidi controls, which could make code display other
+than it runs (Trojan Source), so a stored view reads as it runs.
 
 The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a

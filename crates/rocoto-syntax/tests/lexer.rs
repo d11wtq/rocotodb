@@ -129,12 +129,19 @@ fn a_comment_may_end_the_script() {
     assert_eq!(lexed("// only\n// comments\n"), []);
 }
 
-/// Whether `gap` is only whitespace and comments.
+/// Whether `gap` is only whitespace and comments, with no bidi control
+/// in a comment: such a comment is an error, never trivia.
 fn is_trivia(mut gap: &str) -> bool {
     loop {
         gap = gap.trim_start_matches([' ', '\t', '\n', '\r']);
         match gap.strip_prefix("//") {
-            Some(comment) => gap = comment.split_once('\n').map_or("", |(_, rest)| rest),
+            Some(comment) => {
+                let (line, rest) = comment.split_once('\n').unwrap_or((comment, ""));
+                if line.chars().any(rocoto_syntax::lexer::bidi::is_control) {
+                    return false;
+                }
+                gap = rest;
+            }
             None => return gap.is_empty(),
         }
     }
@@ -149,6 +156,7 @@ fn script() -> impl Strategy<Value = String> {
         "[0-9_.eE+xob-]{1,12}",
         "[a-z0-9 \"\\\\#{}rbux]{0,40}",
         "[a-z `\\\\\u{200B}\u{301}\n]{0,40}",
+        "[a-z \"/r#\u{202E}\u{2066}\n]{0,40}",
     ]
 }
 

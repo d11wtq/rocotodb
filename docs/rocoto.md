@@ -102,9 +102,12 @@ gives the titles: ``r rename { temp -> `Temp (°C)` }``.
 
 The bidi controls are refused in comments and in strings too, where Trojan
 Source attacks (CVE-2021-42574) hide them, so that code under review reads
-as it runs. A string can still hold them written as escapes, such as
+as it runs. They are the nine that rustc refuses: U+202A to U+202E (the
+embeddings, overrides and their pop) and U+2066 to U+2069 (the isolates
+and theirs). A string can still hold them written as escapes, such as
 `"\u{202E}"`, for right-to-left text. A raw string has no escapes, so it
-cannot hold them. The error is `syntax.bidi_control`.
+cannot hold them. The error is `syntax.bidi_control`. It covers the
+control in a string, and the whole comment or raw string otherwise.
 
 ### Keywords
 

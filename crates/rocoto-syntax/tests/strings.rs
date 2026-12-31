@@ -315,3 +315,62 @@ proptest! {
         prop_assert_eq!(tokens[0].raw_contents(&source), Some(text.as_str()));
     }
 }
+
+#[test]
+fn a_bidi_control_in_a_string_is_an_error_and_the_string_goes_on() {
+    // §2: refused where Trojan Source hides them, but fine as an escape.
+    assert_eq!(
+        lexed("\"a\u{202E}b\" \"\\u{202E}\""),
+        [
+            (Ok(TokenKind::StrOpen), "\""),
+            (Ok(TokenKind::StrText), "a"),
+            (Err("syntax.bidi_control"), "\u{202E}"),
+            (Ok(TokenKind::StrText), "b"),
+            (Ok(TokenKind::StrClose), "\""),
+            (Ok(TokenKind::StrOpen), "\""),
+            (Ok(TokenKind::Escape('\u{202E}')), "\\u{202E}"),
+            (Ok(TokenKind::StrClose), "\""),
+        ]
+    );
+}
+
+#[test]
+fn a_bidi_control_after_a_backslash_is_still_reported() {
+    // The escape is wrong, and the control is reported in its own right.
+    assert_eq!(
+        lexed("\"\\\u{202E}\""),
+        [
+            (Ok(TokenKind::StrOpen), "\""),
+            (Err("syntax.invalid_escape"), "\\"),
+            (Err("syntax.bidi_control"), "\u{202E}"),
+            (Ok(TokenKind::StrClose), "\""),
+        ]
+    );
+}
+
+#[test]
+fn a_bidi_control_in_a_comment_or_raw_string_covers_it() {
+    assert_eq!(
+        lexed("x // a \u{2066}b\ny r\"\u{2069}\" z"),
+        [
+            (IDENT, "x"),
+            (Err("syntax.bidi_control"), "// a \u{2066}b"),
+            (IDENT, "y"),
+            (Err("syntax.bidi_control"), "r\"\u{2069}\""),
+            (IDENT, "z"),
+        ]
+    );
+}
+
+#[test]
+fn bytes_and_code_refuse_a_bidi_control_as_they_refuse_any_non_ascii() {
+    assert_eq!(
+        lexed("b\"\u{202E}\" \u{202E}"),
+        [
+            (Ok(TokenKind::BytesOpen), "b\""),
+            (Err("syntax.not_ascii"), "\u{202E}"),
+            (Ok(TokenKind::StrClose), "\""),
+            (Err("syntax.unexpected_character"), "\u{202E}"),
+        ]
+    );
+}

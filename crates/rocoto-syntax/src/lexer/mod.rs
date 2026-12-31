@@ -76,6 +76,7 @@
 //! nest at most [`MAX_INTERPOLATION_DEPTH`] deep, so hostile input can't
 //! grow the stack without bound.
 
+pub mod bidi;
 pub mod error;
 pub mod ident;
 pub mod keyword;
@@ -168,8 +169,9 @@ impl<'s> Lexer<'s> {
         }
     }
 
-    /// Skips whitespace and comments.
-    fn skip_trivia(&mut self) {
+    /// Skips whitespace and comments. A comment that holds a bidi control
+    /// is not skipped but given as an error, which covers it.
+    fn skip_trivia(&mut self) -> Option<LexError> {
         let bytes = self.source.as_bytes();
         loop {
             match bytes.get(self.pos..) {
@@ -178,12 +180,18 @@ impl<'s> Lexer<'s> {
                 // never inside a multi-byte character, so stopping at one
                 // stays on a character boundary.
                 Some([b'/', b'/', ..]) => {
-                    self.pos = match bytes[self.pos..].iter().position(|&b| b == b'\n') {
-                        Some(at) => self.pos + at + 1,
+                    let start = self.pos;
+                    self.pos = match bytes[start..].iter().position(|&b| b == b'\n') {
+                        Some(at) => start + at,
                         None => bytes.len(),
+                    };
+                    if let Some((_, c)) = bidi::find(&self.source[start..self.pos]) {
+                        let span = Span::new(start, self.pos);
+                        let kind = LexErrorKind::BidiControl(c);
+                        return Some(LexError { kind, span });
                     }
                 }
-                _ => return,
+                _ => return None,
             }
         }
     }
@@ -237,8 +245,10 @@ impl Iterator for Lexer<'_> {
             Some(&Mode::Str { bytes, .. }) => Some(bytes),
             _ => None,
         };
-        if in_string.is_none() {
-            self.skip_trivia();
+        if in_string.is_none()
+            && let Some(error) = self.skip_trivia()
+        {
+            return Some(Err(error));
         }
         let start = self.pos;
         let Some(&first) = self.source.as_bytes().get(start) else {
