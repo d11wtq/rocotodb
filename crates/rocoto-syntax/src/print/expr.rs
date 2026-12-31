@@ -24,7 +24,7 @@
 
 use std::fmt::{self, Write};
 
-use super::name::name;
+use super::name::{name, quoted};
 use crate::ast::{Assoc, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -114,11 +114,20 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
             write(out, &i.index)?;
             out.write_char(']')
         }
+        // `tuple { … }` is a tuple (§6.3), so a variable named `tuple` is
+        // quoted before a brace form.
         ExprKind::BraceForm(b) => {
-            base(out, &b.base)?;
+            match word(&b.base, "tuple") {
+                Some(path) => quoted(out, &path.segments[0])?,
+                None => base(out, &b.base)?,
+            }
             out.write_char(' ')?;
             entries(out, &b.entries)
         }
+        // `tuple { … }` and `{ … }` are the same tuple, and a `{` that
+        // begins one is always read as one: its first entry is a name or a
+        // `...`, or it has none.
+        ExprKind::Tuple(t) => entries(out, &t.entries),
     }
 }
 
@@ -289,8 +298,10 @@ fn prec(e: &Expr) -> Prec {
         | ExprKind::MethodCall(_)
         | ExprKind::Index(_)
         | ExprKind::BraceForm(_) => Prec::Postfix,
-        ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Param(_) | ExprKind::SelfValue => {
-            Prec::Atom
-        }
+        ExprKind::Path(_)
+        | ExprKind::Number(_)
+        | ExprKind::Param(_)
+        | ExprKind::SelfValue
+        | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

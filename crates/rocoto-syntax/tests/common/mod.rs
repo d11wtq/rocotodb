@@ -30,6 +30,7 @@ pub(crate) fn sexp(e: &Expr) -> String {
         }
         ExprKind::Index(_) => format!("([] {})", all(&e.children())),
         ExprKind::BraceForm(b) => format!("({{}} {}{})", sexp(&b.base), entries(&b.entries)),
+        ExprKind::Tuple(t) => format!("(tuple{})", entries(&t.entries)),
     }
 }
 

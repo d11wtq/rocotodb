@@ -3,7 +3,7 @@
 
 //! The parser: tokens in, an AST out.
 //!
-//! It reads the tokens once, left to right, looking a token or two
+//! It reads the tokens once, left to right, looking at most three tokens
 //! ahead, and builds the tree as it goes. Expressions are parsed by
 //! *precedence climbing* ([`expr`]): one function per operand
 //! ([`operand`]), one loop per chain of operators, and the table of §6.3
@@ -34,6 +34,7 @@ pub mod expr;
 pub mod list;
 pub mod operand;
 pub mod postfix;
+pub mod tuple;
 
 use std::collections::VecDeque;
 

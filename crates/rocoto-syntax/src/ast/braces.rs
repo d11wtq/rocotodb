@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! The brace form, which follows a value to project, extend or remove its
-//! attributes (§7.2).
+//! The brace forms: a tuple literal (§5), and what follows a value to
+//! project, extend or remove its attributes (§7.2).
 //!
 //! ```text
+//!   { sno, status: 20 }               Tuple
 //!   s { ..., doubled: status * 2 }    BraceForm on s
 //!
 //!   each entry:
@@ -16,7 +17,8 @@
 //! ```
 //!
 //! A pun is kept as written, as a method call is: the AST stays close to
-//! the text. A tuple literal (§5) will read the same entries.
+//! the text. Both forms read the same entries, so they are one type.
+//! `tuple { … }` is the same tuple as `{ … }`, so the AST keeps no word.
 
 use rocoto_ir::Span;
 
@@ -31,7 +33,14 @@ pub struct BraceForm {
     pub entries: Vec<Entry>,
 }
 
-/// One entry of a brace form.
+/// `{ entries }` or `tuple { entries }`: a tuple (§5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tuple {
+    /// The entries, in order.
+    pub entries: Vec<Entry>,
+}
+
+/// One entry of a brace form or tuple.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     /// `name`, which means `name: name` (§5).

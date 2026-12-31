@@ -8,6 +8,7 @@
 //!   42   -128   0xff   12.50   1e6                 numbers
 //!   $limit   self                                  a parameter, self
 //!   ( … )                                          parentheses
+//!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
 //!   -a   not a                                     prefix operators
 //! ```
 //!
@@ -121,7 +122,23 @@ impl Parser<'_> {
                     depth,
                 })
             }
-            TokenKind::Ident | TokenKind::QuotedName => self.path(token),
+            TokenKind::Ident | TokenKind::QuotedName => {
+                if self.is_word(token, "tuple")
+                    && let Some(open) = self.peek(1)?
+                    && open.kind == TokenKind::Punct(Punct::LBrace)
+                {
+                    self.bump();
+                    self.bump();
+                    return self.tuple(token.span, open);
+                }
+                self.path(token)
+            }
+            // A `{` that begins no tuple begins a block, which comes with
+            // statements.
+            TokenKind::Punct(Punct::LBrace) if self.tuple_ahead()? => {
+                self.bump();
+                self.tuple(token.span, token)
+            }
             TokenKind::Param => {
                 let (name, span) = self.segment(token)?;
                 Parsed::leaf(ExprKind::Param(name), span)

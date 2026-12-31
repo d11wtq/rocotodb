@@ -5,3 +5,8 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5f7c6f6d2e4c6109b244f279511c43c37bcb9c1b68d2ef2a2304462670dff4e0 # shrinks to source = "not ((a) * (not ((a!) * (a))))"
+cc 9382f5d927e4e53665c8ae7a5162d9815076f445b6d266bc9bac2485ff4696dc # shrinks to source = "(({ ... except { a } }))"
+cc 2c50e941fce18efa00ee44dcb9c5af6ae30abdd63827ec239305a1cf96b81537 # shrinks to source = "{  }"
+cc d3f6b752d8b69ba8dde6a2cc9857b7c4a6311e2fc09eeaf0afd1561e419f9517 # shrinks to source = "(not ((((i)[fiv::tv]))))  !~  ((($m)[not (af::fk)])  <  ({ `x j`: ((ih)  .  `x`), }))"
+cc 91a9598fcf17a70395dd7610dd88d8c4f15642d513806355c80adad083fe64b9 # shrinks to source = "(a)   *   ({ a!: ((((a::jib)(-0, `w w`,))   compose   (kkq::ihr))  .  d!), })"
+cc 94871b5f19f1ec8c5cd6f1517c7f21614436ab18bfb23b1938b1129f603808bf # shrinks to source = "(not (((a::v))))(((((-9)   =~   (`d kc`))))[(-6e4) . m!], { w!: (($q) - ($fw)) },)"
