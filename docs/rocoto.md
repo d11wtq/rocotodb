@@ -1099,7 +1099,8 @@ tightest to loosest:
   comparisons needs parentheses: `(a > 1) ^ (b > 1)`. Without them,
   `a > 1 ^ b > 1` chains two comparisons, which is an error.
 - Comparisons do not chain: `a < b < c` is an error, not
-  `(a < b) < c`. Write `a < b and b < c`, or `(a..<c).contains(b)`.
+  `(a < b) < c`. Write `a < b and b < c`. A range includes its start,
+  so `(a..<c).contains(b)` is `a <= b and b < c`.
 - `not` binds more loosely than comparisons, as in SQL and Python, so
   `not a = b` is `not (a = b)`, and `not x is some(_)` is
   `not (x is some(_))`.
@@ -1122,16 +1123,22 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
   predicate runs to the next clause, and `r where a or b where c` is
   `(r where a or b) where c`.
 - A brace form directly after a clause that ends in a name or a `}`,
-  as `group … by { … }`, `rename { … }` and `ungroup x` do, applies to
-  the clause's result. That is how a summary is written:
+  as `group … by { … }`, `rename { … }`, `traverse { … }`, `ungroup x`
+  and an `order by { … }` with no `limit` or `offset` do, applies to the
+  clause's result. That is how a summary is written:
   `sp group items by { sno } { sno, total: sum(items, qty) }`.
-- After a predicate, a brace form is part of the predicate's last
-  operand: in `s where city = "Paris" { sno }` it projects `"Paris"`,
-  which is a type error. Write `(s where city = "Paris") { sno }`.
-  `update` has `set` for the same reason (§8).
-- Anything that is not a clause binds more tightly than one, so a
-  restriction used as an operand needs parentheses:
+- A clause that ends in an expression, as `where`, `limit` and `offset`
+  do, ends where that expression does, so a brace form after it is part
+  of the expression. In `s where city = "Paris" { sno }` it projects
+  `"Paris"`, which is a type error: write `(s where city = "Paris")
+  { sno }`. In `r order by { k } limit cfg { n }.n`, the count is
+  `cfg { n }.n`. `update` has `set` for the same reason (§8).
+- Levels 1 to 11 bind more tightly than a clause, so a restriction used
+  as one of their operands needs parentheses:
   `(s where status > 10) join sp`.
+- The prefix forms of level 13 take a whole expression, clauses
+  included: `return r where p` returns `r where p`, and in
+  `|t| t where p` the closure's body is `t where p`.
 
 The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
 Some forms are told apart by the tokens that follow:
