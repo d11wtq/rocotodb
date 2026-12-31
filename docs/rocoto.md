@@ -981,8 +981,10 @@ relation { sno: sno } []                       // an empty relation
 
 #### Punning
 
-In every brace form, a bare name `a` means `a: a`. There is
-one rule, not one per construct:
+In every brace form, a bare name `a` means `a: a`, where the second `a`
+is always read as a name. That matters only for a contextual word that
+can begin an expression (§6.3): `{ commit }` means `{ commit: r#commit }`.
+There is one rule, not one per construct:
 
 | Form | Written | Means |
 |---|---|---|
