@@ -606,8 +606,11 @@ nulls:
 
 Sugar:
 
-- `T?` as a type means `option<T>`. A `?` after a *name* is the predicate
-  convention of §2, and is unrelated.
+- `T?` as a type means `option<T>`. There `?` is an operator on the
+  type, so space may come before it, as before any operator: `T ?` is
+  `T?`, though the space is unusual. A `?` after a *name* is the
+  predicate convention of §2, and is unrelated: it is part of the name,
+  so nothing may come between them, and `empty ?` is not `empty?`.
 - `a ?? b` gives the value inside `a` if it is `some`, and otherwise `b`.
 - A value of type `T` is accepted where `option<T>` is expected, and
   becomes `some(value)`. This is not special-cased: it is the standard
