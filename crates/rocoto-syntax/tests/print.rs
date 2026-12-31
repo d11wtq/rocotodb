@@ -14,6 +14,7 @@ use rocoto_syntax::ast::{
     NumberKind, Path, Spread, Str, StrPart, Tuple, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
+use rocoto_syntax::parser::MAX_DEPTH;
 use rocoto_syntax::{lex, parse_expr, print};
 
 fn reprinted(source: &str) -> String {
@@ -107,14 +108,30 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "t { ...except{a,}, ...s except {b} }",
             "t { ... except { a }, ...s except { b } }",
         ),
-        ("t { ...`except` { a } }", "t { ...(except { a }) }"),
-        ("t { ...(except { a }).b }", "t { ...(except { a }.b) }"),
+        ("t { ...`except` { a } }", "t { ...`except` { a } }"),
+        ("t { ...(except { a }).b }", "t { ...`except` { a }.b }"),
+        (
+            "t { ...(except { a } ?? b) }",
+            "t { ...(except { a } ?? b) }",
+        ),
         (
             "t { ...except, ...except.a }",
             "t { ...except, ...except.a }",
         ),
         ("t { ... except {} }", "t { ... }"),
         ("t { ...((except {}).a)().a }", "t { ...(except {}.a)().a }"),
+        ("t { ...(except.a) { b } }", "t { ...except.a { b } }"),
+        (
+            "t { ...`except` { except } }",
+            "t { ...`except` { except } }",
+        ),
+        ("t { ...(except { a })[0] }", "t { ...`except` { a }[0] }"),
+        ("t { ...(except { a }).f() }", "t { ...`except` { a }.f() }"),
+        ("t { ...(except { a })(x) }", "t { ...`except` { a }(x) }"),
+        (
+            "t { ...(except { a }) { b } }",
+            "t { ...`except` { a } { b } }",
+        ),
         (r#"r"a\b""#, r#""a\\b""#),
         (r##"r#"say "hi""#"##, r#""say \"hi\"""#),
         (r#""a\#{b} \u{202E}\u{7}#""#, r#""a\#{b} \u{202e}\u{7}#""#),
@@ -128,6 +145,18 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
+}
+
+#[test]
+fn printed_text_is_no_deeper_than_the_tree() {
+    // Each spread is quoted, not parenthesised, so this prints as deep as
+    // it parsed, right up to the limit.
+    let n = MAX_DEPTH - 1;
+    let source = format!("{}a{}", "`except` { ...".repeat(n), " }".repeat(n));
+    let e = parse_expr(&source).unwrap();
+    let text = print::expr(&e);
+    let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));
+    assert!(same(&e, &again));
 }
 
 /// A name, which may need quoting.
