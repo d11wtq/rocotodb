@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Types (§3.3, §3.5): names and suffixes, how far each reaches, and
+//! `let` with a type.
+
+mod common;
+
+use common::{parsed_type, refused, refused_type, script};
+use proptest::prelude::*;
+use rocoto_syntax::ast::{StmtKind, Type, TypeKind};
+use rocoto_syntax::parser::{MAX_DEPTH, ParseErrorKind};
+use rocoto_syntax::{parse_expr, parse_script, parse_type, print};
+
+#[test]
+fn a_type_is_a_name() {
+    for (source, tree) in [
+        ("i32", "i32"),
+        ("app::qty", "app::qty"),
+        ("`unit price`", "unit price"),
+        // Contextual words are names here.
+        ("tuple", "tuple"),
+        ("relation::x", "relation::x"),
+    ] {
+        assert_eq!(parsed_type(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn suffixes_apply_left_to_right() {
+    for (source, tree) in [
+        ("i32[]", "([] i32)"),
+        ("i32?", "(? i32)"),
+        ("i32 ?", "(? i32)"),
+        ("i32?[]", "([] (? i32))"),
+        ("i32[]?", "(? ([] i32))"),
+        ("i32[][]", "([] ([] i32))"),
+        // The lexer reads `??` whole; after a type it is two `?`.
+        ("str??", "(? (? str))"),
+        ("str???", "(? (? (? str)))"),
+        ("str? ?", "(? (? str))"),
+        ("(i32)", "i32"),
+        ("((i32[]))?", "(? ([] i32))"),
+        // A `?` is never part of a type's name (§3.5).
+        ("`ready?`", "ready?"),
+        ("`ready?`?", "(? ready?)"),
+    ] {
+        assert_eq!(parsed_type(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn a_let_may_give_its_type() {
+    for (source, stmts) in [
+        ("let n: i32 = 0", "(let n: i32 0)"),
+        ("let n: str? = x", "(let n: (? str) x)"),
+        ("let a: i32[] = b; a", "(let a: ([] i32) b) (; a)"),
+    ] {
+        assert_eq!(script(source), stmts, "{source}");
+    }
+    let s = parse_script("let n: str?? = x").unwrap();
+    assert_eq!(print::script(&s), "let n: str?? = x;\n");
+    // In an expression, `??` is an operator as ever.
+    assert!(parse_expr("{ let x = a ?? b; x }").is_ok());
+}
+
+#[test]
+fn what_is_missing_is_said_where_it_is_missing() {
+    for (source, code, at) in [
+        ("", "syntax.unexpected_end", ""),
+        ("1", "syntax.unexpected_token", "1"),
+        ("()", "syntax.unexpected_token", ")"),
+        ("(i32", "syntax.unexpected_end", ""),
+        ("a::", "syntax.unexpected_end", ""),
+        ("a::1", "syntax.unexpected_token", "1"),
+        ("i32[", "syntax.unexpected_token", "["),
+        ("i32[1]", "syntax.unexpected_token", "["),
+        ("str ?? x", "syntax.unexpected_token", "x"),
+    ] {
+        assert_eq!(refused_type(source), (code, at.into()), "{source}");
+    }
+    assert_eq!(parse_type("1").unwrap_err().to_string(), "expected a type");
+    // `let` reads its type before its `=`.
+    let (code, at) = refused("{ let x: = 1; }");
+    assert_eq!((code, at.as_str()), ("syntax.unexpected_token", "="));
+}
+
+#[test]
+fn spans_run_over_the_type_without_its_parentheses() {
+    let source = "((str)?)[]";
+    let t = parse_type(source).unwrap();
+    assert_eq!(t.span.text(source), Some(source));
+    let TypeKind::Array(o) = &t.kind else {
+        panic!()
+    };
+    assert_eq!(o.span.text(source), Some("(str)?"));
+    let source = "let n: str?? = x";
+    let s = parse_script(source).unwrap();
+    let StmtKind::Let(l) = &s.stmts[0].kind else {
+        panic!()
+    };
+    let TypeKind::Optional(inner) = &l.ty.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(inner.span.text(source), Some("str?"));
+}
+
+#[test]
+fn nested_types_count_towards_the_depth() {
+    for (open, close) in [("(", ")"), ("", "[]"), ("", "?")] {
+        let nested = |n: usize| format!("{}x{}", open.repeat(n), close.repeat(n));
+        let depth = |n| parse_type(&nested(n)).map(|_| ()).map_err(|e| e.kind);
+        // Each form is a level, and the name inside is one more.
+        assert_eq!(depth(MAX_DEPTH - 1), Ok(()), "{open}{close}");
+        assert_eq!(
+            depth(MAX_DEPTH),
+            Err(ParseErrorKind::TooDeep),
+            "{open}{close}"
+        );
+        assert_eq!(
+            depth(100_000),
+            Err(ParseErrorKind::TooDeep),
+            "{open}{close}"
+        );
+    }
+}
+
+#[test]
+fn a_let_s_type_counts_towards_its_block_s_depth() {
+    let t = format!(
+        "{}x{}",
+        "(".repeat(MAX_DEPTH - 2),
+        ")".repeat(MAX_DEPTH - 2)
+    );
+    assert!(parse_expr(&format!("{{ let a: {t} = 1; }}")).is_ok());
+    let e = parse_expr(&format!("{{ {{ let a: {t} = 1; }} }}")).unwrap_err();
+    assert_eq!(e.kind, ParseErrorKind::TooDeep);
+}
+
+/// Type text, spaced and parenthesised at random.
+fn text() -> impl Strategy<Value = String> {
+    let name = prop_oneof![
+        "x[a-z]?",
+        Just("`a b`".to_owned()),
+        Just("tuple".to_owned())
+    ];
+    let leaf = (name.clone(), prop::option::of(name)).prop_map(|(a, b)| match b {
+        Some(b) => format!("{a}::{b}"),
+        None => a,
+    });
+    leaf.prop_recursive(5, 48, 3, |inner| {
+        prop_oneof![
+            (inner.clone(), " {0,2}").prop_map(|(t, sp)| format!("({sp}{t}{sp})")),
+            (inner, "\\[\\]|\\?| \\?|\\?\\?").prop_map(|(t, s)| format!("({t}){s}")),
+        ]
+    })
+}
+
+/// Checks that `t`'s span, and each type's under it, is text that parses
+/// as that type.
+fn spans_parse_as_their_types(source: &str, t: &Type) -> Result<(), TestCaseError> {
+    let text = t.span.text(source).unwrap();
+    let again = parse_type(text).map_err(|e| TestCaseError::fail(format!("{text:?}: {e}")))?;
+    prop_assert!(again.same_tree(t), "{:?} in {:?}", text, source);
+    for child in t.children() {
+        spans_parse_as_their_types(source, child)?;
+    }
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn every_type_s_span_is_the_text_that_parses_as_it(source in text()) {
+        let t = parse_type(&source).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+        spans_parse_as_their_types(&source, &t)?;
+    }
+}

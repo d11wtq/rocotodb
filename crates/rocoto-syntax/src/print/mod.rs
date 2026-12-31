@@ -26,6 +26,8 @@ pub mod first;
 pub mod name;
 pub mod stmt;
 pub mod string;
+pub mod ty;
 
 pub use expr::expr;
 pub use stmt::script;
+pub use ty::ty;

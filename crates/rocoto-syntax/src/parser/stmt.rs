@@ -4,7 +4,7 @@
 //! Statements, blocks and scripts (§10, "Statements"; §13).
 //!
 //! ```text
-//!   let x = e      a declaration
+//!   let x = e      a declaration, with a type if `: T` follows the name
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
@@ -100,16 +100,22 @@ impl Parser<'_> {
         if first.kind == TokenKind::Keyword(Keyword::Let) {
             self.bump();
             let name = self.ident()?;
+            let ty = match self.eat(Punct::Colon)? {
+                Some(_) => Some(self.ty()?),
+                None => None,
+            };
             self.expect(Punct::Eq)?;
             let value = self.climb(Prec::Or)?;
             let span = first.span.to(value.outer);
+            let depth = value.depth.max(ty.as_ref().map_or(0, |t| t.depth));
             let kind = StmtKind::Let(Let {
                 name,
+                ty: ty.map(|t| t.ty),
                 value: value.expr,
             });
             return Ok(Parts {
                 stmt: Stmt { kind, span },
-                depth: value.depth,
+                depth,
                 block_like: false,
             });
         }

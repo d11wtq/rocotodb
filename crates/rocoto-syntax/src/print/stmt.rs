@@ -23,6 +23,7 @@ use std::fmt::{self, Write};
 use super::expr::{operand_of, path, write};
 use super::first::leading;
 use super::name::name;
+use super::ty;
 use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind};
 
 /// `script` as text, a statement to a line.
@@ -76,6 +77,10 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
         StmtKind::Let(l) => {
             out.write_str("let ")?;
             name(out, &l.name.name)?;
+            if let Some(t) = &l.ty {
+                out.write_str(": ")?;
+                ty::write(out, t)?;
+            }
             out.write_str(" = ")?;
             write(out, &l.value)
         }

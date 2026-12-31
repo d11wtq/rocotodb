@@ -7,7 +7,7 @@
 //! these run in a thread of their own, with a small stack.
 
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{parse_expr, print};
+use rocoto_syntax::{parse_expr, parse_type, print};
 
 /// Each way to nest an expression, as deep as the limit allows.
 fn deepest() -> Vec<String> {
@@ -45,6 +45,27 @@ fn the_deepest_trees_parse_and_print_on_a_small_stack() {
                 let again = parse_expr(&text).unwrap();
                 assert!(again.same_tree(&e), "{}", &source[..12]);
                 // Both trees are dropped here, on the small stack too.
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn the_deepest_types_parse_and_print_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let n = MAX_DEPTH - 1;
+            let nested =
+                |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
+            for source in [nested("(", ")"), nested("", "[]"), nested("", "?")] {
+                let t =
+                    parse_type(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
+                let text = print::ty(&t);
+                let again = parse_type(&text).unwrap();
+                assert!(again.same_tree(&t), "{}", &source[..12]);
             }
         })
         .unwrap()

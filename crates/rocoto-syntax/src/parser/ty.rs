@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Types (§3.3).
+//!
+//! ```text
+//!   type    = prefix ( "[" "]" | "?" )*
+//!   prefix  = "(" type ")"
+//!           | path
+//! ```
+//!
+//! `[]` and `?` apply to the type before them, left to right: `i32?[]` is
+//! an array of options.
+//!
+//! Two rules differ from expressions:
+//!
+//! - A `?` after a name is the option suffix, never part of the name:
+//!   `str?` is `option<str>` (§3.5). A type named with a `?` is quoted.
+//! - The lexer reads `??` whole, as an operator. After a type it is two
+//!   `?`: `str??` is an option of an option.
+//!
+//! Like an expression, a type counts towards [`super::MAX_DEPTH`]: each
+//! node and pair of parentheses is a level.
+
+use rocoto_ir::{Name, Span};
+
+use super::error::{Expected, ParseError};
+use super::{Parser, too_deep};
+use crate::ast::{Path, Type, TypeKind};
+use crate::lexer::{Punct, Token, TokenKind};
+use crate::stack;
+
+/// A type as parsed: the type, its text with any parentheses around it,
+/// and how deep it is.
+pub struct ParsedType {
+    /// The type.
+    pub ty: Type,
+    /// Its text, with any parentheses around it.
+    pub outer: Span,
+    /// How deeply it is nested, its own level included.
+    pub depth: usize,
+}
+
+impl ParsedType {
+    /// A type made from `kind`, at `span`, whose children are as deep as
+    /// `children`.
+    pub(super) fn node(kind: TypeKind, span: Span, children: &[usize]) -> Result<Self, ParseError> {
+        let depth = 1 + children.iter().copied().max().unwrap_or(0);
+        too_deep(depth, span)?;
+        Ok(ParsedType {
+            ty: Type { kind, span },
+            outer: span,
+            depth,
+        })
+    }
+}
+
+impl Parser<'_> {
+    /// A type, with every suffix after it.
+    pub fn ty(&mut self) -> Result<ParsedType, ParseError> {
+        stack::guard(|| self.ty_body())
+    }
+
+    /// The body of [`Parser::ty`].
+    fn ty_body(&mut self) -> Result<ParsedType, ParseError> {
+        let mut t = self.prefix_ty()?;
+        loop {
+            let (array, end) = match (self.peek(0)?, self.peek(1)?) {
+                (Some(open), Some(close))
+                    if open.kind == TokenKind::Punct(Punct::LBracket)
+                        && close.kind == TokenKind::Punct(Punct::RBracket) =>
+                {
+                    self.bump();
+                    self.bump();
+                    (true, close.span)
+                }
+                (Some(mark), _) if mark.kind == TokenKind::Punct(Punct::Question) => {
+                    self.bump();
+                    (false, mark.span)
+                }
+                // `T??` is an option of an option: the lexer read `??`.
+                (Some(marks), _) if marks.kind == TokenKind::Punct(Punct::Coalesce) => {
+                    (false, self.split_first(marks, Punct::Question))
+                }
+                _ => return Ok(t),
+            };
+            let inner = Box::new(t.ty);
+            let kind = if array {
+                TypeKind::Array(inner)
+            } else {
+                TypeKind::Optional(inner)
+            };
+            t = ParsedType::node(kind, t.outer.to(end), &[t.depth])?;
+        }
+    }
+
+    /// A type without its suffixes.
+    fn prefix_ty(&mut self) -> Result<ParsedType, ParseError> {
+        let Some(first) = self.peek(0)? else {
+            return Err(self.unexpected(Expected::Type)?);
+        };
+        match first.kind {
+            TokenKind::Punct(Punct::LParen) => {
+                self.bump();
+                self.deeper(first.span)?;
+                let inner = self.ty()?;
+                let close = self.expect(Punct::RParen)?;
+                self.shallower();
+                let outer = first.span.to(close.span);
+                let depth = inner.depth + 1;
+                too_deep(depth, first.span)?;
+                Ok(ParsedType {
+                    ty: inner.ty,
+                    outer,
+                    depth,
+                })
+            }
+            TokenKind::Ident | TokenKind::QuotedName => {
+                let (path, span) = self.type_path()?;
+                ParsedType::node(TypeKind::Named(path), span, &[])
+            }
+            _ => Err(self.unexpected(Expected::Type)?),
+        }
+    }
+
+    /// A type's path: names joined by `::`.
+    pub(super) fn type_path(&mut self) -> Result<(Path, Span), ParseError> {
+        let (first, mut span) = self.type_name()?;
+        let mut segments = vec![first];
+        while self.eat(Punct::PathSep)?.is_some() {
+            let (name, end) = self.type_name()?;
+            segments.push(name);
+            span = span.to(end);
+        }
+        Ok((Path { segments }, span))
+    }
+
+    /// One name of a type's path. A `?` after it is never part of it.
+    fn type_name(&mut self) -> Result<(Name, Span), ParseError> {
+        match self.peek(0)? {
+            Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
+                self.bump();
+                let name = Name::new(t.name(self.source).unwrap_or_default().into_owned());
+                Ok((name, t.span))
+            }
+            _ => Err(self.unexpected(Expected::Name)?),
+        }
+    }
+
+    /// Takes the first symbol of `t`, the next token, which the lexer
+    /// read as two, and leaves the second, `rest`, to read next. Gives the
+    /// first's span.
+    pub(super) fn split_first(&mut self, t: Token, rest: Punct) -> Span {
+        let (start, end) = (t.span.start(), t.span.end());
+        self.ahead[0] = Token {
+            kind: TokenKind::Punct(rest),
+            span: Span::new(start + 1, end),
+        };
+        Span::new(start, start + 1)
+    }
+}
