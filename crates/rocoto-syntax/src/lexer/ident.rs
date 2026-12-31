@@ -25,6 +25,26 @@ use rocoto_ir::MAX_NAME_LEN;
 
 use super::{Keyword, LexErrorKind, Scanned, TokenKind};
 
+/// Whether `name` can be written as a bare name, without backticks: an
+/// identifier that is not a reserved word or `_`, perhaps with one `?` or
+/// `!` after it, which the parser joins to it (§2).
+///
+/// ```
+/// use rocoto_syntax::lexer::is_bare;
+///
+/// assert!(is_bare("empty?") && is_bare("join") && is_bare("_tmp"));
+/// assert!(!is_bare("where") && !is_bare("_") && !is_bare("Temp (°C)"));
+/// ```
+pub fn is_bare(name: &str) -> bool {
+    let word = name.strip_suffix(['?', '!']).unwrap_or(name);
+    let bytes = word.as_bytes();
+    bytes.first().is_some_and(|&b| is_start(b))
+        && bytes.iter().all(|&b| is_continue(b))
+        && word != "_"
+        && name.len() <= MAX_NAME_LEN
+        && Keyword::from_text(word).is_none()
+}
+
 /// Whether `b` can begin an identifier.
 pub(super) fn is_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_'

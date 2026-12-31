@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! The printer: printing then parsing gives the same tree, with the
+//! fewest parentheses that keep its shape (§6.3).
+
+mod common;
+
+use common::{same, sexp};
+use proptest::prelude::*;
+use rocoto_ir::{Name, Span};
+use rocoto_syntax::ast::{BinaryOp, Expr, ExprKind, Number, NumberKind, Path, UnaryOp};
+use rocoto_syntax::lexer::Radix;
+use rocoto_syntax::{parse_expr, print};
+
+fn reprinted(source: &str) -> String {
+    print::expr(&parse_expr(source).unwrap_or_else(|e| panic!("{source:?}: {e}")))
+}
+
+#[test]
+fn parentheses_are_written_only_where_the_tree_needs_them() {
+    for (source, printed) in [
+        ("((a))", "a"),
+        ("(a + b) * c", "(a + b) * c"),
+        ("a + (b * c)", "a + b * c"),
+        ("(a - b) - c", "a - b - c"),
+        ("a - (b - c)", "a - (b - c)"),
+        ("(a ?? b) ?? c", "(a ?? b) ?? c"),
+        ("a ?? (b ?? c)", "a ?? b ?? c"),
+        ("(a < b) = c", "(a < b) = c"),
+        ("a = (b < c)", "a = (b < c)"),
+        ("(1..2)..3", "(1..2)..3"),
+        ("a .. -1", "a..-1"),
+        ("1.5 ..< n ?? 10", "1.5..<n ?? 10"),
+        ("(a or b) and c", "(a or b) and c"),
+        ("a or (b and c)", "a or b and c"),
+        ("not (a = b)", "not a = b"),
+        ("(not a) and b", "not a and b"),
+        ("a = (not b)", "a = (not b)"),
+        ("a and (not b)", "a and not b"),
+        ("not (not a)", "not not a"),
+        ("-(a + b)", "-(a + b)"),
+        ("(-a) * b", "-a * b"),
+        ("-(not a)", "-(not a)"),
+        ("- (- a)", "--a"),
+        ("- -1", "--1"),
+        ("- 1", "- 1"),
+        ("-(1)", "- 1"),
+        ("a*-b", "a * -b"),
+        ("(a left join b) full join c", "a left join b full join c"),
+        ("a join (b compose c)", "a join (b compose c)"),
+        ("$p+self", "$p + self"),
+        (
+            "`a b` :: `where` + type + empty?",
+            "`a b`::`where` + type + empty?",
+        ),
+    ] {
+        assert_eq!(reprinted(source), printed, "{source}");
+    }
+}
+
+/// A name, which may need quoting.
+fn name() -> impl Strategy<Value = Name> {
+    prop_oneof![
+        "[a-z_][a-z0-9_]{0,3}[?!]?",
+        Just("where".to_owned()),
+        Just("join".to_owned()),
+        Just("_".to_owned()),
+        Just("where?".to_owned()),
+        "[a-z]( [a-z]{1,2})?[`\\\\°]?",
+    ]
+    .prop_map(Name::new)
+}
+
+/// A name a parameter can have: the lexer reads only bare ones.
+fn param() -> impl Strategy<Value = Name> {
+    "[a-z][a-z0-9_]{0,3}[?!]?".prop_map(Name::new)
+}
+
+fn number() -> impl Strategy<Value = Number> {
+    let kind = prop_oneof![
+        ("0|[1-9][0-9]{0,3}", Just(NumberKind::Int(Radix::Decimal))),
+        ("0x[0-9a-f]{1,3}", Just(NumberKind::Int(Radix::Hex))),
+        ("[0-9]\\.[0-9]{1,2}", Just(NumberKind::Decimal)),
+        ("[0-9]e-?[0-9]", Just(NumberKind::Float)),
+    ];
+    (kind, any::<bool>()).prop_map(|((text, kind), negative)| Number {
+        kind,
+        negative,
+        text,
+    })
+}
+
+fn node(kind: ExprKind) -> Expr {
+    Expr {
+        kind,
+        span: Span::empty(0),
+    }
+}
+
+/// Any tree the parser could give.
+fn tree() -> impl Strategy<Value = Expr> {
+    let leaf = prop_oneof![
+        prop::collection::vec(name(), 1..3)
+            .prop_map(|segments| node(ExprKind::Path(Path { segments }))),
+        number().prop_map(|n| node(ExprKind::Number(n))),
+        param().prop_map(|p| node(ExprKind::Param(p))),
+        Just(node(ExprKind::SelfValue)),
+    ];
+    leaf.prop_recursive(8, 128, 2, |inner| {
+        prop_oneof![
+            (any::<prop::sample::Index>(), inner.clone(), inner.clone()).prop_map(
+                |(i, lhs, rhs)| node(ExprKind::Binary {
+                    op: BinaryOp::ALL[i.index(BinaryOp::ALL.len())],
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                })
+            ),
+            (any::<bool>(), inner).prop_map(|(neg, operand)| node(ExprKind::Unary {
+                op: if neg { UnaryOp::Neg } else { UnaryOp::Not },
+                operand: Box::new(operand),
+            })),
+        ]
+    })
+}
+
+proptest! {
+    #[test]
+    fn printing_then_parsing_gives_the_same_tree(e in tree()) {
+        let text = print::expr(&e);
+        let again = parse_expr(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+        prop_assert!(same(&e, &again), "{} printed as {text:?}, read as {}", sexp(&e), sexp(&again));
+    }
+
+    #[test]
+    fn printing_needs_no_parenthesis_it_leaves_out(e in tree()) {
+        // Each pair it writes is needed: without it, the tree changes.
+        let text = print::expr(&e);
+        for (open, _) in text.match_indices('(') {
+            let close = matching(&text, open);
+            let without = format!("{}{}{}", &text[..open], &text[open + 1..close], &text[close + 1..]);
+            if let Ok(other) = parse_expr(&without) {
+                prop_assert!(!same(&e, &other), "{text:?}: the pair at {open} is not needed");
+            }
+        }
+    }
+
+    #[test]
+    fn a_parsed_tree_prints_no_deeper_than_its_source(
+        source in "[a-c1 ()+*?<.=-]{0,40}|(not |and |- |\\( |\\) |a |1 |< |\\?\\? |\\* ){0,16}",
+    ) {
+        if let Ok(e) = parse_expr(&source) {
+            let text = print::expr(&e);
+            let again = parse_expr(&text).unwrap_or_else(|err| panic!("{source:?} printed as {text:?}: {err}"));
+            prop_assert!(same(&e, &again));
+            prop_assert_eq!(print::expr(&again), text);
+        }
+    }
+}
+
+/// The offset of the `)` that closes the `(` at `open`.
+fn matching(text: &str, open: usize) -> usize {
+    let mut depth = 0;
+    for (i, c) in text.char_indices().skip_while(|&(i, _)| i < open) {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return i,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    panic!("unbalanced {text:?}")
+}

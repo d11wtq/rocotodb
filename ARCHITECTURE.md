@@ -77,8 +77,9 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
-And in `rocoto-syntax`, the lexer, and the parser so far for
-expressions of names, numbers and operators, each with a fuzz target.
+And in `rocoto-syntax`, the lexer, and the parser and printer so far
+for expressions of names, numbers and operators, each with a fuzz
+target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -124,7 +125,9 @@ than it runs (Trojan Source), so a stored view reads as it runs.
 
 The parser is hand-written, with precedence climbing for operators, and
 looks a token or two ahead. One table gives every operator's level and
-grouping (§6.3), so the parser and the printer to come can't disagree.
+grouping (§6.3), so the parser and the printer can't disagree. The
+printer writes the fewest parentheses that keep a tree's shape, so its
+text is never deeper than the source the tree came from.
 A tree may be at most 256 deep (`MAX_DEPTH`,
 §6.3), and each node knows its depth as it is built, so a deep script
 fails with `syntax.too_deep` rather than overflowing the stack. Every

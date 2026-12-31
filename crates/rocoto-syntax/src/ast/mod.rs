@@ -20,8 +20,8 @@
 //!
 //! Parentheses are not nodes. They only group, and the tree's shape
 //! already says how, so `(a + b) * c` is a `Mul` whose left operand is an
-//! `Add`. A printer, to come, will write back the parentheses a tree
-//! needs, so that printing a tree and parsing the text gives the same
+//! `Add`. The printer ([`crate::print`]) writes back the parentheses a
+//! tree needs, so printing a tree and parsing the text gives the same
 //! tree.
 //!
 //! [`Span`]: rocoto_ir::Span

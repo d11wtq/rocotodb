@@ -9,21 +9,29 @@
 //!   - each node's span lies within the script, on character boundaries
 //!   - each child's span lies within its parent's
 //!   - an error's span lies within the script
+//!   - printing the tree and parsing that gives the same tree, which
+//!     prints the same text again
 //! ```
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use rocoto_syntax::ast::{Expr, ExprKind};
-use rocoto_syntax::parse_expr;
 use rocoto_syntax::parser::MAX_DEPTH;
+use rocoto_syntax::{parse_expr, print};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(source) = std::str::from_utf8(data) else {
         return;
     };
     match parse_expr(source) {
-        Ok(expr) => check(source, &expr, 1),
+        Ok(expr) => {
+            check(source, &expr, 1);
+            let text = print::expr(&expr);
+            let again = parse_expr(&text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert!(same(&expr, &again), "{source:?} printed as {text:?}");
+            assert_eq!(print::expr(&again), text);
+        }
         Err(e) => assert!(e.span.text(source).is_some(), "{e:?}"),
     }
 });
@@ -40,5 +48,25 @@ fn check(source: &str, e: &Expr, depth: usize) {
     for child in children {
         assert!(child.span.start() >= e.span.start() && child.span.end() <= e.span.end());
         check(source, child, depth + 1);
+    }
+}
+
+/// Whether `a` and `b` are the same tree, wherever each was written.
+fn same(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Unary { op, operand }, ExprKind::Unary { op: o, operand: x }) => {
+            op == o && same(operand, x)
+        }
+        (
+            ExprKind::Binary { op, lhs, rhs },
+            ExprKind::Binary {
+                op: o,
+                lhs: l,
+                rhs: r,
+            },
+        ) => op == o && same(lhs, l) && same(rhs, r),
+        (ExprKind::Unary { .. } | ExprKind::Binary { .. }, _)
+        | (_, ExprKind::Unary { .. } | ExprKind::Binary { .. }) => false,
+        (x, y) => x == y,
     }
 }

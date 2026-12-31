@@ -4,8 +4,8 @@
 //! Expressions (§6, §7.1), and how tightly their operators bind (§6.3).
 //!
 //! Every operator's precedence comes from one table, [`Prec`], which the
-//! parser reads. A printer, to come, will read it too, so the two can't
-//! disagree about how `a - b * c` groups.
+//! parser and the printer both read, so they can't disagree about how
+//! `a - b * c` groups.
 
 use rocoto_ir::{Name, Span};
 
