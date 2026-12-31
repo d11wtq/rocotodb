@@ -76,6 +76,9 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("i32[", "syntax.unexpected_token", "["),
         ("i32[1]", "syntax.unexpected_token", "["),
         ("str ?? x", "syntax.unexpected_token", "x"),
+        // The error at `x` comes first, not the one at `%` after it.
+        ("i32 x %", "syntax.unexpected_token", "x"),
+        ("i32[ %", "syntax.unexpected_character", "%"),
     ] {
         assert_eq!(refused_type(source), (code, at.into()), "{source}");
     }

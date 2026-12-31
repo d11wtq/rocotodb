@@ -65,22 +65,27 @@ impl Parser<'_> {
     fn ty_body(&mut self) -> Result<ParsedType, ParseError> {
         let mut t = self.prefix_ty()?;
         loop {
-            let (array, end) = match (self.peek(0)?, self.peek(1)?) {
-                (Some(open), Some(close))
-                    if open.kind == TokenKind::Punct(Punct::LBracket)
-                        && close.kind == TokenKind::Punct(Punct::RBracket) =>
-                {
+            let Some(next) = self.peek(0)? else {
+                return Ok(t);
+            };
+            // The token after `[` is read only after a `[`, so that an error
+            // further on is not reported before the one here.
+            let (array, end) = match next.kind {
+                TokenKind::Punct(Punct::LBracket) => match self.peek(1)? {
+                    Some(close) if close.kind == TokenKind::Punct(Punct::RBracket) => {
+                        self.bump();
+                        self.bump();
+                        (true, close.span)
+                    }
+                    _ => return Ok(t),
+                },
+                TokenKind::Punct(Punct::Question) => {
                     self.bump();
-                    self.bump();
-                    (true, close.span)
-                }
-                (Some(mark), _) if mark.kind == TokenKind::Punct(Punct::Question) => {
-                    self.bump();
-                    (false, mark.span)
+                    (false, next.span)
                 }
                 // `T??` is an option of an option: the lexer read `??`.
-                (Some(marks), _) if marks.kind == TokenKind::Punct(Punct::Coalesce) => {
-                    (false, self.split_first(marks, Punct::Question))
+                TokenKind::Punct(Punct::Coalesce) => {
+                    (false, self.split_first(next, Punct::Question))
                 }
                 _ => return Ok(t),
             };
