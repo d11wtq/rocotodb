@@ -1146,7 +1146,7 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
   leave out their label and their value (§11.1): `rollback 'tx none`,
   `rollback 'tx`, `rollback`. A value is there when the next token can
   begin an expression, so `rollback; x` and `{ commit }` have none, as
-  with Rust's `return`.
+  with Rust's `return`. (`{ commit }` is a block: see below.)
 
 The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
 Some forms are told apart by the tokens that follow:
@@ -1154,6 +1154,10 @@ Some forms are told apart by the tokens that follow:
 - `union {`, `intersect {`, `join {` and `compose {` where an operand
   begins are the n-ary forms of §7.1. A variable with one of those names
   is projected as `r#union { … }`.
+- `commit` and `rollback` where an operand begins are the forms of
+  §11.1, not names, so `{ commit }` is a block, not the tuple
+  `{ commit: commit }` (§5). A variable with one of those names is
+  written `r#commit`.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
