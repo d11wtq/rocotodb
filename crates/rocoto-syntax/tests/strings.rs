@@ -335,6 +335,20 @@ fn a_bidi_control_in_a_string_is_an_error_and_the_string_goes_on() {
 }
 
 #[test]
+fn a_bidi_control_after_a_backslash_is_still_reported() {
+    // The escape is wrong, and the control is reported in its own right.
+    assert_eq!(
+        lexed("\"\\\u{202E}\""),
+        [
+            (Ok(TokenKind::StrOpen), "\""),
+            (Err("syntax.invalid_escape"), "\\"),
+            (Err("syntax.bidi_control"), "\u{202E}"),
+            (Ok(TokenKind::StrClose), "\""),
+        ]
+    );
+}
+
+#[test]
 fn a_bidi_control_in_a_comment_or_raw_string_covers_it() {
     assert_eq!(
         lexed("x // a \u{2066}b\ny r\"\u{2069}\" z"),
