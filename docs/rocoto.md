@@ -1885,8 +1885,9 @@ there is no `void`:
 
 #### Statements
 
-A block holds statements, each ended by `;` unless it ends in a block
-(below), and may end with an expression, which is its value:
+A block holds statements, each ended by `;` unless it is an expression
+that ends in a block (below), and may end with an expression, which is
+its value:
 
 ```
 {
