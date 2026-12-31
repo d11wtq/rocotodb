@@ -6,6 +6,7 @@
 //! ```text
 //!   email   arrow::flint   empty?   `Temp (°C)`    names and paths
 //!   42   -128   0xff   12.50   1e6                 numbers
+//!   "total: #{n}"   r"C:\temp"   b"\x7f"   br"\d"   strings and bytes
 //!   $limit   self                                  a parameter, self
 //!   ( … )                                          parentheses
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
@@ -138,6 +139,18 @@ impl Parser<'_> {
             TokenKind::Punct(Punct::LBrace) if self.tuple_ahead()? => {
                 self.bump();
                 self.tuple(token.span, token)
+            }
+            TokenKind::StrOpen => {
+                self.bump();
+                self.string(token)
+            }
+            TokenKind::BytesOpen => {
+                self.bump();
+                self.bytes(token)
+            }
+            TokenKind::RawStr | TokenKind::RawBytes => {
+                self.bump();
+                self.raw(token)
             }
             TokenKind::Param => {
                 let (name, span) = self.segment(token)?;

@@ -23,5 +23,6 @@
 
 pub mod expr;
 pub mod name;
+pub mod string;
 
 pub use expr::expr;

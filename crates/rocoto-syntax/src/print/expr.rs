@@ -25,6 +25,7 @@
 use std::fmt::{self, Write};
 
 use super::name::{name, quoted};
+use super::string;
 use crate::ast::{Assoc, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -69,6 +70,8 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         // A parameter's name is always bare: the lexer reads no other.
         ExprKind::Param(param) => write!(out, "${}", param.as_str()),
         ExprKind::SelfValue => out.write_str("self"),
+        ExprKind::Str(s) => string::string(out, s),
+        ExprKind::Bytes(b) => string::bytes(out, b),
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
             if *op == UnaryOp::Not || begins_with_literal(operand) {
@@ -259,6 +262,8 @@ fn prec(e: &Expr) -> Prec {
         | ExprKind::Number(_)
         | ExprKind::Param(_)
         | ExprKind::SelfValue
+        | ExprKind::Str(_)
+        | ExprKind::Bytes(_)
         | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

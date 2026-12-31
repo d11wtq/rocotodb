@@ -24,6 +24,8 @@ fn deepest() -> Vec<String> {
         nested("s { a: ", " }"),
         nested("s { ...", " }"),
         nested("{ a: ", " }"),
+        // A string is a level, and holds the rest.
+        format!("\"#{{{}a{}}}\"", "(".repeat(n - 1), ")".repeat(n - 1)),
         // Each `(-` is two levels.
         format!("{}a{}", "(-".repeat(n / 2), ")".repeat(n / 2)),
     ]

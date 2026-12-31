@@ -114,7 +114,6 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("a left b", "syntax.unexpected_token", "left"),
         ("a + `join` b", "syntax.unexpected_token", "b"),
         ("a `join` b", "syntax.unexpected_token", "`join`"),
-        ("a + \"s\"", "syntax.unexpected_token", "\""),
         ("a + 'x", "syntax.unexpected_token", "'x"),
         ("a + 1x", "syntax.invalid_number", "1x"),
     ] {
@@ -227,6 +226,8 @@ fn tree() -> impl Strategy<Value = String> {
         "-?(0|[1-9][0-9]{0,3}|0x[0-9a-f]{1,3}|[0-9]\\.[0-9]{1,2}|[0-9]e[0-9])",
         Just("self".to_owned()),
         "[a-z]{1,3}::[a-z]{1,3}",
+        "\"[a-z #]{0,3}(\\\\[nt\\\\\"#])?\"",
+        "r\"[a-z\\\\]{0,3}\"|b\"[a-z]{0,2}(\\\\x7f)?\"|br\"\\\\d\"",
     ]
     .prop_filter("keywords are not names", |s| {
         s.split("::").all(|word| {
@@ -266,7 +267,10 @@ fn tree() -> impl Strategy<Value = String> {
             (inner.clone(), inner.clone()).prop_map(|(a, i)| format!("({a})[{i}]")),
             (inner.clone(), entries(inner.clone()), " {0,2}")
                 .prop_map(|(a, es, sp)| format!("({a}){sp}{{{sp}{es}{sp}}}")),
-            (entries(inner), "(tuple ?)?").prop_map(|(es, word)| format!("{word}{{ {es} }}")),
+            (entries(inner.clone()), "(tuple ?)?")
+                .prop_map(|(es, word)| format!("{word}{{ {es} }}")),
+            (inner, "[a-z ]{0,2}", " {0,2}")
+                .prop_map(|(a, t, sp)| format!("\"{t}#{{{sp}({a}){sp}}}{t}\"")),
         ]
     })
 }
