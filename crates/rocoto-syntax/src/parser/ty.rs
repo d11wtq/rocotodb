@@ -132,9 +132,12 @@ impl Parser<'_> {
                 })
             }
             TokenKind::Ident | TokenKind::QuotedName => {
-                let brace = self.peek(1)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::LBrace));
                 let tuple = self.is_word(first, "tuple");
-                if !brace || !(tuple || self.is_word(first, "relation")) {
+                if !(tuple || self.is_word(first, "relation")) {
+                    return self.named_ty();
+                }
+                let brace = self.peek(1)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::LBrace));
+                if !brace {
                     return self.named_ty();
                 }
                 self.bump();
