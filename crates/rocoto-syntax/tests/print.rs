@@ -82,8 +82,11 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("-(1 + 2).a", "-(1 + 2).a"),
         // A block begins a statement only where it is not in parentheses.
         ("{ (({ a; }) or b) and c }", "{ ({ a; } or b) and c }"),
-        ("{ ({ a; }) + b }", "{ ({ a; } + b) }"),
-        ("{ ({ a; }).f }", "{ ({ a; }.f) }"),
+        ("{ ({ a; }) + b }", "{ ({ a; }) + b }"),
+        ("{ (({ a; }) + b) }", "{ ({ a; }) + b }"),
+        ("{ (({ a; }) + b) * c }", "{ ({ a; } + b) * c }"),
+        ("{ ({ ({ a; }) + b; }) - c }", "{ ({ ({ a; }) + b; }) - c }"),
+        ("{ ({ a; }).f }", "{ ({ a; }).f }"),
         ("-((-1).abs())", "--1.abs()"),
         ("-((a + 1).abs())", "-(a + 1).abs()"),
         ("-((1.a)())", "-(1.a)()"),
@@ -161,6 +164,13 @@ fn printed_text_is_no_deeper_than_the_tree() {
     // it parsed, right up to the limit.
     let n = MAX_DEPTH - 1;
     let source = format!("{}a{}", "`except` { ...".repeat(n), " }".repeat(n));
+    let e = parse_expr(&source).unwrap();
+    let text = print::expr(&e);
+    let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));
+    assert!(same(&e, &again));
+    // Only the block a statement begins with is parenthesised, so the
+    // operand beside it gains no level.
+    let source = format!("{{ ({{ a; }}) + {}x }}", "- ".repeat(MAX_DEPTH - 3));
     let e = parse_expr(&source).unwrap();
     let text = print::expr(&e);
     let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));

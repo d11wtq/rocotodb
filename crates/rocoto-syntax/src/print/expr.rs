@@ -65,7 +65,7 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::SelfValue => out.write_str("self"),
         ExprKind::Str(s) => string::string(out, s),
         ExprKind::Bytes(b) => string::bytes(out, b),
-        ExprKind::Block(b) => stmt::block(out, b),
+        ExprKind::Block(b) => stmt::block_expr(out, e, b),
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
             let parenthesize = prec(operand) < op.prec();

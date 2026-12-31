@@ -17,10 +17,11 @@
 //!                   a tuple (§5)
 //! ```
 
+use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::{operand_of, path, write};
-use super::first::begins_with;
+use super::first::leading;
 use super::name::name;
 use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind};
 
@@ -93,11 +94,43 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
     }
 }
 
-/// Writes `e` where a statement begins: in parentheses if its text would
-/// begin with a block that is not all of it.
+/// Writes `e` where a statement begins. If its text would begin with a
+/// block that is not all of it, that block is written in parentheses:
+/// `({ a; }) + b`.
+///
+/// Only that block, not all of `e`: parentheses are a level (§6.3), and
+/// around all of `e` they would add one to every operand, so a tree at
+/// the limit could print as text past it.
 fn statement_expr(out: &mut impl Write, e: &Expr) -> fmt::Result {
     let is_block = |e: &Expr| matches!(e.kind, ExprKind::Block(_));
-    operand_of(out, e, !is_block(e) && begins_with(e, is_block))
+    let lead = match leading(e, is_block) {
+        Some(lead) if !std::ptr::eq(lead, e) => lead,
+        _ => return write(out, e),
+    };
+    LEAD.with(|l| l.set(lead));
+    let written = write(out, e);
+    // Taken when the block is written, but cleared here whatever happens.
+    LEAD.with(|l| l.set(std::ptr::null()));
+    written
+}
+
+thread_local! {
+    /// The block that [`statement_expr`] is to write in parentheses. It is
+    /// the first thing written, so it is taken before any statement inside
+    /// it sets another. Compared by address only, never read through.
+    static LEAD: Cell<*const Expr> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Writes the block `e`, which is `b`: in parentheses if it is the block
+/// a statement begins with.
+pub fn block_expr(out: &mut impl Write, e: &Expr, b: &Block) -> fmt::Result {
+    let lead = LEAD.with(|l| std::ptr::eq(l.replace(std::ptr::null()), e));
+    if !lead {
+        return block(out, b);
+    }
+    out.write_char('(')?;
+    block(out, b)?;
+    out.write_char(')')
 }
 
 /// Whether `e` is one name, which alone in braces is a tuple.
