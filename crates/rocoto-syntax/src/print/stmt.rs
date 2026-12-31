@@ -12,7 +12,7 @@
 //!
 //! ```text
 //!   ({ a; }) - 1    at the start of a statement, a block ends it (§10),
-//!                   so an expression that begins with one is in ( )
+//!                   so a block that begins a longer expression is in ( )
 //!   { (a) }         a block whose only content is a name: `{ a }` is
 //!                   a tuple (§5)
 //! ```
