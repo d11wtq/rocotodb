@@ -22,7 +22,7 @@
 //! token. So far the parser reads scripts of `let`, assignment and
 //! expressions ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form and blocks. It reads
-//! types too ([`parse_type`]), as in `let n: str? = …`. The
+//! types too ([`parse_type`]), as in `let n: option<i32> = …`. The
 //! [printer](mod@print) writes them back; the rest of the grammar comes
 //! next.
 

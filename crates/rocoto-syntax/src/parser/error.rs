@@ -77,8 +77,10 @@ pub enum Expected {
     Name,
     /// An entry of a brace form: a name or `...` (§7.2).
     Entry,
-    /// The start of a type (§3.3): a name or `(`.
+    /// The start of a type (§3.3): a name, `fn` or `(`.
     Type,
+    /// An argument in a type's `<…>`: a type or a number (§3.5).
+    TypeArg,
     /// This symbol.
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
@@ -134,6 +136,7 @@ impl fmt::Display for Expected {
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
             Expected::Type => f.write_str("a type"),
+            Expected::TypeArg => f.write_str("a type or a number"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),

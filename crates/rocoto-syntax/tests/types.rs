@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Types (§3.3, §3.5): names and suffixes, how far each reaches, and
-//! `let` with a type.
+//! Types (§3.3, §3.5): names and arguments, function types and
+//! suffixes, how far each reaches, and `let` with a type.
 
 mod common;
 
@@ -13,14 +13,39 @@ use rocoto_syntax::parser::{MAX_DEPTH, ParseErrorKind};
 use rocoto_syntax::{parse_expr, parse_script, parse_type, print};
 
 #[test]
-fn a_type_is_a_name() {
+fn a_type_is_a_name_with_its_arguments() {
     for (source, tree) in [
         ("i32", "i32"),
         ("app::qty", "app::qty"),
         ("`unit price`", "unit price"),
+        ("option<str>", "(option<> str)"),
+        ("decimal<12, 2>", "(decimal<> #12 #2)"),
+        ("decimal<12, SCALE>", "(decimal<> #12 SCALE)"),
+        ("a<-1, 0x1f, 1.5, 1e3>", "(a<> #-1 #0x1f #1.5 #1e3)"),
+        ("a<b<c>,>", "(a<> (b<> c))"),
+        ("option<option<i32>>", "(option<> (option<> i32))"),
+        ("a<>", "a"),
         // Contextual words are names here.
         ("tuple", "tuple"),
         ("relation::x", "relation::x"),
+    ] {
+        assert_eq!(parsed_type(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn a_function_type_s_result_reaches_as_far_as_it_can() {
+    // §3.3, as in Rust.
+    for (source, tree) in [
+        ("fn()", "(fn)"),
+        ("fn(i32, str,) -> bool", "(fn i32 str -> bool)"),
+        ("fn(i32) -> i32[]", "(fn i32 -> ([] i32))"),
+        ("fn(i32) -> i32?", "(fn i32 -> (? i32))"),
+        ("(fn(i32) -> i32)[]", "([] (fn i32 -> i32))"),
+        ("fn(i32)[]", "([] (fn i32))"),
+        ("fn() -> fn() -> a", "(fn -> (fn -> a))"),
+        ("fn(fn(a) -> b) -> c", "(fn (fn a -> b) -> c)"),
+        ("option<fn(a) -> b>", "(option<> (fn a -> b))"),
     ] {
         assert_eq!(parsed_type(source), tree, "{source}");
     }
@@ -35,6 +60,7 @@ fn suffixes_apply_left_to_right() {
         ("i32?[]", "([] (? i32))"),
         ("i32[]?", "(? ([] i32))"),
         ("i32[][]", "([] ([] i32))"),
+        ("option<i32>?", "(? (option<> i32))"),
         // The lexer reads `??` whole; after a type it is two `?`.
         ("str??", "(? (? str))"),
         ("str???", "(? (? (? str)))"),
@@ -54,14 +80,17 @@ fn a_let_may_give_its_type() {
     for (source, stmts) in [
         ("let n: i32 = 0", "(let n: i32 0)"),
         ("let n: str? = x", "(let n: (? str) x)"),
+        // `>=` after the arguments is `>` and then `=`.
+        ("let n: option<i32>= 1", "(let n: (option<> i32) 1)"),
+        ("let f: fn(i32) -> i32 = g", "(let f: (fn i32 -> i32) g)"),
         ("let a: i32[] = b; a", "(let a: ([] i32) b) (; a)"),
     ] {
         assert_eq!(script(source), stmts, "{source}");
     }
     let s = parse_script("let n: str?? = x").unwrap();
     assert_eq!(print::script(&s), "let n: str?? = x;\n");
-    // In an expression, `??` is an operator as ever.
-    assert!(parse_expr("{ let x = a ?? b; x }").is_ok());
+    // In an expression, `>=` and `??` are operators as ever.
+    assert!(parse_expr("{ let x = a >= b ?? c; x }").is_ok());
 }
 
 #[test]
@@ -76,13 +105,26 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("i32[", "syntax.unexpected_token", "["),
         ("i32[1]", "syntax.unexpected_token", "["),
         ("str ?? x", "syntax.unexpected_token", "x"),
+        ("a<", "syntax.unexpected_end", ""),
+        ("a<b c>", "syntax.unexpected_token", "c"),
+        ("a<b", "syntax.unexpected_end", ""),
+        ("a<1 + 2>", "syntax.unexpected_token", "+"),
+        ("a<- 1>", "syntax.unexpected_token", "- 1"),
+        ("a<1.abs()>", "syntax.unexpected_token", "1.abs()"),
+        ("a>", "syntax.unexpected_token", ">"),
+        ("fn", "syntax.unexpected_end", ""),
+        ("fn i32", "syntax.unexpected_token", "i32"),
+        ("fn(i32) ->", "syntax.unexpected_end", ""),
         // The error at `x` comes first, not the one at `%` after it.
         ("i32 x %", "syntax.unexpected_token", "x"),
         ("i32[ %", "syntax.unexpected_character", "%"),
     ] {
         assert_eq!(refused_type(source), (code, at.into()), "{source}");
     }
-    assert_eq!(parse_type("1").unwrap_err().to_string(), "expected a type");
+    let message = |s| parse_type(s).unwrap_err().to_string();
+    assert_eq!(message("1"), "expected a type");
+    assert_eq!(message("a<1 + 2>"), "expected `,` or `>`");
+    assert_eq!(message("a<- 1>"), "expected a type or a number");
     // `let` reads its type before its `=`.
     let (code, at) = refused("{ let x: = 1; }");
     assert_eq!((code, at.as_str()), ("syntax.unexpected_token", "="));
@@ -106,11 +148,34 @@ fn spans_run_over_the_type_without_its_parentheses() {
         panic!()
     };
     assert_eq!(inner.span.text(source), Some("str?"));
+    let source = "(fn(i32) -> (str)?)[]";
+    let t = parse_type(source).unwrap();
+    let TypeKind::Array(f) = &t.kind else {
+        panic!()
+    };
+    assert_eq!(f.span.text(source), Some("fn(i32) -> (str)?"));
+    let TypeKind::Fn {
+        result: Some(r), ..
+    } = &f.kind
+    else {
+        panic!()
+    };
+    assert_eq!(r.span.text(source), Some("(str)?"));
+    let source = "a<b>= x";
+    let mut parser = rocoto_syntax::Parser::new(source);
+    assert_eq!(parser.ty().unwrap().ty.span.text(source), Some("a<b>"));
 }
 
 #[test]
 fn nested_types_count_towards_the_depth() {
-    for (open, close) in [("(", ")"), ("", "[]"), ("", "?")] {
+    for (open, close) in [
+        ("(", ")"),
+        ("a<", ">"),
+        ("fn(", ")"),
+        ("fn() -> ", ""),
+        ("", "[]"),
+        ("", "?"),
+    ] {
         let nested = |n: usize| format!("{}x{}", open.repeat(n), close.repeat(n));
         let depth = |n| parse_type(&nested(n)).map(|_| ()).map_err(|e| e.kind);
         // Each form is a level, and the name inside is one more.
@@ -125,6 +190,14 @@ fn nested_types_count_towards_the_depth() {
             Err(ParseErrorKind::TooDeep),
             "{open}{close}"
         );
+        // A form that opens before the name finds the limit on the way in,
+        // so nothing after it is read: not even a character the lexer
+        // refuses.
+        if !open.is_empty() {
+            let deep = format!("{}x %", open.repeat(100_000));
+            let error = parse_type(&deep).map(|_| ()).map_err(|e| e.kind);
+            assert_eq!(error, Err(ParseErrorKind::TooDeep), "{open}");
+        }
     }
 }
 
@@ -154,7 +227,20 @@ fn text() -> impl Strategy<Value = String> {
     leaf.prop_recursive(5, 48, 3, |inner| {
         prop_oneof![
             (inner.clone(), " {0,2}").prop_map(|(t, sp)| format!("({sp}{t}{sp})")),
-            (inner, "\\[\\]|\\?| \\?|\\?\\?").prop_map(|(t, s)| format!("({t}){s}")),
+            (inner.clone(), "\\[\\]|\\?| \\?|\\?\\?").prop_map(|(t, s)| format!("({t}){s}")),
+            (
+                prop::collection::vec(inner.clone(), 0..3),
+                prop::option::of(inner.clone())
+            )
+                .prop_map(|(ps, r)| {
+                    let r = r.map(|r| format!(" -> ({r})")).unwrap_or_default();
+                    format!("fn({}){r}", ps.join(", "))
+                }),
+            (
+                "x[a-z]?",
+                prop::collection::vec(prop_oneof![inner, "-?[0-9]{1,2}".boxed()], 1..3)
+            )
+                .prop_map(|(n, args)| format!("{n}<{}>", args.join(","))),
         ]
     })
 }

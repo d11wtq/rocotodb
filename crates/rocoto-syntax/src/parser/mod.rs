@@ -31,6 +31,7 @@
 pub mod braces;
 pub mod error;
 pub mod expr;
+pub mod generic;
 pub mod list;
 pub mod operand;
 pub mod postfix;
@@ -91,9 +92,9 @@ pub fn parse_script(source: &str) -> Result<Script, ParseError> {
 /// use rocoto_syntax::ast::TypeKind;
 /// use rocoto_syntax::parse_type;
 ///
-/// let t = parse_type("str?[]").unwrap();
-/// let TypeKind::Array(inner) = t.kind else { panic!() };
-/// assert!(matches!(inner.kind, TypeKind::Optional(_)));
+/// let t = parse_type("fn(i32) -> str?[]").unwrap();
+/// let TypeKind::Fn { result: Some(result), .. } = t.kind else { panic!() };
+/// assert!(matches!(result.kind, TypeKind::Array(_)));
 /// ```
 pub fn parse_type(source: &str) -> Result<Type, ParseError> {
     let mut parser = Parser::new(source);

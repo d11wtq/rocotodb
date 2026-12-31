@@ -12,7 +12,7 @@ use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let,
     MethodCall, Number, NumberKind, Path, Script, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
-    Type, TypeKind, UnaryOp,
+    Type, TypeArg, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -172,6 +172,17 @@ fn types_are_written_with_the_fewest_parentheses_and_quotes() {
         ("`where`", "`where`"),
         ("a::`b?`", "a::`b?`"),
         ("tuple", "tuple"),
+        ("(fn(i32) -> i32)[]", "(fn(i32) -> i32)[]"),
+        ("(fn(i32) -> i32)?", "(fn(i32) -> i32)?"),
+        ("(fn(i32))[]", "fn(i32)[]"),
+        ("fn(i32) -> (i32[])", "fn(i32) -> i32[]"),
+        (
+            "fn((fn() -> a)) -> (fn() -> b)",
+            "fn(fn() -> a) -> fn() -> b",
+        ),
+        ("a<(fn() -> b)>", "a<fn() -> b>"),
+        ("decimal< 12 ,-2 >", "decimal<12, -2>"),
+        ("a<>", "a"),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -247,14 +258,34 @@ fn node(kind: ExprKind) -> Expr {
 /// Any type the parser could give.
 fn ty() -> impl Strategy<Value = Type> + Clone {
     let path = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
-    path.prop_map(|p| type_node(TypeKind::Named(p)))
-        .prop_recursive(6, 64, 3, |inner| {
-            (any::<bool>(), inner).prop_map(|(array, t)| {
-                type_node(match array {
+    let named = path.clone().prop_map(|path| TypeKind::Named {
+        path,
+        args: Vec::new(),
+    });
+    named
+        .prop_map(type_node)
+        .prop_recursive(6, 64, 3, move |inner| {
+            let arg = prop_oneof![
+                inner.clone().prop_map(TypeArg::Type),
+                number().prop_map(|n| TypeArg::Const(n, Span::empty(0))),
+            ];
+            prop_oneof![
+                (path.clone(), prop::collection::vec(arg, 1..3))
+                    .prop_map(|(path, args)| TypeKind::Named { path, args }),
+                (
+                    prop::collection::vec(inner.clone(), 0..3),
+                    prop::option::of(inner.clone())
+                )
+                    .prop_map(|(params, result)| TypeKind::Fn {
+                        params,
+                        result: result.map(Box::new),
+                    }),
+                (any::<bool>(), inner).prop_map(|(array, t)| match array {
                     true => TypeKind::Array(Box::new(t)),
                     false => TypeKind::Optional(Box::new(t)),
-                })
-            })
+                }),
+            ]
+            .prop_map(type_node)
         })
 }
 
