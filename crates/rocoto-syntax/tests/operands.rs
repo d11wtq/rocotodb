@@ -2,43 +2,17 @@
 // Copyright (c) 2026 The rocotodb authors
 
 //! Operands (§2, §6.3): names, numbers, parameters, `self` and
-//! parentheses, what the parser refuses, and the depth limit.
+//! parentheses, and what the parser refuses where one begins.
 
+mod common;
+
+use common::{parsed, refused, sexp};
 use proptest::prelude::*;
 use rocoto_ir::Span;
-use rocoto_syntax::ast::{Expr, ExprKind, NumberKind};
+use rocoto_syntax::ast::{ExprKind, NumberKind};
 use rocoto_syntax::lexer::Radix;
 use rocoto_syntax::parse_expr;
 use rocoto_syntax::parser::{MAX_DEPTH, ParseErrorKind};
-
-/// A tree as text that shows its structure and nothing else.
-fn sexp(e: &Expr) -> String {
-    match &e.kind {
-        ExprKind::Path(p) => p
-            .segments
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join("::"),
-        ExprKind::Number(n) => format!("{}{}", if n.negative { "-" } else { "" }, n.text),
-        ExprKind::Param(name) => format!("${}", name.as_str()),
-        ExprKind::SelfValue => "self".into(),
-    }
-}
-
-fn parsed(source: &str) -> String {
-    match parse_expr(source) {
-        Ok(e) => sexp(&e),
-        Err(e) => panic!("{source:?}: {e}"),
-    }
-}
-
-fn refused(source: &str) -> (&'static str, String) {
-    match parse_expr(source) {
-        Ok(e) => panic!("{source:?} parsed as {}", sexp(&e)),
-        Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
-    }
-}
 
 #[test]
 fn each_operand_parses_as_itself() {
@@ -121,8 +95,6 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("a b", "syntax.unexpected_token", "b"),
         ("a::", "syntax.unexpected_end", ""),
         ("a::1", "syntax.unexpected_token", "1"),
-        ("- 1", "syntax.unexpected_token", "1"),
-        ("-a", "syntax.unexpected_token", "a"),
         ("-", "syntax.unexpected_end", ""),
         ("\"s\"", "syntax.unexpected_token", "\""),
         ("'x", "syntax.unexpected_token", "'x"),

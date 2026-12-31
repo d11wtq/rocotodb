@@ -19,8 +19,8 @@
 //! ```
 //!
 //! Everything after this crate sees the IR from `rocoto-ir`, never a
-//! token. So far the parser reads operands, such as names and numbers
-//! ([`parser::operand`]); the rest of the grammar comes next.
+//! token. So far the parser reads expressions of names, numbers and
+//! operators ([`parser::expr`]); the rest of the grammar comes next.
 
 pub mod ast;
 pub mod lexer;

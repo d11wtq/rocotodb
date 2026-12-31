@@ -8,7 +8,13 @@
 //!   42   -128   0xff   12.50   1e6                 numbers
 //!   $limit   self                                  a parameter, self
 //!   ( … )                                          parentheses
+//!   -a   not a                                     prefix operators
 //! ```
+//!
+//! A prefix operator's operand is a climb at its own level (§6.3), so
+//! `-a * b` is `(-a) * b`, and `not a = b` is `not (a = b)`. `not` may
+//! begin only an operand that may bind as loosely as it does, so
+//! `a = not b` needs parentheses.
 //!
 //! Two rules of §2 are applied here, by checking that two tokens touch:
 //! a `-` directly before a literal is part of it, and a `?` or `!`
@@ -18,78 +24,113 @@ use rocoto_ir::{MAX_NAME_LEN, Name, Span};
 
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::{Parser, too_deep};
-use crate::ast::{Expr, ExprKind, Number, NumberKind, Path};
+use crate::ast::{Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
 use crate::lexer::{Keyword, LexErrorKind, Punct, Token, TokenKind};
 
 /// An expression, with what its parent needs to know about it.
 pub(super) struct Parsed {
     pub(super) expr: Expr,
+    /// Its span with any parentheses around it, for its parent's span.
+    pub(super) outer: Span,
     /// How deep its tree is (§6.3): 1 for an operand with no operands,
     /// and 1 more for each operator or pair of parentheses above that.
     pub(super) depth: usize,
 }
 
 impl Parsed {
-    /// A node made from `kind` and its children, which spans `span`.
-    pub(super) fn node(kind: ExprKind, span: Span, children: &[usize]) -> Result<Self, ParseError> {
+    /// An operand with no operands of its own.
+    fn leaf(kind: ExprKind, span: Span) -> Result<Self, ParseError> {
+        Parsed::node(kind, span, &[], span)
+    }
+
+    /// A node made from `kind`, which spans `span`, and whose children
+    /// are as deep as `children`. Too deep is an error `at` its operator.
+    pub(super) fn node(
+        kind: ExprKind,
+        span: Span,
+        children: &[usize],
+        at: Span,
+    ) -> Result<Self, ParseError> {
         let depth = 1 + children.iter().copied().max().unwrap_or(0);
-        too_deep(depth, span)?;
+        too_deep(depth, at)?;
         Ok(Parsed {
             expr: Expr { kind, span },
+            outer: span,
             depth,
         })
     }
 }
 
 impl Parser<'_> {
-    /// An expression, as far as it goes.
-    pub fn expr(&mut self) -> Result<Expr, ParseError> {
-        Ok(self.operand()?.expr)
-    }
-
-    /// An operand: anything an operator can apply to.
-    pub(super) fn operand(&mut self) -> Result<Parsed, ParseError> {
+    /// An operand: anything an operator can apply to. `min` is the level
+    /// of the operator it is for, or the loosest level if none.
+    pub(super) fn operand(&mut self, min: Prec) -> Result<Parsed, ParseError> {
         let Some(token) = self.peek(0)? else {
             return Err(self.unexpected(Expected::Operand)?);
         };
         match token.kind {
+            TokenKind::Keyword(Keyword::Not) if min > Prec::Not => Err(ParseError {
+                kind: ParseErrorKind::NotNeedsParentheses,
+                span: token.span,
+            }),
+            TokenKind::Keyword(Keyword::Not) => {
+                self.bump();
+                self.prefix(token, UnaryOp::Not)
+            }
             TokenKind::Punct(Punct::Minus) => {
                 self.bump();
                 // §2: a `-` directly before a literal is part of it.
                 match self.peek(0)? {
                     Some(n) if n.span.start() == token.span.end() => match number_kind(n) {
                         Some(kind) => self.number(n, kind, Some(token)),
-                        None => Err(self.unexpected(Expected::Operand)?),
+                        None => self.prefix(token, UnaryOp::Neg),
                     },
-                    _ => Err(self.unexpected(Expected::Operand)?),
+                    _ => self.prefix(token, UnaryOp::Neg),
                 }
             }
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(token.span)?;
-                let inner = self.operand()?;
-                self.expect(Punct::RParen)?;
+                let inner = self.climb(Prec::Or)?;
+                let close = self.expect(Punct::RParen)?;
                 self.shallower();
                 // Parentheses are no node, but count as a level (§6.3),
                 // which keeps the rule simple to state.
                 let depth = inner.depth + 1;
                 too_deep(depth, token.span)?;
-                Ok(Parsed { depth, ..inner })
+                Ok(Parsed {
+                    expr: inner.expr,
+                    outer: token.span.to(close.span),
+                    depth,
+                })
             }
             TokenKind::Ident | TokenKind::QuotedName => self.path(token),
             TokenKind::Param => {
                 self.bump();
-                Parsed::node(ExprKind::Param(self.name(token)), token.span, &[])
+                Parsed::leaf(ExprKind::Param(self.name(token)), token.span)
             }
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();
-                Parsed::node(ExprKind::SelfValue, token.span, &[])
+                Parsed::leaf(ExprKind::SelfValue, token.span)
             }
             _ => match number_kind(token) {
                 Some(kind) => self.number(token, kind, None),
                 None => Err(self.unexpected(Expected::Operand)?),
             },
         }
+    }
+
+    /// The operand of the prefix operator at `token`, which is taken.
+    fn prefix(&mut self, token: Token, op: UnaryOp) -> Result<Parsed, ParseError> {
+        self.deeper(token.span)?;
+        let operand = self.climb(op.prec())?;
+        self.shallower();
+        let span = token.span.to(operand.outer);
+        let kind = ExprKind::Unary {
+            op,
+            operand: Box::new(operand.expr),
+        };
+        Parsed::node(kind, span, &[operand.depth], token.span)
     }
 
     /// A name, or a path of names joined by `::`, starting at `first`.
@@ -106,7 +147,7 @@ impl Parser<'_> {
                 _ => return Err(self.unexpected(Expected::Name)?),
             }
         }
-        Parsed::node(ExprKind::Path(Path { segments }), span, &[])
+        Parsed::leaf(ExprKind::Path(Path { segments }), span)
     }
 
     /// The name at `token`, a name or quoted name, and its span.
@@ -154,7 +195,7 @@ impl Parser<'_> {
             negative: minus.is_some(),
             text: text.to_owned(),
         };
-        Parsed::node(ExprKind::Number(number), span, &[])
+        Parsed::leaf(ExprKind::Number(number), span)
     }
 }
 

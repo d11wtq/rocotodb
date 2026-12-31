@@ -18,10 +18,9 @@
 //!       └── Number(-1)        span 8..10
 //! ```
 //!
-//! (Operators come in the next step; so far the tree's leaves are all
-//! there is.) Parentheses are not nodes. They only group, and the tree's
-//! shape already says how, so `(a + b) * c` is a `Mul` whose left operand
-//! is an `Add`. A printer, to come, will write back the parentheses a tree
+//! Parentheses are not nodes. They only group, and the tree's shape
+//! already says how, so `(a + b) * c` is a `Mul` whose left operand is an
+//! `Add`. A printer, to come, will write back the parentheses a tree
 //! needs, so that printing a tree and parsing the text gives the same
 //! tree.
 //!
@@ -29,4 +28,4 @@
 
 pub mod expr;
 
-pub use expr::{Expr, ExprKind, Number, NumberKind, Path};
+pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
