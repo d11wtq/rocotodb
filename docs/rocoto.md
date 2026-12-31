@@ -648,8 +648,9 @@ fn largest<T: ordered>(r: relation { v: T, ... }) -> option<T> { ... }
 ```
 
 A bound says what a parameter must support: `shape`, or one or more protocols
-(§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4), so equality
-needs no bound.
+(§3.6), as in `<T: ordered + numeric>`. Every type has equality (§4) but one
+that contains a function type, so equality needs no bound, and a type
+parameter never stands for a function type.
 
 #### Generic headings
 
@@ -1011,6 +1012,13 @@ relations and in keys. Keys on floats remain a bad idea, because computed
 values rarely compare equal (`0.1 + 0.2 != 0.3`). So declaring a key that
 includes a float attribute is allowed but draws a warning. This includes a
 float inside a user type or a tuple-valued attribute.
+
+**Functions** are the one exception: two functions cannot be compared. So a
+type that contains a function type, at any depth, has no equality, as in
+`fn(i32) -> i32`, `(fn(i32) -> i32)[]` and `tuple { f: fn() }`. `=` on
+one is a type error, and it cannot be an attribute's type (§7.5) or stand
+for a generic parameter (§3.5). Rust is the same: closures do not
+implement `PartialEq`. Every other type has equality.
 
 Ordering comes from the `ordered` protocol (§3.6). An enum is ordered only if
 it derives or implements `ordered`.
@@ -1393,10 +1401,12 @@ is evaluated for each tuple of `r`.
   `sum(sp, |t| t.qty * t.price)`: where a parameter's type is a function of
   a tuple, a bare expression can be given, with the tuple's attributes in
   scope, as in the brace form (§7.2).
-- Function types such as `fn(tuple { ...S }) -> T` cannot appear in a
-  heading, because functions cannot be compared for equality (§4), nor
-  in anything stored (§10). Elsewhere they are types like any other: a
-  parameter's, a `let`'s, or an array's, as in `(fn(i32) -> i32)[]`.
+- Function types such as `fn(tuple { ...S }) -> T` have no equality
+  (§4). So a type that contains one cannot be an attribute's type, or a
+  stored value's: a relvar's, a stored variable's or a constant's. A
+  stored function can still take one as a parameter. Elsewhere they are
+  types like any other: a parameter's, a `let`'s, or an array's, as in
+  `(fn(i32) -> i32)[]`. A function's result cannot be one yet (§10).
 - `sum` and `count` of an empty relation are `0`. `avg`, `min` and `max` of
   one have no value, so they return `T?`.
 
@@ -1937,7 +1947,7 @@ its value:
   used where it is in scope.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
-- Function types cannot appear in a heading or a stored object (§7.5),
+- Function types cannot appear in a heading or a stored value (§7.5),
   so a closure is never stored. Name a stored function instead.
 - Every closure is inlined where it is called, because the engine runs
   expressions, not function values.
