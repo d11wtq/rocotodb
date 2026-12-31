@@ -16,6 +16,10 @@
 //!   where      Keyword(Where)    where      —
 //! ```
 //!
+//! A string is several tokens, because it can hold code; see
+//! [`super::string`]. A raw string is one, and its contents are
+//! [`Token::raw_contents`].
+//!
 //! Only reserved words (§2, "Keywords") are [`TokenKind::Keyword`].
 //! Contextual words, such as `key` or `join`, are special in one position
 //! only, and are names everywhere else, so they lex as
@@ -57,6 +61,27 @@ pub enum TokenKind {
     Float,
     /// An operator or punctuation, such as `..<` or `{`.
     Punct(Punct),
+    /// `"`, opening a string.
+    StrOpen,
+    /// `b"`, opening bytes.
+    BytesOpen,
+    /// Text inside a string or bytes, with no escapes in it: its value is
+    /// its text.
+    StrText,
+    /// An escape in a string, such as `\n`, and the character it gives.
+    Escape(char),
+    /// An escape in bytes, such as `\x7f`, and the byte it gives.
+    ByteEscape(u8),
+    /// `#{`, opening an interpolation in a string.
+    InterpOpen,
+    /// The `}` that closes an interpolation.
+    InterpClose,
+    /// `"`, closing a string or bytes.
+    StrClose,
+    /// A raw string, such as `r#"a "b" c"#`, whole.
+    RawStr,
+    /// Raw bytes, such as `br"\d"`, whole.
+    RawBytes,
 }
 
 impl Token {
@@ -89,6 +114,31 @@ impl Token {
         };
         self.text(source)?.get(prefix..)
     }
+
+    /// The contents of a raw string or raw bytes: the text between its
+    /// quotes. `None` for other tokens.
+    ///
+    /// ```
+    /// use rocoto_syntax::lex;
+    ///
+    /// let source = r###"r#"a "b" c"# br"\d""###;
+    /// let contents: Vec<_> = lex(source)
+    ///     .map(|t| t.unwrap().raw_contents(source).unwrap())
+    ///     .collect();
+    /// assert_eq!(contents, [r#"a "b" c"#, r"\d"]);
+    /// ```
+    pub fn raw_contents(self, source: &str) -> Option<&str> {
+        let prefix = match self.kind {
+            TokenKind::RawStr => "r",
+            TokenKind::RawBytes => "br",
+            _ => return None,
+        };
+        let text = self.text(source)?.strip_prefix(prefix)?;
+        let hashes = text.len() - text.trim_start_matches('#').len();
+        // `"` and the `#`s on each side, which are ASCII, so these
+        // slices fall on character boundaries.
+        text.get(hashes + 1..text.len().checked_sub(hashes + 1)?)
+    }
 }
 
 #[cfg(test)]
@@ -103,6 +153,7 @@ mod tests {
         };
         assert_eq!(token.text("where"), Some("where"));
         assert_eq!(token.name("where"), None);
+        assert_eq!(token.raw_contents("where"), None);
     }
 
     #[test]

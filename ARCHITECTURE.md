@@ -77,7 +77,7 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
-And in `rocoto-syntax`, the lexer, for every token but strings.
+And in `rocoto-syntax`, the lexer.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -100,6 +100,16 @@ before a literal is part of it where an operand begins (`-128`). A `?`
 or `!` directly after a name is part of the name (`empty?`, `next!`),
 while after a type `?` means `option` (`T?`). The lexer reads each byte
 once and goes on after an error, so one pass reports every bad token.
+
+Strings are where the lexer keeps state, since a string can hold code
+(`"#{expr}"`) and that code can hold strings. It keeps a stack of the
+strings and interpolations it is inside, and gives a string in pieces:
+its opening quote, runs of text, escapes with the characters they
+stand for, `#{`, the interpolation's ordinary tokens, `}`, and the
+closing quote. The parser builds the value from the pieces without
+reading an escape again. Interpolations nest at most 16 deep
+(`MAX_INTERPOLATION_DEPTH`), so the stack is bounded. Raw strings and
+raw bytes have no escapes or interpolation, so each is one token.
 
 The parser is hand-written, with precedence climbing for operators. Its
 recursion has a depth limit, so a deeply nested script fails with a

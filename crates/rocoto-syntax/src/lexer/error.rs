@@ -12,8 +12,18 @@
 //!   syntax.expected_name          `'` or `$` with no name after it, or `_`
 //!                                 alone after `'`, `$` or `r#`
 //!   syntax.invalid_number         `1__0`, `0b12`, `1e`, `5u8`
+//!   syntax.invalid_escape         `"\q"`, `"\u{D800}"`, `b"\x7"`
+//!   syntax.not_ascii              `b"é"`: bytes are ASCII
+//!   syntax.unterminated_string    a `"` that nothing closes
+//!   syntax.unterminated_interpolation
+//!                                 a `#{` that nothing closes
+//!   syntax.too_deep               interpolations nested past the limit
 //!   syntax.too_long               a script longer than spans can describe
 //! ```
+//!
+//! A string or interpolation left open is found only at the end of the
+//! script, so its error has an empty span there, and names where the
+//! string was opened ([`LexErrorKind::Unterminated`]).
 //!
 //! `r#` followed by neither a letter nor `_` is not a raw identifier at
 //! all: it lexes as the name `r`, then whatever follows, so `r#1` is `r`
@@ -23,7 +33,7 @@ use std::fmt;
 
 use rocoto_ir::Span;
 
-use super::NumberError;
+use super::{EscapeError, MAX_INTERPOLATION_DEPTH, NumberError};
 
 /// Text that is not a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +57,20 @@ pub enum LexErrorKind {
     },
     /// A malformed number.
     Number(NumberError),
+    /// A malformed escape in a string or bytes.
+    InvalidEscape(EscapeError),
+    /// A character in bytes that isn't ASCII.
+    NotAscii(char),
+    /// A string or interpolation that nothing closes.
+    Unterminated {
+        /// Where it was opened: its quote, with any prefix, or its `#{`.
+        opened: Span,
+        /// Which it is.
+        what: Unclosed,
+    },
+    /// An interpolation nested inside more than
+    /// [`MAX_INTERPOLATION_DEPTH`] others.
+    TooDeep,
     /// A script longer than [`rocoto_ir::MAX_SOURCE_LEN`].
     TooLong {
         /// Its length, in bytes.
@@ -56,6 +80,15 @@ pub enum LexErrorKind {
     },
 }
 
+/// What was left open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclosed {
+    /// A string or bytes, opened by `"`, or a raw one by `r#"`.
+    String,
+    /// An interpolation, opened by `#{`.
+    Interpolation,
+}
+
 impl LexError {
     /// The error's code (§14.3).
     pub fn code(&self) -> &'static str {
@@ -63,6 +96,13 @@ impl LexError {
             LexErrorKind::UnexpectedCharacter(_) => "syntax.unexpected_character",
             LexErrorKind::ExpectedName { .. } => "syntax.expected_name",
             LexErrorKind::Number(_) => "syntax.invalid_number",
+            LexErrorKind::InvalidEscape(_) => "syntax.invalid_escape",
+            LexErrorKind::NotAscii(_) => "syntax.not_ascii",
+            LexErrorKind::Unterminated { what, .. } => match what {
+                Unclosed::String => "syntax.unterminated_string",
+                Unclosed::Interpolation => "syntax.unterminated_interpolation",
+            },
+            LexErrorKind::TooDeep => "syntax.too_deep",
             LexErrorKind::TooLong { .. } => "syntax.too_long",
         }
     }
@@ -79,6 +119,22 @@ impl fmt::Display for LexError {
             ),
             LexErrorKind::ExpectedName { after } => write!(f, "expected a name after `{after}`"),
             LexErrorKind::Number(e) => e.fmt(f),
+            LexErrorKind::InvalidEscape(e) => e.fmt(f),
+            LexErrorKind::NotAscii(c) => write!(
+                f,
+                "`{}` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes",
+                c.escape_debug()
+            ),
+            LexErrorKind::Unterminated { opened, what } => match what {
+                Unclosed::String => write!(f, "the string opened at {opened} is never closed"),
+                Unclosed::Interpolation => {
+                    write!(f, "the `#{{` at {opened} is never closed by a `}}`")
+                }
+            },
+            LexErrorKind::TooDeep => write!(
+                f,
+                "interpolations are nested more than {MAX_INTERPOLATION_DEPTH} deep"
+            ),
             LexErrorKind::TooLong { len, max } => {
                 write!(f, "the script is {len} bytes long, past the limit of {max}")
             }
@@ -121,6 +177,37 @@ mod tests {
                 LexErrorKind::Number(NumberError::MissingDigits),
                 "syntax.invalid_number",
                 "a number needs digits after its base",
+            ),
+            (
+                LexErrorKind::InvalidEscape(EscapeError::Byte),
+                "syntax.invalid_escape",
+                "a `\\x` escape is two hex digits, as in `\\x7f`",
+            ),
+            (
+                LexErrorKind::NotAscii('é'),
+                "syntax.not_ascii",
+                "`é` is not ASCII, and bytes can hold only ASCII; write other bytes as `\\x` escapes",
+            ),
+            (
+                LexErrorKind::Unterminated {
+                    opened: Span::new(3, 4),
+                    what: Unclosed::String,
+                },
+                "syntax.unterminated_string",
+                "the string opened at 3..4 is never closed",
+            ),
+            (
+                LexErrorKind::Unterminated {
+                    opened: Span::new(3, 5),
+                    what: Unclosed::Interpolation,
+                },
+                "syntax.unterminated_interpolation",
+                "the `#{` at 3..5 is never closed by a `}`",
+            ),
+            (
+                LexErrorKind::TooDeep,
+                "syntax.too_deep",
+                "interpolations are nested more than 16 deep",
             ),
             (
                 LexErrorKind::TooLong { len: 9, max: 8 },

@@ -51,20 +51,40 @@
 //! comments. Any other character outside them is an error, so names
 //! can't hide look-alike letters, such as a Cyrillic `а` for a Latin `a`.
 //!
-//! **Not yet:** strings, raw strings and bytes (§2, "Literals"). Until
-//! they land, `"` is an unexpected character.
+//! **Strings** are the one place the lexer keeps state, because a string
+//! can hold code and that code can hold strings. It keeps a stack of
+//! where it is:
+//!
+//! ```text
+//!   "a #{ f("b #{ x }") } c"
+//!   ^ push String              in a string: text, escapes, `#{`, `"`
+//!      ^ push Interp           in code: tokens; `{` and `}` counted
+//!           ^ push String
+//!              ^ push Interp
+//!                   ^ pop: the `}` that matches `#{`
+//!                     ^ pop: `"`
+//!                       ^ pop
+//!                         ^ pop
+//! ```
+//!
+//! See [`string`] for the pieces a string is given in. Interpolations
+//! nest at most [`MAX_INTERPOLATION_DEPTH`] deep, so hostile input can't
+//! grow the stack without bound.
 
 pub mod error;
 pub mod ident;
 pub mod keyword;
 pub mod number;
 pub mod punct;
+pub mod raw;
+pub mod string;
 pub mod token;
 
-pub use error::{LexError, LexErrorKind};
+pub use error::{LexError, LexErrorKind, Unclosed};
 pub use keyword::Keyword;
 pub use number::{NumberError, Radix};
 pub use punct::Punct;
+pub use string::EscapeError;
 pub use token::{Token, TokenKind};
 
 use rocoto_ir::{MAX_SOURCE_LEN, Span};
@@ -91,14 +111,29 @@ pub fn lex(source: &str) -> Lexer<'_> {
     Lexer::new(source)
 }
 
+/// How deeply interpolations may nest: `"#{"#{x}"}"` is two deep.
+pub const MAX_INTERPOLATION_DEPTH: usize = 16;
+
 /// An iterator over the tokens of a script. See [`lex`].
 pub struct Lexer<'s> {
     source: &'s str,
     /// The offset of the next byte to read.
     pos: usize,
+    /// Where the lexer is: in code if empty, else in the innermost
+    /// string or interpolation, which is last.
+    modes: Vec<Mode>,
     /// Set if the script is too long to lex: the only item is then an
     /// error.
     too_long: Option<(usize, usize)>,
+}
+
+/// What the lexer is inside.
+#[derive(Debug)]
+enum Mode {
+    /// A string, or bytes, opened at `open`.
+    Str { open: Span, bytes: bool },
+    /// An interpolation opened at `open`, with `braces` `{`s open in it.
+    Interp { open: Span, braces: usize },
 }
 
 /// What a scanner found from a token's first byte: a token's kind, or an
@@ -121,6 +156,7 @@ impl<'s> Lexer<'s> {
         Lexer {
             source,
             pos: 0,
+            modes: Vec::new(),
             too_long: (source.len() > max).then_some((source.len(), max)),
         }
     }
@@ -148,10 +184,16 @@ impl<'s> Lexer<'s> {
     /// Scans the token that starts at `start`, whose first byte is `first`.
     fn token_at(&self, start: usize, first: u8) -> Scanned {
         let source = self.source;
+        let next = source.as_bytes().get(start + 1);
         match first {
-            b'r' if source.as_bytes().get(start + 1) == Some(&b'#') => {
-                ident::raw(source, start).unwrap_or_else(|| ident::word(source, start))
+            b'"' => (Ok(TokenKind::StrOpen), start + 1),
+            b'b' if next == Some(&b'"') => (Ok(TokenKind::BytesOpen), start + 2),
+            b'b' if next == Some(&b'r') => {
+                raw::scan(source, start, 2, true).unwrap_or_else(|| ident::word(source, start))
             }
+            b'r' if matches!(next, Some(b'"' | b'#')) => raw::scan(source, start, 1, false)
+                .or_else(|| ident::raw(source, start))
+                .unwrap_or_else(|| ident::word(source, start)),
             b if ident::is_start(b) => ident::word(source, start),
             b'0'..=b'9' => number::scan(source, start),
             b'\'' => ident::label(source, start),
@@ -183,15 +225,86 @@ impl Iterator for Lexer<'_> {
                 span: Span::empty(0),
             }));
         }
-        self.skip_trivia();
+        let in_string = match self.modes.last() {
+            Some(&Mode::Str { bytes, .. }) => Some(bytes),
+            _ => None,
+        };
+        if in_string.is_none() {
+            self.skip_trivia();
+        }
         let start = self.pos;
-        let &first = self.source.as_bytes().get(start)?;
-        let (kind, end) = self.token_at(start, first);
+        let Some(&first) = self.source.as_bytes().get(start) else {
+            return self.unterminated().map(Err);
+        };
+        let (kind, end) = match in_string {
+            Some(bytes) => string::piece(self.source, start, bytes),
+            None => self.token_at(start, first),
+        };
         self.pos = end;
         let span = Span::new(start, end);
-        Some(match kind {
+        Some(match kind.and_then(|kind| self.step(kind, span)) {
             Ok(kind) => Ok(Token { kind, span }),
             Err(kind) => Err(LexError { kind, span }),
+        })
+    }
+}
+
+impl Lexer<'_> {
+    /// Moves between modes for the token `kind` at `span`, and gives the
+    /// kind it really is: the `}` that closes an interpolation is not an
+    /// ordinary brace. A `#{` past the depth limit is an error, and the
+    /// string goes on as if it were text.
+    fn step(&mut self, kind: TokenKind, span: Span) -> Result<TokenKind, LexErrorKind> {
+        let full = kind == TokenKind::InterpOpen && {
+            let open = self
+                .modes
+                .iter()
+                .filter(|m| matches!(m, Mode::Interp { .. }));
+            open.count() == MAX_INTERPOLATION_DEPTH
+        };
+        let braces = match self.modes.last_mut() {
+            Some(Mode::Interp { braces, .. }) => Some(braces),
+            _ => None,
+        };
+        match (kind, braces) {
+            (TokenKind::StrOpen | TokenKind::BytesOpen, _) => {
+                let bytes = kind == TokenKind::BytesOpen;
+                self.modes.push(Mode::Str { open: span, bytes });
+            }
+            (TokenKind::StrClose, _) => {
+                self.modes.pop();
+            }
+            (TokenKind::InterpOpen, _) if full => return Err(LexErrorKind::TooDeep),
+            (TokenKind::InterpOpen, _) => {
+                self.modes.push(Mode::Interp {
+                    open: span,
+                    braces: 0,
+                });
+            }
+            (TokenKind::Punct(Punct::LBrace), Some(braces)) => *braces += 1,
+            (TokenKind::Punct(Punct::RBrace), Some(0)) => {
+                self.modes.pop();
+                return Ok(TokenKind::InterpClose);
+            }
+            (TokenKind::Punct(Punct::RBrace), Some(braces)) => *braces -= 1,
+            _ => {}
+        }
+        Ok(kind)
+    }
+
+    /// At the end of the script, the error for the innermost string or
+    /// interpolation still open, if one is. Its span is empty, at the
+    /// end, and it names where the string or interpolation was opened.
+    /// Everything left open is then closed, so it is the last item.
+    fn unterminated(&mut self) -> Option<LexError> {
+        let (opened, what) = match *self.modes.last()? {
+            Mode::Str { open, .. } => (open, Unclosed::String),
+            Mode::Interp { open, .. } => (open, Unclosed::Interpolation),
+        };
+        self.modes.clear();
+        Some(LexError {
+            kind: LexErrorKind::Unterminated { opened, what },
+            span: Span::empty(self.source.len()),
         })
     }
 }
