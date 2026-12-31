@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Types (§3.3, §3.5): names and arguments, function types and
+//! Types (§3.3–§3.5): names and arguments, headings, function types and
 //! suffixes, how far each reaches, and `let` with a type.
 
 mod common;
 
 use common::{parsed_type, refused, refused_type, script};
 use proptest::prelude::*;
-use rocoto_syntax::ast::{StmtKind, Type, TypeKind};
+use rocoto_syntax::ast::{HeadingEntry, StmtKind, Type, TypeKind};
 use rocoto_syntax::parser::{MAX_DEPTH, ParseErrorKind};
 use rocoto_syntax::{parse_expr, parse_script, parse_type, print};
 
@@ -31,6 +31,39 @@ fn a_type_is_a_name_with_its_arguments() {
     ] {
         assert_eq!(parsed_type(source), tree, "{source}");
     }
+}
+
+#[test]
+fn a_heading_lists_attributes_and_spreads() {
+    for (source, tree) in [
+        ("tuple {}", "(tuple)"),
+        ("relation {}", "(relation)"),
+        ("tuple { a: i32, b: str, }", "(tuple a: i32 b: str)"),
+        ("tuple { ready?: bool }", "(tuple ready?: bool)"),
+        (
+            "relation { ...shipment, at: timestamp }",
+            "(relation ...shipment at: timestamp)",
+        ),
+        (
+            "tuple { ...app::s except { a, b } }",
+            "(tuple ...app::s except a b)",
+        ),
+        ("relation { sno: sno, ... }", "(relation sno: sno ...)"),
+        ("tuple { ... except { a } }", "(tuple ... except a)"),
+        // A shape named `except`, then its except list.
+        (
+            "tuple { ...except except { a } }",
+            "(tuple ...except except a)",
+        ),
+        ("tuple { ...except }", "(tuple ...except)"),
+        ("tuple { t: tuple { u: i32 } }", "(tuple t: (tuple u: i32))"),
+        ("tuple { a: i32 }[]", "([] (tuple a: i32))"),
+    ] {
+        assert_eq!(parsed_type(source), tree, "{source}");
+    }
+    // A quoted `tuple` is a name, and no `{` can follow a type.
+    let refusal = refused_type("`tuple` { a: i32 }");
+    assert_eq!(refusal, ("syntax.unexpected_token", "{".into()));
 }
 
 #[test]
@@ -115,6 +148,19 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("fn", "syntax.unexpected_end", ""),
         ("fn i32", "syntax.unexpected_token", "i32"),
         ("fn(i32) ->", "syntax.unexpected_end", ""),
+        ("tuple { a }", "syntax.unexpected_token", "}"),
+        ("tuple { a: }", "syntax.unexpected_token", "}"),
+        ("tuple { a: i32 b: i32 }", "syntax.unexpected_token", "b"),
+        ("tuple { 1: i32 }", "syntax.unexpected_token", "1"),
+        ("tuple { ...1 }", "syntax.unexpected_token", "1"),
+        // The error at `1` comes first, not the one at `%` after it.
+        ("tuple { ...1 % }", "syntax.unexpected_token", "1"),
+        ("tuple { ...a 1 % }", "syntax.unexpected_token", "1"),
+        (
+            "tuple { ...a except { 1 } }",
+            "syntax.unexpected_token",
+            "1",
+        ),
         // The error at `x` comes first, not the one at `%` after it.
         ("i32 x %", "syntax.unexpected_token", "x"),
         ("i32[ %", "syntax.unexpected_character", "%"),
@@ -161,6 +207,19 @@ fn spans_run_over_the_type_without_its_parentheses() {
         panic!()
     };
     assert_eq!(r.span.text(source), Some("(str)?"));
+    let source = "tuple { ...a::b except { c }, ... , ...d }";
+    let TypeKind::Tuple(h) = parse_type(source).unwrap().kind else {
+        panic!()
+    };
+    let spans: Vec<_> = h
+        .entries
+        .iter()
+        .map(|e| match e {
+            HeadingEntry::Spread(s) => s.span.text(source).unwrap(),
+            HeadingEntry::Attr { .. } => panic!(),
+        })
+        .collect();
+    assert_eq!(spans, ["...a::b except { c }", "...", "...d"]);
     let source = "a<b>= x";
     let mut parser = rocoto_syntax::Parser::new(source);
     assert_eq!(parser.ty().unwrap().ty.span.text(source), Some("a<b>"));
@@ -173,6 +232,7 @@ fn nested_types_count_towards_the_depth() {
         ("a<", ">"),
         ("fn(", ")"),
         ("fn() -> ", ""),
+        ("tuple { a: ", " }"),
         ("", "[]"),
         ("", "?"),
     ] {
@@ -238,9 +298,21 @@ fn text() -> impl Strategy<Value = String> {
                 }),
             (
                 "x[a-z]?",
-                prop::collection::vec(prop_oneof![inner, "-?[0-9]{1,2}".boxed()], 1..3)
+                prop::collection::vec(prop_oneof![inner.clone(), "-?[0-9]{1,2}".boxed()], 1..3)
             )
                 .prop_map(|(n, args)| format!("{n}<{}>", args.join(","))),
+            (
+                "tuple|relation",
+                prop::collection::vec(
+                    prop_oneof![
+                        inner.prop_map(|t| format!("a: {t}")),
+                        Just("...s except { b }".to_owned()),
+                        Just("...".to_owned()),
+                    ],
+                    0..3
+                )
+            )
+                .prop_map(|(word, es)| format!("{word} {{ {} }}", es.join(", "))),
         ]
     })
 }

@@ -65,6 +65,7 @@ fn the_deepest_types_parse_and_print_on_a_small_stack() {
                 nested("a<", ">"),
                 nested("fn(", ")"),
                 nested("fn() -> ", ""),
+                nested("tuple { a: ", " }"),
                 nested("", "[]"),
                 nested("", "?"),
                 // Each level is three: the array, the parentheses and the

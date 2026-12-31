@@ -5,7 +5,9 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind};
+use rocoto_syntax::ast::{
+    Entry, Expr, ExprKind, HeadingEntry, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
+};
 use rocoto_syntax::{parse_expr, parse_script, parse_type};
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
@@ -148,11 +150,30 @@ pub(crate) fn refused_script(source: &str) -> (&'static str, String) {
 }
 
 /// A type as an S-expression: `a::b`, `(option<> str)`, `(decimal<> #12)`,
-/// `(fn i32 -> str)`, `([] i32)`, `(? i32)`.
+/// `(tuple a: i32 ...s)`, `(fn i32 -> str)`, `([] i32)`, `(? i32)`.
 pub(crate) fn ty(t: &Type) -> String {
     let path = |p: &rocoto_syntax::ast::Path| {
         let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
         names.join("::")
+    };
+    let heading = |word: &str, h: &rocoto_syntax::ast::Heading| {
+        let mut out = format!("({word}");
+        for e in &h.entries {
+            match e {
+                HeadingEntry::Attr { name, ty: t } => {
+                    out += &format!(" {}: {}", name.name.as_str(), ty(t));
+                }
+                HeadingEntry::Spread(s) => {
+                    out += " ...";
+                    out += &s.shape.as_ref().map(path).unwrap_or_default();
+                    let except: Vec<_> = s.except.iter().map(|n| n.name.as_str()).collect();
+                    if !except.is_empty() {
+                        out += &format!(" except {}", except.join(" "));
+                    }
+                }
+            }
+        }
+        out + ")"
     };
     match &t.kind {
         TypeKind::Named { path: p, args } if args.is_empty() => path(p),
@@ -169,6 +190,8 @@ pub(crate) fn ty(t: &Type) -> String {
             }
             out + ")"
         }
+        TypeKind::Tuple(h) => heading("tuple", h),
+        TypeKind::Relation(h) => heading("relation", h),
         TypeKind::Fn { params, result } => {
             let mut out = "(fn".to_owned();
             for p in params {

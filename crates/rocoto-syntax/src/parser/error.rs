@@ -77,7 +77,8 @@ pub enum Expected {
     Name,
     /// An entry of a brace form: a name or `...` (§7.2).
     Entry,
-    /// The start of a type (§3.3): a name, `fn` or `(`.
+    /// The start of a type (§3.3): a name, `fn`, `(`, `tuple {` or
+    /// `relation {`.
     Type,
     /// An argument in a type's `<…>`: a type or a number (§3.5).
     TypeArg,

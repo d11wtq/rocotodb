@@ -88,6 +88,8 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("s { ...not a }", "syntax.unexpected_token", "not"),
         ("s { ... except {", "syntax.unexpected_end", ""),
         ("s { ... except { 1 } }", "syntax.unexpected_token", "1"),
+        // The error at `1` comes first, not the one at `%` after it.
+        ("s { ...a 1 % }", "syntax.unexpected_token", "1"),
         (
             "s { ... except { a } except { b } }",
             "syntax.unexpected_token",
