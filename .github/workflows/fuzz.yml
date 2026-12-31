@@ -9,8 +9,9 @@
 #
 # Each target's corpus, the inputs that reached new code, is kept in the
 # Actions cache from one night to the next, so each run starts where the
-# last one stopped. A find fails the job and is uploaded as an artifact:
-# it then becomes a regression test in the crate it broke.
+# last one stopped, even if the last one found something. A find fails
+# the job and is uploaded as an artifact: it then becomes a regression
+# test in the crate it broke.
 #
 # CI's `fuzz-check` job (ci.yml) keeps the targets compiling on every PR,
 # so this workflow only fails for what fuzzing finds.
@@ -83,19 +84,28 @@ jobs:
       # panic, an overflow (debug assertions are on), or a hang, which
       # `-timeout` turns into a find. A target that reaches `unsafe` code
       # should drop `--sanitizer none`, for AddressSanitizer.
-      - run: >
+      - id: fuzz
+        run: >
           cargo fuzz run --sanitizer none "${{ matrix.target }}" --
           -max_total_time=900 -timeout=10
-      - if: failure()
+      - if: failure() && steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-${{ matrix.target }}-${{ github.run_id }}
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
       # The corpus, cut down to the inputs that cover something no other
-      # input does, so it doesn't grow without end.
-      - run: cargo fuzz cmin --sanitizer none "${{ matrix.target }}"
-      - uses: actions/cache/save@v6
+      # input does, so it doesn't grow without end, then saved. Both run
+      # after a find too, so the night's corpus isn't lost to it; the job
+      # still fails. A find is in `artifacts/`, not the corpus, so `cmin`
+      # doesn't trip on it.
+      - id: cmin
+        if: >
+          !cancelled() &&
+          (steps.fuzz.outcome == 'success' || steps.fuzz.outcome == 'failure')
+        run: cargo fuzz cmin --sanitizer none "${{ matrix.target }}"
+      - if: "!cancelled() && steps.cmin.outcome == 'success'"
+        uses: actions/cache/save@v6
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
