@@ -1393,9 +1393,10 @@ is evaluated for each tuple of `r`.
   `sum(sp, |t| t.qty * t.price)`: where a parameter's type is a function of
   a tuple, a bare expression can be given, with the tuple's attributes in
   scope, as in the brace form (§7.2).
-- Function types such as `fn(tuple { ...S }) -> T` are allowed only as
-  parameter types. They cannot appear in a heading, because functions
-  cannot be compared for equality (§4).
+- Function types such as `fn(tuple { ...S }) -> T` cannot appear in a
+  heading, because functions cannot be compared for equality (§4), nor
+  in anything stored (§10). Elsewhere they are types like any other: a
+  parameter's, a `let`'s, or an array's, as in `(fn(i32) -> i32)[]`.
 - `sum` and `count` of an empty relation are `0`. `avg`, `min` and `max` of
   one have no value, so they return `T?`.
 
@@ -1936,8 +1937,8 @@ its value:
   used where it is in scope.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
-- Function types cannot appear in a heading (§7.5), so a closure is never
-  stored. Name a stored function instead.
+- Function types cannot appear in a heading or a stored object (§7.5),
+  so a closure is never stored. Name a stored function instead.
 - Every closure is inlined where it is called, because the engine runs
   expressions, not function values.
 - **Deferred:** returning a closure from a function. Its body could depend
