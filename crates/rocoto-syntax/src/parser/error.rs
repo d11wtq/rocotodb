@@ -8,8 +8,9 @@
 //! and keeps the lexer's code. The parser's own:
 //!
 //! ```text
-//!   syntax.unexpected_token     `(a b)`, `a::1`
-//!   syntax.unexpected_end       `(a`, `a::`
+//!   syntax.unexpected_token     `a + )`, `a b`, `a = not b`
+//!   syntax.unexpected_end       `a +`, `(a`
+//!   syntax.chained_operator     `a < b < c`, `1..2..3`: these do not chain (§6.3)
 //!   syntax.too_deep             nested past MAX_DEPTH (§6.3)
 //! ```
 //!
@@ -22,6 +23,7 @@ use std::fmt;
 use rocoto_ir::Span;
 
 use super::MAX_DEPTH;
+use crate::ast::{BinaryOp, Prec};
 use crate::lexer::{LexError, LexErrorKind, Punct};
 
 /// Tokens the grammar doesn't allow where they are.
@@ -48,6 +50,17 @@ pub enum ParseErrorKind {
         /// What was expected.
         expected: Expected,
     },
+    /// `not` as the operand of an operator that binds more tightly than
+    /// it, as in `a = not b`, which would read as `a = (not b)` but
+    /// looks like `not (a = b)`.
+    NotNeedsParentheses,
+    /// Two operators of a level that does not chain, such as `a < b < c`.
+    Chained {
+        /// The first.
+        first: BinaryOp,
+        /// The second, where the error is.
+        then: BinaryOp,
+    },
     /// Nesting deeper than [`MAX_DEPTH`].
     TooDeep,
 }
@@ -55,7 +68,7 @@ pub enum ParseErrorKind {
 /// What the parser expected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expected {
-    /// The start of an operand: a name, a literal or `(`.
+    /// The start of an operand: a name, a literal, `(`, `-` or `not`.
     Operand,
     /// A name, such as after `::`.
     Name,
@@ -83,8 +96,11 @@ impl ParseError {
                 span: self.span,
             }
             .code(),
-            ParseErrorKind::UnexpectedToken { .. } => "syntax.unexpected_token",
+            ParseErrorKind::UnexpectedToken { .. } | ParseErrorKind::NotNeedsParentheses => {
+                "syntax.unexpected_token"
+            }
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
+            ParseErrorKind::Chained { .. } => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
         }
     }
@@ -113,6 +129,18 @@ impl fmt::Display for ParseError {
             ParseErrorKind::UnexpectedEnd { expected } => {
                 write!(f, "expected {expected}, but the script ends")
             }
+            ParseErrorKind::NotNeedsParentheses => {
+                f.write_str("`not` binds more loosely than the operator before it; write `(not …)`")
+            }
+            ParseErrorKind::Chained { first, .. } if first.prec() == Prec::Range => {
+                f.write_str("a range has two ends, so ranges do not chain")
+            }
+            ParseErrorKind::Chained { first, then } => write!(
+                f,
+                "`{}` and `{}` do not chain; join the two with `and`, or add parentheses",
+                first.as_str(),
+                then.as_str()
+            ),
             ParseErrorKind::TooDeep => {
                 write!(f, "the expression is nested more than {MAX_DEPTH} deep")
             }
@@ -161,6 +189,27 @@ mod tests {
                 },
                 "syntax.unexpected_token",
                 "expected the end of the script",
+            ),
+            (
+                ParseErrorKind::NotNeedsParentheses,
+                "syntax.unexpected_token",
+                "`not` binds more loosely than the operator before it; write `(not …)`",
+            ),
+            (
+                ParseErrorKind::Chained {
+                    first: BinaryOp::Lt,
+                    then: BinaryOp::Le,
+                },
+                "syntax.chained_operator",
+                "`<` and `<=` do not chain; join the two with `and`, or add parentheses",
+            ),
+            (
+                ParseErrorKind::Chained {
+                    first: BinaryOp::Range,
+                    then: BinaryOp::RangeExclusive,
+                },
+                "syntax.chained_operator",
+                "a range has two ends, so ranges do not chain",
             ),
             (
                 ParseErrorKind::TooDeep,

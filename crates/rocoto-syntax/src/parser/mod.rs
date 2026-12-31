@@ -4,8 +4,10 @@
 //! The parser: tokens in, an AST out.
 //!
 //! It reads the tokens once, left to right, looking a token or two
-//! ahead, and builds the tree as it goes. So far it parses operands
-//! ([`operand`]); operators come next.
+//! ahead, and builds the tree as it goes. Expressions are parsed by
+//! *precedence climbing* ([`expr`]): one function per operand
+//! ([`operand`]), one loop per chain of operators, and the table of §6.3
+//! to say where a chain ends.
 //!
 //! ```text
 //!   tokens ──► Parser ──► Expr
@@ -18,13 +20,16 @@
 //! refuses a tree deeper than [`MAX_DEPTH`] with `syntax.too_deep`
 //! (§6.3), and every later pass may recurse without its own check.
 //!
-//! Each node knows its depth as it is built. The parser also counts how
-//! deeply it has recursed, since it recurses before it builds:
-//! `((((a))))` is parsed from the inside out. Each level of recursion is
-//! a level of the tree it will build, so that count stops a deep script
-//! early, and never refuses a tree the limit allows.
+//! It is the tree's depth that is limited, not the parser's: a chain
+//! such as `a + a + a` deepens the tree without recursing. Each node
+//! knows its depth as it is built. The parser also counts how deeply it
+//! has recursed, since it recurses before it builds: `((((a))))`,
+//! `- - - a` and `a ?? a ?? a` are each parsed from the inside out. Each
+//! level of recursion is a level of the tree it will build, so that count
+//! stops a deep script early, and never refuses a tree the limit allows.
 
 pub mod error;
+pub mod expr;
 pub mod operand;
 
 use std::collections::VecDeque;
@@ -45,13 +50,13 @@ pub const MAX_DEPTH: usize = 256;
 /// Parses `source` as one expression.
 ///
 /// ```
-/// use rocoto_syntax::ast::ExprKind;
+/// use rocoto_syntax::ast::{BinaryOp, ExprKind};
 /// use rocoto_syntax::parse_expr;
 ///
-/// let e = parse_expr("(arrow::flint)").unwrap();
-/// let ExprKind::Path(path) = e.kind else { panic!() };
-/// let names: Vec<_> = path.segments.iter().map(|n| n.as_str()).collect();
-/// assert_eq!(names, ["arrow", "flint"]);
+/// let e = parse_expr("a + b * c").unwrap();
+/// let ExprKind::Binary { op, rhs, .. } = e.kind else { panic!() };
+/// assert_eq!(op, BinaryOp::Add);
+/// assert!(matches!(rhs.kind, ExprKind::Binary { op: BinaryOp::Mul, .. }));
 /// ```
 pub fn parse_expr(source: &str) -> Result<Expr, ParseError> {
     let mut parser = Parser::new(source);

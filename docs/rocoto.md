@@ -1153,12 +1153,16 @@ tightest to loosest:
 - So `^` binds more tightly than `=`, and an exclusive or of two
   comparisons needs parentheses: `(a > 1) ^ (b > 1)`. Without them,
   `a > 1 ^ b > 1` chains two comparisons, which is an error.
-- Comparisons do not chain: `a < b < c` is an error, not
-  `(a < b) < c`. Write `a < b and b < c`. A range includes its start,
+- Comparisons do not chain: `a < b < c` is an error
+  (`syntax.chained_operator`), not `(a < b) < c`. Write `a < b and b < c`. A range includes its start,
   so `(a..<c).contains(b)` is `a <= b and b < c`.
 - `not` binds more loosely than comparisons, as in SQL and Python, so
   `not a = b` is `not (a = b)`, and `not x is some(_)` is
   `not (x is some(_))`.
+- So `not` begins only an operand that may bind as loosely as it: a whole
+  expression, or an operand of `and`, `or` or `not`. `a = not b` is an
+  error, though it could only mean `a = (not b)`, because it looks like
+  `not (a = b)`. Write the parentheses.
 - `??` binds more tightly than `..`, so `1..limit ?? 10` is
   `1..(limit ?? 10)`, and more loosely than arithmetic, so
   `a ?? 0 + 1` is `a ?? (0 + 1)`, as in Swift and C#.

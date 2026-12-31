@@ -77,9 +77,8 @@ store, with its format version and last commit, and transactions that
 buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
-And in `rocoto-syntax`, the lexer, and the start of the parser, which
-so far reads operands such as names and numbers, each with a fuzz
-target.
+And in `rocoto-syntax`, the lexer, and the parser so far for
+expressions of names, numbers and operators, each with a fuzz target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -124,11 +123,15 @@ strings refuse the bidi controls, which could make code display other
 than it runs (Trojan Source), so a stored view reads as it runs.
 
 The parser is hand-written, with precedence climbing for operators, and
-looks a token or two ahead. A tree may be at most 256 deep (`MAX_DEPTH`,
+looks a token or two ahead. One table gives every operator's level and
+grouping (§6.3), so the parser and the printer to come can't disagree.
+A tree may be at most 256 deep (`MAX_DEPTH`,
 §6.3), and each node knows its depth as it is built, so a deep script
 fails with `syntax.too_deep` rather than overflowing the stack. Every
 later pass may then recurse on the tree without a check of its own. The
-parser also counts its own recursion, only to stop a deep script early.
+limit is on the tree, not on the parser's recursion, because `a + a + a`
+deepens the tree without recursing. The parser counts its recursion
+too, only to stop a deep script early.
 
 Types nest too, through tuple and relation attributes, and the IR
 recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
