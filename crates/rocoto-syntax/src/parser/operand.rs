@@ -9,6 +9,7 @@
 //!   "total: #{n}"   r"C:\temp"   b"\x7f"   br"\d"   strings and bytes
 //!   $limit   self                                  a parameter, self
 //!   ( … )                                          parentheses
+//!   { let x = 1; x + 1 }                           a block (§10)
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
 //!   -a   not a                                     prefix operators
 //! ```
@@ -134,11 +135,14 @@ impl Parser<'_> {
                 }
                 self.path(token)
             }
-            // A `{` that begins no tuple begins a block, which comes with
-            // statements.
-            TokenKind::Punct(Punct::LBrace) if self.tuple_ahead()? => {
+            // A `{` that begins no tuple begins a block (§5).
+            TokenKind::Punct(Punct::LBrace) => {
+                let tuple = self.tuple_ahead()?;
                 self.bump();
-                self.tuple(token.span, token)
+                match tuple {
+                    true => self.tuple(token.span, token),
+                    false => self.block(token),
+                }
             }
             TokenKind::StrOpen => {
                 self.bump();

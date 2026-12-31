@@ -10,8 +10,8 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    BinaryOp, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, MethodCall, Number,
-    NumberKind, Path, Spread, Str, StrPart, Tuple, UnaryOp,
+    BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let, MethodCall,
+    Number, NumberKind, Path, Spread, Stmt, StmtKind, Str, StrPart, Tuple, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -76,6 +76,13 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("-(0x7f(a))", "- 0x7f(a)"),
         ("-(1.abs().b[0])", "- 1.abs().b[0]"),
         ("-((1).abs())", "- 1.abs()"),
+        // A literal inside parentheses is apart from the `-`.
+        ("-(1 + 2)", "-(1 + 2)"),
+        ("-(1 + 2).a", "-(1 + 2).a"),
+        // A block begins a statement only where it is not in parentheses.
+        ("{ (({ a; }) or b) and c }", "{ ({ a; } or b) and c }"),
+        ("{ ({ a; }) + b }", "{ ({ a; } + b) }"),
+        ("{ ({ a; }).f }", "{ ({ a; }.f) }"),
         ("-((-1).abs())", "--1.abs()"),
         ("-((a + 1).abs())", "-(a + 1).abs()"),
         ("-((1.a)())", "-(1.a)()"),
@@ -208,7 +215,7 @@ fn node(kind: ExprKind) -> Expr {
 }
 
 /// Any tree the parser could give.
-fn tree() -> impl Strategy<Value = Expr> {
+fn tree() -> impl Strategy<Value = Expr> + Clone {
     let leaf = prop_oneof![
         prop::collection::vec(name(), 1..3)
             .prop_map(|segments| node(ExprKind::Path(Path { segments }))),
@@ -266,14 +273,45 @@ fn tree() -> impl Strategy<Value = Expr> {
             prop::collection::vec(
                 prop_oneof![
                     text().prop_map(StrPart::Text),
-                    inner.prop_map(StrPart::Interp)
+                    inner.clone().prop_map(StrPart::Interp)
                 ],
                 0..4
             )
             .prop_map(|parts| node(ExprKind::Str(Str {
                 parts: one_form(parts)
             }))),
+            (
+                prop::collection::vec(stmt(inner.clone()), 0..3),
+                prop::option::of(inner.clone()),
+                inner
+            )
+                .prop_map(|(stmts, value, or)| {
+                    // Never empty: `{}` is a tuple.
+                    let value = match (&stmts[..], value) {
+                        ([], None) => Some(or),
+                        (_, value) => value,
+                    };
+                    node(ExprKind::Block(Block {
+                        stmts,
+                        value: value.map(Box::new),
+                    }))
+                }),
         ]
+    })
+}
+
+/// A statement, with expressions from `e`.
+fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
+    prop_oneof![
+        (name(), e.clone()).prop_map(|(n, value)| StmtKind::Let(Let {
+            name: ident(n),
+            value
+        })),
+        e.prop_map(StmtKind::Expr),
+    ]
+    .prop_map(|kind| Stmt {
+        kind,
+        span: Span::empty(0),
     })
 }
 

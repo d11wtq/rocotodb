@@ -78,6 +78,9 @@ pub enum Expected {
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
     CommaOr(Punct),
+    /// A `;`, which ends a statement, or this symbol, which ends the
+    /// statements.
+    SemiOr(Punct),
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -122,6 +125,7 @@ impl fmt::Display for Expected {
             Expected::Entry => f.write_str("a name or `...`"),
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
+            Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),

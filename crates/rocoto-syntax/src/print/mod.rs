@@ -22,7 +22,9 @@
 //! [`Prec`]: crate::ast::Prec
 
 pub mod expr;
+pub mod first;
 pub mod name;
+pub mod stmt;
 pub mod string;
 
 pub use expr::expr;

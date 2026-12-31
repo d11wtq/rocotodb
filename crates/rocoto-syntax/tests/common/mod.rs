@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use rocoto_syntax::ast::{Entry, Expr, ExprKind, StrPart};
+use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart};
 use rocoto_syntax::parse_expr;
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
@@ -32,6 +32,16 @@ pub(crate) fn sexp(e: &Expr) -> String {
             out + ")"
         }
         ExprKind::Bytes(b) => format!("(bytes {:?})", String::from_utf8_lossy(b)),
+        ExprKind::Block(b) => {
+            let mut out = "(block".to_owned();
+            for st in &b.stmts {
+                out += &format!(" {}", stmt(st));
+            }
+            if let Some(value) = &b.value {
+                out += &format!(" {}", sexp(value));
+            }
+            out + ")"
+        }
         ExprKind::Unary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
         ExprKind::Binary { op, .. } => format!("({} {})", op.as_str(), all(&e.children())),
         ExprKind::Field(f) => format!("(.{} {})", f.field.name.as_str(), all(&e.children())),
@@ -91,5 +101,13 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
     match parse_expr(source) {
         Ok(e) => panic!("{source:?} parsed as {}", sexp(&e)),
         Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
+    }
+}
+/// A statement as an S-expression: `(let x v)`, or `(; e)` for an
+/// expression.
+pub(crate) fn stmt(s: &Stmt) -> String {
+    match &s.kind {
+        StmtKind::Let(l) => format!("(let {} {})", l.name.name.as_str(), sexp(&l.value)),
+        StmtKind::Expr(e) => format!("(; {})", sexp(e)),
     }
 }
