@@ -153,6 +153,9 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("tuple { a: i32 b: i32 }", "syntax.unexpected_token", "b"),
         ("tuple { 1: i32 }", "syntax.unexpected_token", "1"),
         ("tuple { ...1 }", "syntax.unexpected_token", "1"),
+        // The error at `1` comes first, not the one at `%` after it.
+        ("tuple { ...1 % }", "syntax.unexpected_token", "1"),
+        ("tuple { ...a 1 % }", "syntax.unexpected_token", "1"),
         (
             "tuple { ...a except { 1 } }",
             "syntax.unexpected_token",

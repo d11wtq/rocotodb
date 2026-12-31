@@ -86,14 +86,17 @@ impl Parser<'_> {
         ))
     }
 
-    /// Whether the next tokens are the word `except` and a `{`.
+    /// Whether the next tokens are the word `except` and a `{`. The token
+    /// after is read only after `except`, so that an error further on is
+    /// not reported before the one here.
     pub(super) fn except_ahead(&mut self) -> Result<bool, ParseError> {
-        Ok(match (self.peek(0)?, self.peek(1)?) {
-            (Some(word), Some(open)) => {
-                self.is_word(word, "except") && open.kind == TokenKind::Punct(Punct::LBrace)
+        match self.peek(0)? {
+            Some(word) if self.is_word(word, "except") => {
+                let open = self.peek(1)?.map(|t| t.kind);
+                Ok(open == Some(TokenKind::Punct(Punct::LBrace)))
             }
-            _ => false,
-        })
+            _ => Ok(false),
+        }
     }
 
     /// The names after `except`, from the `except`, which
