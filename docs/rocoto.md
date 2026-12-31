@@ -1159,7 +1159,7 @@ Some forms are told apart by the tokens that follow:
 
   - A pun (§5) is a name, whatever the word: `r { commit }` reads the
     attribute `commit`, and `{ commit }` is the tuple
-    `{ commit: commit }`. A block that only commits is `{ commit; }`.
+    `{ commit: r#commit }`. A block that only commits is `{ commit; }`.
   - In the head of `if`, `while`, `match` and `for`, a `{` ends the head
     (§6.1), so `if transaction { … }` tests a variable named
     `transaction`. A transaction block in a head needs parentheses,
@@ -1178,10 +1178,11 @@ Some forms are told apart by the tokens that follow:
   So `let x = commit;` leaves a transaction, and `union { a, b }` is a
   union, not a projection of a variable named `union`. A raw identifier
   is always a name: `r#union { a, b }` projects that variable, and
-  `let x = r#commit;` reads one named `commit`. Outside a pun, then, an
-  attribute named `commit` or `rollback` is always written raw:
-  `commits where r#commit = $id`. Their form can take a value, so the
-  word could not be told from a name by the token after it.
+  `let x = r#commit;` reads one named `commit`. Outside those two
+  rules, then, an attribute named `commit` or `rollback` is written raw:
+  `commits where r#commit = $id`, though `if commit { … }` needs no
+  `r#`. Their form can take a value, so the token after the word could
+  not tell it from a name.
 - `left` and `full` are operators only before `join`.
 - After a name, `<` begins type arguments when its `>` is followed by
   `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
