@@ -1068,6 +1068,83 @@ characters where weapon is weapon::rifle { caliber, auto: true, ... } and calibe
 should narrow a later `match`, so that the excluded arms can be left out.
 That is flow typing.
 
+### 6.3 Precedence
+
+The parser sees symbols, not types, so a symbol binds the same way
+whatever its operands are: `-` is subtraction and difference (§7.1), `*`
+multiplication and product, `^` exclusive or and exclusive union. From
+tightest to loosest:
+
+| | Operators | Grouping |
+|---|---|---|
+| 1 | `a.f`, `a.f(…)`, `f(…)`, `a[i]`, the brace form `a { … }` (§7.2) | left to right |
+| 2 | unary `-` | prefix |
+| 3 | `*`, `/`, `&`, `join`, `left join`, `full join`, `compose` | left to right |
+| 4 | `+`, `-`, `\|`, `^` | left to right |
+| 5 | `=~`, `!~` | left to right |
+| 6 | `??` | right to left |
+| 7 | `..`, `..<` | does not chain |
+| 8 | `=`, `!=`, `<`, `<=`, `>`, `>=`, `is` | does not chain |
+| 9 | `not` | prefix |
+| 10 | `and` | left to right |
+| 11 | `or` | left to right |
+| 12 | the clauses: `where`, `rename`, `group … by`, `ungroup`, `order by … limit … offset`, `traverse` | left to right |
+| 13 | closures `\|x\| e`, `return`, `break`, `continue`, `commit`, `rollback` | prefix |
+
+- `&` binds like `*`, and `|` like `+`, as "and" and "or" do in Boolean
+  algebra. A join of relations with no common attributes is their product,
+  so `join` and `*` share a level. `^` is addition without carry, so it
+  sits with `+`.
+- So `^` binds more tightly than `=`, and an exclusive or of two
+  comparisons needs parentheses: `(a > 1) ^ (b > 1)`. Without them,
+  `a > 1 ^ b > 1` chains two comparisons, which is an error.
+- Comparisons do not chain: `a < b < c` is an error, not
+  `(a < b) < c`. Write `a < b and b < c`, or `(a..<c).contains(b)`.
+- `not` binds more loosely than comparisons, as in SQL and Python, so
+  `not a = b` is `not (a = b)`, and `not x is some(_)` is
+  `not (x is some(_))`.
+- `??` binds more tightly than `..`, so `1..limit ?? 10` is
+  `1..(limit ?? 10)`, and more loosely than arithmetic, so
+  `a ?? 0 + 1` is `a ?? (0 + 1)`, as in Swift and C#.
+- A `-` written directly before a literal is part of it (§2), so `-1.abs()`
+  calls `abs` on `-1`, while `-x.abs()` is `-(x.abs())`.
+
+A clause applies to everything before it, so a query reads from left to
+right, as SQL does:
+
+```
+s join sp where qty > 100 and city = "Paris" order by { qty desc }
+// is ((s join sp) where (qty > 100 and city = "Paris")) order by { qty desc }
+```
+
+- A clause's own operands, such as the predicate of `where` and the
+  counts of `limit` and `offset`, take any expression but a clause. So a
+  predicate runs to the next clause, and `r where a or b where c` is
+  `(r where a or b) where c`.
+- A brace form directly after a clause that ends in a name or a `}`,
+  as `group … by { … }`, `rename { … }` and `ungroup x` do, applies to
+  the clause's result. That is how a summary is written:
+  `sp group items by { sno } { sno, total: sum(items, qty) }`.
+- After a predicate, a brace form is part of the predicate's last
+  operand: in `s where city = "Paris" { sno }` it projects `"Paris"`,
+  which is a type error. Write `(s where city = "Paris") { sno }`.
+  `update` has `set` for the same reason (§8).
+- Anything that is not a clause binds more tightly than one, so a
+  restriction used as an operand needs parentheses:
+  `(s where status > 10) join sp`.
+
+The `{` that ends the head of `if`, `while`, `match` and `for` is §6.1.
+Some forms are told apart by the tokens that follow:
+
+- `union {`, `intersect {`, `join {` and `compose {` where an operand
+  begins are the n-ary forms of §7.1. A variable with one of those names
+  is projected as `r#union { … }`.
+- `left` and `full` are operators only before `join`.
+- After a name, `<` begins type arguments when its `>` is followed by
+  `::`, as in `decimal<12, 6>::from(a)`, so expressions need no turbofish
+  (Rust's `::<`). A comparison can never be followed that way, because
+  comparisons do not chain and `::` begins no operand.
+
 ## 7. Relational expressions
 
 ### 7.1 Operators
