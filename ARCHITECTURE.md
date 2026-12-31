@@ -78,8 +78,9 @@ buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
-for expressions of names, numbers, strings, operators, fields, calls,
-indexing, tuples, the brace form and blocks, each with a fuzz target.
+for scripts of `let`, assignment and expressions: names, numbers,
+strings, operators, fields, calls, indexing, tuples, the brace form and
+blocks, each with a fuzz target.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.

@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Statements and blocks (§10, "Statements").
+//! Statements, blocks and scripts (§10, "Statements"; §13).
 //!
 //! ```text
 //!   let total = 0;                    Let { total, 0 }
+//!   total := total + 1;               Assign [total := total + 1]
+//!   a := b, b := a;                   Assign [a := b, b := a]
 //!   f(x);                             Expr
 //!   { let x = 1; x + 1 }              Block { [Let], value: x + 1 }
 //! ```
 //!
 //! A block is an expression: its value is its last expression, if no `;`
-//! follows it, and `{}` if one does.
+//! follows it, and `{}` if one does. A script is the statements at the
+//! top level, where `;` only separates them and every value is a result
+//! (§13), so it has no value of its own.
 
 use rocoto_ir::Span;
 
-use super::{Expr, Ident};
+use super::{Expr, Ident, Path};
 
 /// A statement, and where it was written, without its `;`.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +34,10 @@ pub struct Stmt {
 pub enum StmtKind {
     /// `let name = value`.
     Let(Let),
-    /// An expression, whose value a block drops.
+    /// `a := x`, or `a := x, b := y`: every value is found first, then
+    /// all are assigned (§8).
+    Assign(Vec<Assign>),
+    /// An expression, whose value a block drops and a script returns.
     Expr(Expr),
 }
 
@@ -40,6 +47,17 @@ pub struct Let {
     /// The name declared.
     pub name: Ident,
     /// Its value.
+    pub value: Expr,
+}
+
+/// `target := value`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Assign {
+    /// What is assigned to: a name or a path, never another expression.
+    pub target: Path,
+    /// Where the target was written.
+    pub target_span: Span,
+    /// The value assigned.
     pub value: Expr,
 }
 
@@ -55,11 +73,19 @@ pub struct Block {
     pub value: Option<Box<Expr>>,
 }
 
+/// The statements of a script, in order (§13).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Script {
+    /// The statements.
+    pub stmts: Vec<Stmt>,
+}
+
 impl Stmt {
     /// The expressions directly in this statement, in order.
     pub fn exprs(&self) -> Vec<&Expr> {
         match &self.kind {
             StmtKind::Let(l) => vec![&l.value],
+            StmtKind::Assign(assigns) => assigns.iter().map(|a| &a.value).collect(),
             StmtKind::Expr(e) => vec![e],
         }
     }
@@ -68,21 +94,22 @@ impl Stmt {
     /// and where each was written.
     ///
     /// ```
-    /// use rocoto_syntax::ast::{Block, ExprKind};
-    /// use rocoto_syntax::parse_expr;
+    /// use rocoto_syntax::parse_script;
     ///
-    /// let stmts = |source| match parse_expr(source).unwrap().kind {
-    ///     ExprKind::Block(Block { stmts, .. }) => stmts,
-    ///     _ => panic!(),
-    /// };
-    /// let s = stmts("{ let a = 1; a; }");
-    /// assert!(s.iter().zip(&stmts("{ let a = 9; 9; }")).all(|(x, y)| x.same_shape(y)));
-    /// assert!(!s[0].same_shape(&stmts("{ let b = 1; }")[0]));
-    /// assert!(!s[0].same_shape(&s[1]) && !s[1].same_shape(&s[0]));
+    /// let s = parse_script("let a = 1; a := 1, b := 2; a; c := 3").unwrap().stmts;
+    /// let t = parse_script("let a = 9; a := 9, b := 9; 9; c := 9").unwrap().stmts;
+    /// assert!(s.iter().zip(&t).all(|(x, y)| x.same_shape(y)));
+    /// // A different name, target, or number of targets.
+    /// let u = parse_script("let b = 1; a := 1, c := 2; c := 3, d := 4").unwrap().stmts;
+    /// assert!([(0, 0), (1, 1), (3, 2)].iter().all(|&(i, j)| !s[i].same_shape(&u[j])));
+    /// assert!(!s[0].same_shape(&s[1]) && !s[1].same_shape(&s[2]) && !s[2].same_shape(&s[0]));
     /// ```
     pub fn same_shape(&self, other: &Stmt) -> bool {
         match (&self.kind, &other.kind) {
             (StmtKind::Let(a), StmtKind::Let(b)) => a.name.name == b.name.name,
+            (StmtKind::Assign(a), StmtKind::Assign(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target)
+            }
             (StmtKind::Expr(_), StmtKind::Expr(_)) => true,
             _ => false,
         }

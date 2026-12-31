@@ -42,7 +42,7 @@ use std::collections::VecDeque;
 
 use rocoto_ir::Span;
 
-use crate::ast::Expr;
+use crate::ast::{Expr, Script};
 use crate::lexer::{Lexer, Punct, Token, TokenKind};
 
 pub use error::{Expected, ParseError, ParseErrorKind};
@@ -69,6 +69,19 @@ pub fn parse_expr(source: &str) -> Result<Expr, ParseError> {
     let expr = parser.expr()?;
     parser.end()?;
     Ok(expr)
+}
+
+/// Parses `source` as a script: statements, each ended by `;` but for
+/// the last and those that end in a block (§10, §13).
+///
+/// ```
+/// use rocoto_syntax::parse_script;
+///
+/// let script = parse_script("let n = 1; n := n + 1; { n; } n").unwrap();
+/// assert_eq!(script.stmts.len(), 4);
+/// ```
+pub fn parse_script(source: &str) -> Result<Script, ParseError> {
+    Parser::new(source).script()
 }
 
 /// The state of a parse: where it is in the tokens.

@@ -10,12 +10,13 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let, MethodCall,
-    Number, NumberKind, Path, Spread, Stmt, StmtKind, Str, StrPart, Tuple, UnaryOp,
+    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, Ident, Index, Let,
+    MethodCall, Number, NumberKind, Path, Script, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
+    UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{lex, parse_expr, print};
+use rocoto_syntax::{lex, parse_expr, parse_script, print};
 
 fn reprinted(source: &str) -> String {
     print::expr(&parse_expr(source).unwrap_or_else(|e| panic!("{source:?}: {e}")))
@@ -312,11 +313,18 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
 
 /// A statement, with expressions from `e`.
 fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
+    let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    let assign = (target, e.clone()).prop_map(|(target, value)| Assign {
+        target,
+        target_span: Span::empty(0),
+        value,
+    });
     prop_oneof![
         (name(), e.clone()).prop_map(|(n, value)| StmtKind::Let(Let {
             name: ident(n),
             value
         })),
+        prop::collection::vec(assign, 1..3).prop_map(StmtKind::Assign),
         e.prop_map(StmtKind::Expr),
     ]
     .prop_map(|kind| Stmt {
@@ -366,6 +374,20 @@ fn entries(value: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = 
 }
 
 proptest! {
+    #[test]
+    fn printing_then_parsing_a_script_gives_the_same_statements(
+        stmts in prop::collection::vec(stmt(tree()), 0..4),
+    ) {
+        let text = print::script(&Script { stmts: stmts.clone() });
+        let again = parse_script(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+        prop_assert_eq!(stmts.len(), again.stmts.len(), "{:?}", text);
+        for (a, b) in stmts.iter().zip(&again.stmts) {
+            prop_assert!(a.same_shape(b), "{:?}", text);
+            let (xs, ys) = (a.exprs(), b.exprs());
+            prop_assert!(xs.iter().zip(&ys).all(|(x, y)| same(x, y)), "{:?}", text);
+        }
+    }
+
     #[test]
     fn printing_then_parsing_gives_the_same_tree(e in tree()) {
         let text = print::expr(&e);

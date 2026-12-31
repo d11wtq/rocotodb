@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{Entry, Expr, ExprKind, Stmt, StmtKind, StrPart};
-use rocoto_syntax::parse_expr;
+use rocoto_syntax::{parse_expr, parse_script};
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
 pub(crate) fn sexp(e: &Expr) -> String {
@@ -103,11 +103,40 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
         Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
     }
 }
-/// A statement as an S-expression: `(let x v)`, or `(; e)` for an
-/// expression.
+
+/// A statement as an S-expression: `(let x v)`, `(:= a v b w)`, or
+/// `(; e)` for an expression.
 pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
         StmtKind::Let(l) => format!("(let {} {})", l.name.name.as_str(), sexp(&l.value)),
+        StmtKind::Assign(assigns) => {
+            let mut out = "(:=".to_owned();
+            for a in assigns {
+                let target: Vec<_> = a.target.segments.iter().map(|n| n.as_str()).collect();
+                out += &format!(" {} {}", target.join("::"), sexp(&a.value));
+            }
+            out + ")"
+        }
         StmtKind::Expr(e) => format!("(; {})", sexp(e)),
+    }
+}
+
+/// `source`, parsed as a script, its statements shown one after another.
+pub(crate) fn script(source: &str) -> String {
+    match parse_script(source) {
+        Ok(s) => s.stmts.iter().map(stmt).collect::<Vec<_>>().join(" "),
+        Err(e) => panic!("{source:?}: {e}"),
+    }
+}
+
+/// The code of the error `source` gives as a script, and the text it
+/// covers.
+pub(crate) fn refused_script(source: &str) -> (&'static str, String) {
+    match parse_script(source) {
+        Ok(s) => panic!(
+            "{source:?} parsed as {:?}",
+            s.stmts.iter().map(stmt).collect::<Vec<_>>()
+        ),
+        Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
     }
 }

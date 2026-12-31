@@ -12,6 +12,7 @@
 //!   syntax.unexpected_end       `a +`, `(a`
 //!   syntax.chained_operator     `a < b < c`, `1..2..3`: these do not chain (§6.3)
 //!   syntax.too_deep             nested past MAX_DEPTH (§6.3)
+//!   syntax.invalid_assignment   `t.a := 1`: only a name or path (§10)
 //! ```
 //!
 //! The parser stops at its first error, for now. A script's statements
@@ -63,6 +64,8 @@ pub enum ParseErrorKind {
     },
     /// Nesting deeper than [`MAX_DEPTH`].
     TooDeep,
+    /// `:=` after something that is no name or path, as in `t.a := 1`.
+    InvalidAssignment,
 }
 
 /// What the parser expected.
@@ -81,6 +84,8 @@ pub enum Expected {
     /// A `;`, which ends a statement, or this symbol, which ends the
     /// statements.
     SemiOr(Punct),
+    /// A `;`, or the end of the script.
+    SemiOrEnd,
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -113,6 +118,7 @@ impl ParseError {
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
             ParseErrorKind::Chained { .. } => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
+            ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
         }
     }
 }
@@ -126,6 +132,7 @@ impl fmt::Display for Expected {
             Expected::Punct(p) => write!(f, "`{}`", p.as_str()),
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
+            Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),
@@ -159,6 +166,9 @@ impl fmt::Display for ParseError {
             ),
             ParseErrorKind::TooDeep => {
                 write!(f, "the expression is nested more than {MAX_DEPTH} deep")
+            }
+            ParseErrorKind::InvalidAssignment => {
+                f.write_str("only a name or a path can be assigned to")
             }
         }
     }

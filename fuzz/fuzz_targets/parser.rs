@@ -12,13 +12,16 @@
 //!   - printing the tree and parsing that gives the same tree, which
 //!     prints the same text again
 //! ```
+//!
+//! Each input is tried as an expression and as a script, which keeps the
+//! same promises for every statement.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rocoto_syntax::ast::Expr;
+use rocoto_syntax::ast::{Expr, Script};
 use rocoto_syntax::parser::MAX_DEPTH;
-use rocoto_syntax::{parse_expr, print};
+use rocoto_syntax::{parse_expr, parse_script, print};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(source) = std::str::from_utf8(data) else {
@@ -34,7 +37,31 @@ fuzz_target!(|data: &[u8]| {
         }
         Err(e) => assert!(e.span.text(source).is_some(), "{e:?}"),
     }
+    match parse_script(source) {
+        Ok(script) => {
+            for stmt in &script.stmts {
+                assert!(stmt.span.text(source).is_some(), "{stmt:?}");
+                for e in stmt.exprs() {
+                    check(source, e, 1);
+                }
+            }
+            let text = print::script(&script);
+            let again = parse_script(&text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert!(same(&script, &again), "{source:?} printed as {text:?}");
+            assert_eq!(print::script(&again), text);
+        }
+        Err(e) => assert!(e.span.text(source).is_some(), "{e:?}"),
+    }
 });
+
+/// Whether two scripts have the same statements, wherever each was
+/// written.
+fn same(a: &Script, b: &Script) -> bool {
+    a.stmts.len() == b.stmts.len()
+        && a.stmts.iter().zip(&b.stmts).all(|(x, y)| {
+            x.same_shape(y) && x.exprs().iter().zip(y.exprs()).all(|(e, f)| e.same_tree(f))
+        })
+}
 
 /// Checks the node `e`, which is `depth` deep.
 fn check(source: &str, e: &Expr, depth: usize) {
