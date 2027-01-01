@@ -143,3 +143,37 @@ fn the_deepest_trees_drop_on_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn the_deepest_trees_are_refused_on_a_small_stack_when_text_follows() {
+    // The parser drops the tree it built when text follows it, on the
+    // caller's stack, before it returns the error.
+    std::thread::Builder::new()
+        .stack_size(32 * 1024)
+        .spawn(|| {
+            for source in deepest() {
+                assert!(
+                    parse_expr(&format!("{source} )")).is_err(),
+                    "{}",
+                    &source[..12]
+                );
+            }
+            for source in deepest_types() {
+                assert!(
+                    parse_type(&format!("{source} )")).is_err(),
+                    "{}",
+                    &source[..12]
+                );
+            }
+            for source in deepest_patterns() {
+                assert!(
+                    parse_pattern(&format!("{source} )")).is_err(),
+                    "{}",
+                    &source[..12]
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
