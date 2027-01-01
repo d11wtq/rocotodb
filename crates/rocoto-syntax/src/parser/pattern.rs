@@ -4,14 +4,16 @@
 //! Patterns (§6.2).
 //!
 //! ```text
-//!   pattern = alt ( "|" alt )*
-//!   alt     = name "@" alt
-//!           | "_" | "(" pattern ")"
-//!           | literal ( ( ".." | "..<" ) literal? )?
-//!           | ( ".." | "..<" ) literal
-//!           | "{" fields "}"
-//!           | path ( "(" patterns ")" | "{" fields "}" )?
-//!   fields  = ( name ( ":" pattern )? "," )* ( "..." name? )?
+//!   pattern  = alt ( "|" alt )*
+//!   alt      = name "@" alt
+//!            | "_" | "(" pattern ")"
+//!            | literal ( ( ".." | "..<" ) literal? )?
+//!            | ( ".." | "..<" ) literal
+//!            | "{" fields "}"
+//!            | path ( "(" patterns ")" | "{" fields "}" )?
+//!   patterns = ( pattern ( "," pattern )* ","? )?
+//!   fields   = ( field ( "," field )* ","? )?
+//!   field    = name ( ":" pattern )? | "..." name?
 //! ```
 //!
 //! `@` binds more tightly than `|`, so `a @ b | c` is `(a @ b) | c`. A
