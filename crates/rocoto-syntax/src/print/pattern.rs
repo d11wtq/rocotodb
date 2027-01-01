@@ -13,10 +13,13 @@
 //! ```
 //!
 //! Fields and positional fields hold whole patterns, so `some(a | b)` and
-//! `{ a: b | c }` need none.
+//! `{ a: b | c }` need none. In the head of `if` and the like, a variant's
+//! named fields need them too, since a `{` after a path opens the body
+//! there (§6.1): `if w is (weapon::rifle { caliber, ... }) { … }`.
 
 use std::fmt::{self, Write};
 
+use super::control;
 use super::expr::{self, path};
 use super::name::name;
 use crate::ast::{Fields, Pattern, PatternKind};
@@ -44,6 +47,18 @@ pub fn write(out: &mut impl Write, p: &Pattern) -> fmt::Result {
 
 /// The body of [`write`], for one node.
 fn write_node(out: &mut impl Write, p: &Pattern) -> fmt::Result {
+    // In a head, a `{` after a path opens the body (§6.1). Its fields
+    // are in braces, which are out of the head.
+    if matches!(p.kind, PatternKind::Named { .. }) && control::in_a_head() {
+        out.write_char('(')?;
+        write_kind(out, p)?;
+        return out.write_char(')');
+    }
+    write_kind(out, p)
+}
+
+/// Writes `p`'s node, without parentheses around it.
+fn write_kind(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     match &p.kind {
         PatternKind::Wildcard => out.write_char('_'),
         PatternKind::Path(p) => path(out, p),
@@ -54,7 +69,7 @@ fn write_node(out: &mut impl Write, p: &Pattern) -> fmt::Result {
                 if i > 0 {
                     out.write_str(", ")?;
                 }
-                write(out, f)?;
+                control::in_head(false, || write(out, f))?;
             }
             out.write_char(')')
         }
@@ -101,9 +116,11 @@ fn alternative(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     if !matches!(p.kind, PatternKind::Or(_)) {
         return write(out, p);
     }
-    out.write_char('(')?;
-    write(out, p)?;
-    out.write_char(')')
+    control::in_head(false, || {
+        out.write_char('(')?;
+        write(out, p)?;
+        out.write_char(')')
+    })
 }
 
 /// Writes fields in their braces: `{}` when there are none.
@@ -119,7 +136,7 @@ fn braces(out: &mut impl Write, f: &Fields) -> fmt::Result {
         name(out, &field.name.name)?;
         if let Some(p) = &field.pattern {
             out.write_str(": ")?;
-            write(out, p)?;
+            control::in_head(false, || write(out, p))?;
         }
     }
     if let Some(rest) = &f.rest {

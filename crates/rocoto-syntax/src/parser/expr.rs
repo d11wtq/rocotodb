@@ -20,7 +20,9 @@
 //!
 //! `??` groups from the right, so its right operand is a climb at its own
 //! level. Ranges and comparisons don't chain: a second one in the same
-//! loop is `syntax.chained_operator`. Prefix operators are operands
+//! loop is `syntax.chained_operator`. `is` is a comparison whose right
+//! side is a pattern ([`super::pattern`]), so it is taken in the same
+//! loop, and chains with none of them. Prefix operators are operands
 //! ([`super::operand`]).
 
 use rocoto_ir::Span;
@@ -50,7 +52,26 @@ impl Parser<'_> {
     fn chain(&mut self, min: Prec) -> Result<Parsed, ParseError> {
         let mut lhs = self.operand(min)?;
         let mut last: Option<BinaryOp> = None;
-        while let Some((op, at, width)) = self.operator()? {
+        loop {
+            if min <= Prec::Compare
+                && let Some(is) = self.peek(0)?
+                && is.kind == TokenKind::Keyword(Keyword::Is)
+            {
+                if last.is_some_and(|l| l.prec() == Prec::Compare) {
+                    let kind = ParseErrorKind::ChainedIs;
+                    return Err(ParseError {
+                        kind,
+                        span: is.span,
+                    });
+                }
+                self.bump();
+                lhs = self.is(lhs, is.span)?;
+                self.after_pattern()?;
+                continue;
+            }
+            let Some((op, at, width)) = self.operator()? else {
+                break;
+            };
             if op.prec() < min {
                 break;
             }
@@ -81,6 +102,41 @@ impl Parser<'_> {
             last = Some(op);
         }
         Ok(lhs)
+    }
+
+    /// Checks what follows the pattern of an `is`: no comparison or other
+    /// `is`, which share its level and don't chain, and no tighter
+    /// operator. A pattern ends where that operator's operand would go
+    /// on, so it would take the whole `is`, as in `x is 1 + 2`.
+    fn after_pattern(&mut self) -> Result<(), ParseError> {
+        if let Some(t) = self.peek(0)?
+            && t.kind == TokenKind::Keyword(Keyword::Is)
+        {
+            let kind = ParseErrorKind::ChainedIs;
+            return Err(ParseError { kind, span: t.span });
+        }
+        let (kind, span) = match self.operator()? {
+            Some((op, at, _)) if op.prec() == Prec::Compare => (ParseErrorKind::ChainedIs, at),
+            Some((op, at, _)) if op.prec() > Prec::Compare => (ParseErrorKind::AfterPattern, at),
+            _ => return Ok(()),
+        };
+        Err(ParseError { kind, span })
+    }
+
+    /// `value is p`, from after its `is`, at `at`. The pattern reaches as
+    /// far as a pattern can (§6.2), so `x is some(n) and n > 0` ends it
+    /// before `and`.
+    fn is(&mut self, value: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        self.deeper(at)?;
+        let p = self.pattern()?;
+        self.shallower();
+        let span = value.outer.to(p.outer);
+        let depths = [value.depth, p.depth];
+        let kind = ExprKind::Is {
+            value: Box::new(value.expr),
+            pattern: Box::new(p.pattern),
+        };
+        Parsed::node(kind, span, &depths, at)
     }
 
     /// The infix operator at the next token, if there is one: which, its

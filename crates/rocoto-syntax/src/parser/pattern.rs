@@ -97,7 +97,7 @@ impl Parser<'_> {
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(first.span)?;
-                let inner = self.pattern()?;
+                let inner = self.in_head(false, Parser::pattern)?;
                 let close = self.expect(Punct::RParen)?;
                 self.shallower();
                 let depth = inner.depth + 1;
@@ -161,15 +161,18 @@ impl Parser<'_> {
             (TokenKind::Punct(Punct::LParen), _) => {
                 self.bump();
                 self.deeper(next.span)?;
-                let (fields, depth, close) = self.list(Punct::RParen, |p| {
-                    let f = p.pattern()?;
-                    Ok((f.pattern, f.depth))
+                let (fields, depth, close) = self.in_head(false, |p| {
+                    p.list(Punct::RParen, |p| {
+                        let f = p.pattern()?;
+                        Ok((f.pattern, f.depth))
+                    })
                 })?;
                 self.shallower();
                 let kind = PatternKind::Positional { path, fields };
                 ParsedPattern::node(kind, span.to(close), &[depth])
             }
-            (TokenKind::Punct(Punct::LBrace), _) => {
+            // In a head, a `{` after a path opens the body (§6.1).
+            (TokenKind::Punct(Punct::LBrace), _) if !self.head => {
                 self.bump();
                 let (fields, depth, close) = self.field_patterns(next)?;
                 let kind = PatternKind::Named { path, fields };
@@ -183,35 +186,37 @@ impl Parser<'_> {
     fn field_patterns(&mut self, open: Token) -> Result<(Fields, usize, Span), ParseError> {
         self.deeper(open.span)?;
         let mut rest: Option<Rest> = None;
-        let (fields, depth, close) = self.list(Punct::RBrace, |p| {
-            if rest.is_some() {
-                // Nothing comes after the `...`.
-                return Err(p.unexpected(Expected::Punct(Punct::RBrace))?);
-            }
-            if let Some(dots) = p.eat(Punct::Ellipsis)? {
-                let name = match p.peek(0)? {
-                    Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
-                        Some(p.ident()?)
-                    }
-                    _ => None,
-                };
-                let span = name.as_ref().map_or(dots.span, |n| dots.span.to(n.span));
-                rest = Some(Rest { name, span });
-                return Ok((None, 0));
-            }
-            let name = p.ident()?;
-            if p.eat(Punct::Colon)?.is_none() {
-                return Ok((
-                    Some(FieldPattern {
-                        name,
-                        pattern: None,
-                    }),
-                    0,
-                ));
-            }
-            let f = p.pattern()?;
-            let pattern = Some(f.pattern);
-            Ok((Some(FieldPattern { name, pattern }), f.depth))
+        let (fields, depth, close) = self.in_head(false, |p| {
+            p.list(Punct::RBrace, |p| {
+                if rest.is_some() {
+                    // Nothing comes after the `...`.
+                    return Err(p.unexpected(Expected::Punct(Punct::RBrace))?);
+                }
+                if let Some(dots) = p.eat(Punct::Ellipsis)? {
+                    let name = match p.peek(0)? {
+                        Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
+                            Some(p.ident()?)
+                        }
+                        _ => None,
+                    };
+                    let span = name.as_ref().map_or(dots.span, |n| dots.span.to(n.span));
+                    rest = Some(Rest { name, span });
+                    return Ok((None, 0));
+                }
+                let name = p.ident()?;
+                if p.eat(Punct::Colon)?.is_none() {
+                    return Ok((
+                        Some(FieldPattern {
+                            name,
+                            pattern: None,
+                        }),
+                        0,
+                    ));
+                }
+                let f = p.pattern()?;
+                let pattern = Some(f.pattern);
+                Ok((Some(FieldPattern { name, pattern }), f.depth))
+            })
         })?;
         self.shallower();
         let fields = Fields {

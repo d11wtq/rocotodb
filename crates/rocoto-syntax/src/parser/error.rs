@@ -63,6 +63,12 @@ pub enum ParseErrorKind {
         /// The second, where the error is.
         then: BinaryOp,
     },
+    /// `is` beside a comparison, or another `is`, as in `a = b is c`:
+    /// they share a level, which does not chain.
+    ChainedIs,
+    /// An operator that binds more tightly than `is` after its pattern,
+    /// as in `x is 1 + 2`, where it could only apply to the whole `is`.
+    AfterPattern,
     /// Nesting deeper than [`MAX_DEPTH`].
     TooDeep,
     /// `:=` after something that is no name or path, as in `t.a := 1`.
@@ -133,9 +139,10 @@ impl ParseError {
             .code(),
             ParseErrorKind::UnexpectedToken { .. }
             | ParseErrorKind::NotNeedsParentheses
-            | ParseErrorKind::BraceInHead => "syntax.unexpected_token",
+            | ParseErrorKind::BraceInHead
+            | ParseErrorKind::AfterPattern => "syntax.unexpected_token",
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
-            ParseErrorKind::Chained { .. } => "syntax.chained_operator",
+            ParseErrorKind::Chained { .. } | ParseErrorKind::ChainedIs => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
             ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
@@ -188,6 +195,13 @@ impl fmt::Display for ParseError {
                 "`{}` and `{}` do not chain; join the two with `and`, or add parentheses",
                 first.as_str(),
                 then.as_str()
+            ),
+            ParseErrorKind::ChainedIs => f.write_str(
+                "`is` and the comparisons do not chain; join the two with `and`, or add parentheses",
+            ),
+            ParseErrorKind::AfterPattern => f.write_str(
+                "a pattern ends before an operator that binds more tightly than `is`; \
+                 to apply it to the `is`, write `(x is p)`",
             ),
             ParseErrorKind::TooDeep => {
                 write!(f, "this is nested more than {MAX_DEPTH} deep")
@@ -284,6 +298,17 @@ mod tests {
                 },
                 "syntax.chained_operator",
                 "a range has two ends, so ranges do not chain",
+            ),
+            (
+                ParseErrorKind::ChainedIs,
+                "syntax.chained_operator",
+                "`is` and the comparisons do not chain; join the two with `and`, or add parentheses",
+            ),
+            (
+                ParseErrorKind::AfterPattern,
+                "syntax.unexpected_token",
+                "a pattern ends before an operator that binds more tightly than `is`; \
+                 to apply it to the `is`, write `(x is p)`",
             ),
             (
                 ParseErrorKind::TooDeep,

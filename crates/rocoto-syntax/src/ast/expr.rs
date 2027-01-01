@@ -11,6 +11,7 @@ use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
 use super::control::{If, While};
+use super::pattern::Pattern;
 use super::postfix::{Call, Field, Index, MethodCall};
 use super::stmt::{Block, Stmt};
 use super::string::Str;
@@ -77,6 +78,13 @@ pub enum ExprKind {
     If(If),
     /// `while c { … }` (§10).
     While(While),
+    /// `x is p`: whether `x` matches the pattern `p` (§6.2).
+    Is {
+        /// What is tested.
+        value: Box<Expr>,
+        /// What it must match.
+        pattern: Box<Pattern>,
+    },
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -187,7 +195,7 @@ pub enum Prec {
     And,
     /// `not`.
     Not,
-    /// The comparisons, which do not chain.
+    /// The comparisons and `is`, which do not chain.
     Compare,
     /// `..` and `..<`, which do not chain.
     Range,
@@ -255,6 +263,8 @@ impl Expr {
                 .collect(),
             ExprKind::If(i) => i.exprs().collect(),
             ExprKind::While(w) => vec![&w.cond, &w.body],
+            // A pattern is no expression: it is compared whole, below.
+            ExprKind::Is { value, .. } => vec![value],
         }
     }
 
@@ -314,6 +324,7 @@ impl Expr {
             (ExprKind::Unary { op, .. }, ExprKind::Unary { op: o, .. }) => op == o,
             (ExprKind::Binary { op, .. }, ExprKind::Binary { op: o, .. }) => op == o,
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
+            (ExprKind::Is { pattern: a, .. }, ExprKind::Is { pattern: b, .. }) => a.same_tree(b),
             (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
             (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Tuple(a), ExprKind::Tuple(b)) => same_shape(&a.entries, &b.entries),

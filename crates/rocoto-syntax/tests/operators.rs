@@ -292,6 +292,19 @@ fn tree() -> impl Strategy<Value = String> {
                 }),
             (inner.clone(), inner.clone()).prop_map(|(c, b)| format!("while ({c}) {{ ({b}); }}")),
             (
+                inner.clone(),
+                prop::sample::select(vec![
+                    "_",
+                    "some(n)",
+                    "a | b",
+                    "s @ (a | b)",
+                    "w::r { a, ... }",
+                    "{ a: 1..<2 }",
+                    "\"a\"",
+                ])
+            )
+                .prop_map(|(a, p)| format!("({a}) is {p}")),
+            (
                 prop::collection::vec((inner.clone(), "(let v = |v := |w := x, v := )?"), 0..3),
                 prop::option::of(inner)
             )

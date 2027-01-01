@@ -36,10 +36,15 @@ pub fn in_head<T>(head: bool, f: impl FnOnce() -> T) -> T {
     result
 }
 
+/// Whether what is being written is in a head, not in brackets.
+pub fn in_a_head() -> bool {
+    HEAD.with(Cell::get)
+}
+
 /// Whether `e` must be written in parentheses, being in a head where its
 /// `{` would open the body.
 pub fn opens_body(e: &Expr) -> bool {
-    HEAD.with(Cell::get)
+    in_a_head()
         && matches!(
             e.kind,
             ExprKind::BraceForm(_) | ExprKind::Tuple(_) | ExprKind::Block(_)
