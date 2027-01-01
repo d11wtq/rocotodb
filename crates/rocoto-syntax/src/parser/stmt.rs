@@ -11,8 +11,8 @@
 //!
 //! Each statement ends with `;`, but for an expression statement that
 //! ends in a block, which needs none and ends at its `}`, as in Rust
-//! (§10). The parser knows one by how it begins: with a block, `if` or
-//! `while`, and later `match`, `for` and the like. So at the start of a
+//! (§10). The parser knows one by how it begins: with a block, `if`,
+//! `match` or `while`, and later `for` and the like. So at the start of a
 //! statement, `{ a; } - 1` is a block and then `-1`, while a `let` whose
 //! value is a block, `let x = { 1 }`, still needs its `;`. A `{` begins a
 //! block there only where §5 says it begins no tuple, so `{ a }` is a
@@ -119,22 +119,7 @@ impl Parser<'_> {
                 block_like: false,
             });
         }
-        let block = match first.kind {
-            TokenKind::Punct(Punct::LBrace) if !self.tuple_ahead()? => {
-                self.bump();
-                Some(self.block(first)?)
-            }
-            TokenKind::Keyword(Keyword::If) => {
-                self.bump();
-                Some(self.if_expr(first)?)
-            }
-            TokenKind::Keyword(Keyword::While) => {
-                self.bump();
-                Some(self.while_expr(first)?)
-            }
-            _ => None,
-        };
-        if let Some(block) = block {
+        if let Some(block) = self.block_like()? {
             let stmt = Stmt {
                 span: block.outer,
                 kind: StmtKind::Expr(block.expr),
@@ -158,6 +143,26 @@ impl Parser<'_> {
             });
         }
         self.assignments(e)
+    }
+
+    /// An expression that ends in a block, if one is next: a block, `if`,
+    /// `match` or `while`. Where a statement or an arm's body begins, it
+    /// ends there, at its `}` (§6.2, §10).
+    pub(super) fn block_like(&mut self) -> Result<Option<Parsed>, ParseError> {
+        let Some(first) = self.peek(0)? else {
+            return Ok(None);
+        };
+        let parse = match first.kind {
+            TokenKind::Punct(Punct::LBrace) if !self.tuple_ahead()? => Parser::block,
+            TokenKind::Keyword(Keyword::If) => Parser::if_expr,
+            TokenKind::Keyword(Keyword::Match) => Parser::match_expr,
+            TokenKind::Keyword(Keyword::While) => Parser::while_expr,
+            _ => return Ok(None),
+        };
+        self.bump();
+        // An arm's body reaches here without going through `climb`, so
+        // this grows the stack for nested arms (§6.2).
+        stack::guard(|| parse(self, first)).map(Some)
     }
 
     /// An assignment, or several, from its first target, `target`.

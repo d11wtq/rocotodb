@@ -12,6 +12,7 @@
 //!   { let x = 1; x + 1 }                           a block (§10)
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
 //!   if a { b } else { c }   while a { b }          control flow (§6.1)
+//!   match a { p => b }                             a match (§6.2)
 //!   -a   not a                                     prefix operators
 //! ```
 //!
@@ -174,6 +175,10 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::While) => {
                 self.bump();
                 self.while_expr(token)
+            }
+            TokenKind::Keyword(Keyword::Match) => {
+                self.bump();
+                self.match_expr(token)
             }
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();

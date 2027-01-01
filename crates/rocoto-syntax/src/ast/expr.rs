@@ -10,7 +10,7 @@
 use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
-use super::control::{If, While};
+use super::control::{If, Match, While};
 use super::pattern::Pattern;
 use super::postfix::{Call, Field, Index, MethodCall};
 use super::stmt::{Block, Stmt};
@@ -78,6 +78,8 @@ pub enum ExprKind {
     If(If),
     /// `while c { … }` (§10).
     While(While),
+    /// `match e { p => x, … }` (§6.2).
+    Match(Match),
     /// `x is p`: whether `x` matches the pattern `p` (§6.2).
     Is {
         /// What is tested.
@@ -263,6 +265,7 @@ impl Expr {
                 .collect(),
             ExprKind::If(i) => i.exprs().collect(),
             ExprKind::While(w) => vec![&w.cond, &w.body],
+            ExprKind::Match(m) => m.exprs().collect(),
             // A pattern is no expression: it is compared whole, below.
             ExprKind::Is { value, .. } => vec![value],
         }
@@ -325,6 +328,13 @@ impl Expr {
             (ExprKind::Binary { op, .. }, ExprKind::Binary { op: o, .. }) => op == o,
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
             (ExprKind::Is { pattern: a, .. }, ExprKind::Is { pattern: b, .. }) => a.same_tree(b),
+            // The same patterns, and guards in the same arms: the guards
+            // and bodies are the children, compared below. Every arm has
+            // a child, so with the guards the same, a match with more
+            // arms has more children.
+            (ExprKind::Match(a), ExprKind::Match(b)) => a.arms.iter().zip(&b.arms).all(|(x, y)| {
+                x.pattern.same_tree(&y.pattern) && x.guard.is_some() == y.guard.is_some()
+            }),
             (ExprKind::MethodCall(a), ExprKind::MethodCall(b)) => a.method.name == b.method.name,
             (ExprKind::BraceForm(a), ExprKind::BraceForm(b)) => same_shape(&a.entries, &b.entries),
             (ExprKind::Tuple(a), ExprKind::Tuple(b)) => same_shape(&a.entries, &b.entries),

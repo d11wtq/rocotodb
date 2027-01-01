@@ -119,7 +119,7 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
 /// Only that block, not all of `e`: parentheses are a level (§6.3), and
 /// around all of `e` they would add one to every operand, so a tree at
 /// the limit could print as text past it.
-fn statement_expr(out: &mut impl Write, e: &Expr) -> fmt::Result {
+pub(super) fn statement_expr(out: &mut impl Write, e: &Expr) -> fmt::Result {
     let lead = match leading(e, ends_a_statement) {
         Some(lead) if !std::ptr::eq(lead, e) => lead,
         _ => return write(out, e),
@@ -136,12 +136,12 @@ thread_local! {
     static LEAD: Cell<*const Expr> = const { Cell::new(std::ptr::null()) };
 }
 
-/// Whether `e` ends a statement that begins with it, as a block, an `if`
-/// and a `while` do (§10).
+/// Whether `e` ends a statement or an arm that begins with it, as a block,
+/// an `if`, a `match` and a `while` do (§6.2, §10).
 fn ends_a_statement(e: &Expr) -> bool {
     matches!(
         e.kind,
-        ExprKind::Block(_) | ExprKind::If(_) | ExprKind::While(_)
+        ExprKind::Block(_) | ExprKind::If(_) | ExprKind::Match(_) | ExprKind::While(_)
     )
 }
 

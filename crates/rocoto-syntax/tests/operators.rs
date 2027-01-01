@@ -291,6 +291,11 @@ fn tree() -> impl Strategy<Value = String> {
                     out
                 }),
             (inner.clone(), inner.clone()).prop_map(|(c, b)| format!("while ({c}) {{ ({b}); }}")),
+            (inner.clone(), inner.clone(), inner.clone(), inner.clone()).prop_map(
+                |(s, g, b, c)| {
+                    format!("match ({s}) {{ a where ({g}) => ({b}), _ => {{ ({c}); }} }}")
+                }
+            ),
             (
                 inner.clone(),
                 prop::sample::select(vec![

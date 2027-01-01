@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals and loops (§6.1, §10).
+//! Conditionals, matches and loops (§6.1, §6.2, §10).
 //!
 //! ```text
 //!   if a { x } else if b { y } else { z }    If { [a => x, b => y], else: z }
+//!   match s { n where n > 1 => x, _ => y }   Match { s, [n where n > 1 => x, _ => y] }
 //!   while n < 10 { n := n + 1; }             While { n < 10, body }
 //! ```
 //!
@@ -13,7 +14,7 @@
 //! makes any pass recurse. Each body is a block, always: after a head,
 //! `{ a }` is a block whose value is `a`, not a tuple.
 
-use super::Expr;
+use super::{Expr, Pattern};
 
 /// `if c { … } else if d { … } else { … }`.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +41,37 @@ pub struct While {
     pub cond: Box<Expr>,
     /// The body: a block.
     pub body: Box<Expr>,
+}
+
+/// `match e { p => x, q where g => y }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    /// The head: what is matched.
+    pub scrutinee: Box<Expr>,
+    /// The arms, in order.
+    pub arms: Vec<Arm>,
+}
+
+/// One arm of a [`Match`]: `p where g => e`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arm {
+    /// What the value must match.
+    pub pattern: Pattern,
+    /// What must also be `true`, after `where`, if written.
+    pub guard: Option<Expr>,
+    /// What the match gives when this arm is taken.
+    pub body: Expr,
+}
+
+impl Match {
+    /// Its expressions, in the order written: the patterns' are not.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        std::iter::once(&*self.scrutinee).chain(
+            self.arms
+                .iter()
+                .flat_map(|a| a.guard.iter().chain([&a.body])),
+        )
+    }
 }
 
 impl If {
