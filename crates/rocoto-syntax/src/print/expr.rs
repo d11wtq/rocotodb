@@ -26,7 +26,7 @@ use std::fmt::{self, Write};
 
 use super::first::begins_with;
 use super::name::{name, quoted};
-use super::{control, stmt, string};
+use super::{control, pattern, stmt, string};
 use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -81,6 +81,11 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::Block(b) => stmt::block(out, b),
         ExprKind::If(i) => control::if_expr(out, i),
         ExprKind::While(w) => control::while_expr(out, w),
+        ExprKind::Is { value, pattern: p } => {
+            operand_of(out, value, is_value_needs_parentheses(value))?;
+            out.write_str(" is ")?;
+            pattern::write(out, p)
+        }
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
             let parenthesize = prec(operand) < op.prec();
@@ -280,6 +285,12 @@ fn begins_with_literal(e: &Expr) -> bool {
     begins_with(e, |e| matches!(&e.kind, ExprKind::Number(n) if !n.negative))
 }
 
+/// Whether what `is` tests is written in parentheses: if it binds as
+/// loosely as a comparison, since those don't chain, or more loosely.
+pub(super) fn is_value_needs_parentheses(value: &Expr) -> bool {
+    prec(value) <= Prec::Compare
+}
+
 /// Whether the left operand of `op` is written in parentheses: if it
 /// binds more loosely, or as loosely and `op` doesn't group to the left.
 pub(super) fn lhs_needs_parentheses(op: BinaryOp, lhs: &Expr) -> bool {
@@ -303,6 +314,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
     match &e.kind {
         ExprKind::Unary { op, .. } => op.prec(),
         ExprKind::Binary { op, .. } => op.prec(),
+        ExprKind::Is { .. } => Prec::Compare,
         ExprKind::Field(_)
         | ExprKind::Call(_)
         | ExprKind::MethodCall(_)

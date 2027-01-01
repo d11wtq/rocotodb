@@ -191,6 +191,39 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("{ (while a { b; }).f }", "{ (while a { b; }).f }"),
         ("{ x - if a { b } }", "{ x - if a { b } }"),
         ("(if a { b }) - 1", "if a { b } - 1"),
+        // `is` is a comparison, whose pattern reaches as far as it can.
+        ("(x is a) and b", "x is a and b"),
+        ("(x is a) = b", "(x is a) = b"),
+        ("(a = b) is c", "(a = b) is c"),
+        ("(a + b) is c", "a + b is c"),
+        ("-(x is a)", "-(x is a)"),
+        ("not (x is a)", "not x is a"),
+        ("(x is a).f", "(x is a).f"),
+        ("{ ({ a; }) is b }", "{ ({ a; }) is b }"),
+        // In a head, named fields are in parentheses, and only they.
+        ("(x is a) - 1", "(x is a) - 1"),
+        ("if x is w { a }", "if x is w { a }"),
+        ("if x is (w { a }) { b }", "if x is (w { a }) { b }"),
+        (
+            "if x is (s @ (w { a })) { b }",
+            "if x is s @ (w { a }) { b }",
+        ),
+        (
+            "if x is ((w { a }) | b) { c }",
+            "if x is (w { a }) | b { c }",
+        ),
+        (
+            "if x is some((w { a })) { b }",
+            "if x is some(w { a }) { b }",
+        ),
+        (
+            "if x is { a: (w { b }) } { c }",
+            "if x is { a: w { b } } { c }",
+        ),
+        (
+            "if x is ((s @ w { a }) | b) { c }",
+            "if x is s @ (w { a }) | b { c }",
+        ),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -550,6 +583,10 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                 parts: one_form(parts)
             }))),
             block(inner.clone()),
+            (inner.clone(), pattern()).prop_map(|(value, p)| node(ExprKind::Is {
+                value: Box::new(value),
+                pattern: Box::new(p),
+            })),
             (
                 prop::collection::vec((inner.clone(), block(inner.clone())), 1..3),
                 prop::option::of(block(inner.clone()))

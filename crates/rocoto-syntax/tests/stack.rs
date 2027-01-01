@@ -41,6 +41,14 @@ fn deepest() -> Vec<String> {
             " }".repeat(n / 2)
         ),
         format!("{}a{}", "while a { ".repeat(n / 2), " }".repeat(n / 2)),
+        format!("{}a{} is b", "(".repeat(n - 1), ")".repeat(n - 1)),
+        format!("a is {}b{}", "(".repeat(n - 1), ")".repeat(n - 1)),
+        // An `is` in the head at each level.
+        format!(
+            "{}a{}",
+            "if x is s @ a { ".repeat(n / 2),
+            " }".repeat(n / 2)
+        ),
     ]
 }
 

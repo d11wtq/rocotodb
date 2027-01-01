@@ -16,7 +16,9 @@
 //! form's with its base's, unless the printer puts that in parentheses.
 //! A prefix form's text begins with its operator.
 
-use super::expr::{callee_needs_parentheses, lhs_needs_parentheses, prec};
+use super::expr::{
+    callee_needs_parentheses, is_value_needs_parentheses, lhs_needs_parentheses, prec,
+};
 use crate::ast::{Expr, ExprKind, Prec};
 
 /// Whether `test` holds for `e`, or for what its text begins with, and so
@@ -41,6 +43,7 @@ pub fn leading(e: &Expr, test: impl Fn(&Expr) -> bool) -> Option<&Expr> {
 fn first(e: &Expr) -> Option<&Expr> {
     match &e.kind {
         ExprKind::Binary { op, lhs, .. } => (!lhs_needs_parentheses(*op, lhs)).then_some(lhs),
+        ExprKind::Is { value, .. } => (!is_value_needs_parentheses(value)).then_some(value),
         ExprKind::Call(c) => (!callee_needs_parentheses(&c.callee)).then_some(&c.callee),
         ExprKind::Field(f) => bare(&f.base),
         ExprKind::MethodCall(m) => bare(&m.receiver),
