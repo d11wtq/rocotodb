@@ -88,10 +88,13 @@ fn the_deepest_types_parse_and_print_on_a_small_stack() {
 fn the_deepest_patterns_parse_and_print_on_a_small_stack() {
     // Smaller than the guard's red zone, so that the first guard moves to a
     // new segment, and a recursion that skips the guard overflows this
-    // stack even with frames as small as the printer's.
-    std::thread::Builder::new()
+    // stack even with frames as small as the printer's. Dropping a tree
+    // recurses with no guard, and the depth limit is what bounds it, so the
+    // trees are dropped on the caller's stack, not this one.
+    let trees = std::thread::Builder::new()
         .stack_size(32 * 1024)
         .spawn(|| {
+            let mut trees = Vec::new();
             let n = MAX_DEPTH - 1;
             let nested =
                 |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
@@ -106,9 +109,12 @@ fn the_deepest_patterns_parse_and_print_on_a_small_stack() {
                 let text = print::pattern(&p);
                 let again = parse_pattern(&text).unwrap();
                 assert!(again.same_tree(&p), "{}", &source[..12]);
+                trees.push((p, again));
             }
+            trees
         })
         .unwrap()
         .join()
         .unwrap();
+    assert_eq!(trees.len(), 3);
 }
