@@ -68,6 +68,12 @@ pub(crate) fn sexp(e: &Expr) -> String {
             out + ")"
         }
         ExprKind::While(_) => format!("(while {})", all(&e.children())),
+        ExprKind::For(f) => format!(
+            "(for {} {} {})",
+            pattern(&f.pattern),
+            sexp(&f.iter),
+            sexp(&f.body)
+        ),
         ExprKind::Match(m) => {
             let mut out = format!("(match {}", sexp(&m.scrutinee));
             for arm in &m.arms {

@@ -33,6 +33,7 @@ fn deepest() -> Vec<String> {
         // The innermost body, `{ b }`, is two levels, one more than `a`.
         format!("{}a{}", "if ".repeat(n - 1), " { b }".repeat(n - 1)),
         format!("{}a{}", "while ".repeat(n - 1), " { b }".repeat(n - 1)),
+        format!("{}a{}", "for x in ".repeat(n - 1), " { b }".repeat(n - 1)),
         // Each body is two: the `if` or `while`, and its block.
         format!("{}a{}", "if a { ".repeat(n / 2), " }".repeat(n / 2)),
         format!(
@@ -41,6 +42,7 @@ fn deepest() -> Vec<String> {
             " }".repeat(n / 2)
         ),
         format!("{}a{}", "while a { ".repeat(n / 2), " }".repeat(n / 2)),
+        format!("{}a{}", "for x in r { ".repeat(n / 2), " }".repeat(n / 2)),
         // The innermost arm's body, `b`, is as deep as `a`.
         nested("match ", " { _ => b }"),
         nested("match x { _ => ", " }"),

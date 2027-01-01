@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals and loops (§6.1, §10), and the heads that `if`, `while`,
-//! `match` and `for` begin with.
+//! Conditionals and loops (§3.8, §6.1, §10), and the heads that `if`,
+//! `while`, `match` and `for` begin with.
 //!
 //! ```text
 //!   if     = "if" head block ( "else" "if" head block )* ( "else" block )?
 //!   match  = "match" head "{" ( arm ( "," arm )* ","? )? "}"
 //!   arm    = pattern ( "where" expr )? "=>" expr
 //!   while  = "while" head block
+//!   for    = "for" pattern "in" head block, the pattern in the head too
 //!   head   = expr, in which a `{` opens the body
 //! ```
 //!
@@ -26,9 +27,12 @@
 //!       the head
 //! ```
 //!
+//! `in` is a contextual word (§2): a name elsewhere, and after `for`'s
+//! pattern, where a name could not go on, the word.
+//!
 //! An `else if` chain is one [`If`], read by a loop, not by recursion.
-//! An arm whose body ends in a block, as a block, `if`, `match` or
-//! `while` does, needs no comma after it (§6.2), and ends at its `}`, as a
+//! An arm whose body ends in a block, as a block, `if`, `match`, `while`
+//! or `for` does, needs no comma after it (§6.2), and ends at its `}`, as a
 //! statement would.
 
 use rocoto_ir::Span;
@@ -36,7 +40,7 @@ use rocoto_ir::Span;
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::{Parsed, number_kind};
-use crate::ast::{Arm, Branch, ExprKind, If, Match, Prec, While};
+use crate::ast::{Arm, Branch, ExprKind, For, If, Match, Prec, While};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
@@ -91,6 +95,32 @@ impl Parser<'_> {
             body: Box::new(body.expr),
         });
         Parsed::node(kind, span, &[cond.depth, body.depth], at.span)
+    }
+
+    /// A `for`, from its `for`, which is taken. The pattern is in the
+    /// head, so a variant's named fields there need parentheses (§3.8).
+    pub(super) fn for_expr(&mut self, at: Token) -> Result<Parsed, ParseError> {
+        self.deeper(at.span)?;
+        let pattern = self.in_head(true, Parser::pattern)?;
+        match self.peek(0)? {
+            Some(word) if self.is_word(word, "in") => self.bump(),
+            _ => return Err(self.unexpected(Expected::In)?),
+        }
+        let iter = self.head()?;
+        let body = self.body()?;
+        self.shallower();
+        let span = at.span.to(body.outer);
+        let kind = ExprKind::For(For {
+            pattern: Box::new(pattern.pattern),
+            iter: Box::new(iter.expr),
+            body: Box::new(body.expr),
+        });
+        Parsed::node(
+            kind,
+            span,
+            &[pattern.depth, iter.depth, body.depth],
+            at.span,
+        )
     }
 
     /// A `match`, from its `match`, which is taken.

@@ -176,6 +176,7 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("match x { a where => b }", "syntax.unexpected_token", "=>"),
         ("match x { => b }", "syntax.unexpected_token", "=>"),
         ("match x { a => b", "syntax.unexpected_end", ""),
+        ("match x { a =>", "syntax.unexpected_end", ""),
         ("match x { a => b,, }", "syntax.unexpected_token", ","),
         ("match r { sno }", "syntax.unexpected_token", "}"),
     ] {

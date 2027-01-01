@@ -12,7 +12,7 @@
 //! Each statement ends with `;`, but for an expression statement that
 //! ends in a block, which needs none and ends at its `}`, as in Rust
 //! (§10). The parser knows one by how it begins: with a block, `if`,
-//! `match` or `while`, and later `for` and the like. So at the start of a
+//! `match`, `while` or `for`, and later `transaction` and the like. So at the start of a
 //! statement, `{ a; } - 1` is a block and then `-1`, while a `let` whose
 //! value is a block, `let x = { 1 }`, still needs its `;`. A `{` begins a
 //! block there only where §5 says it begins no tuple, so `{ a }` is a
@@ -146,7 +146,7 @@ impl Parser<'_> {
     }
 
     /// An expression that ends in a block, if one is next: a block, `if`,
-    /// `match` or `while`. Where a statement or an arm's body begins, it
+    /// `match`, `while` or `for`. Where a statement or an arm's body begins, it
     /// ends there, at its `}` (§6.2, §10).
     pub(super) fn block_like(&mut self) -> Result<Option<Parsed>, ParseError> {
         let Some(first) = self.peek(0)? else {
@@ -156,6 +156,7 @@ impl Parser<'_> {
             TokenKind::Punct(Punct::LBrace) if !self.tuple_ahead()? => Parser::block,
             TokenKind::Keyword(Keyword::If) => Parser::if_expr,
             TokenKind::Keyword(Keyword::Match) => Parser::match_expr,
+            TokenKind::Keyword(Keyword::For) => Parser::for_expr,
             TokenKind::Keyword(Keyword::While) => Parser::while_expr,
             _ => return Ok(None),
         };
