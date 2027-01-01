@@ -20,7 +20,7 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::write;
-use super::stmt;
+use super::{scoped, stmt};
 use crate::ast::{Expr, ExprKind, If, While};
 
 thread_local! {
@@ -30,10 +30,7 @@ thread_local! {
 
 /// Runs `f` in a head, if `head`, or out of one, as it was before after.
 pub fn in_head<T>(head: bool, f: impl FnOnce() -> T) -> T {
-    let outer = HEAD.with(|h| h.replace(head));
-    let result = f();
-    HEAD.with(|h| h.set(outer));
-    result
+    scoped::with(&HEAD, head, f)
 }
 
 /// Whether what is being written is in a head, not in brackets.
