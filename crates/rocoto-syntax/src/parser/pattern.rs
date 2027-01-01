@@ -18,8 +18,8 @@
 //!
 //! `@` binds more tightly than `|`, so `a @ b | c` is `(a @ b) | c`. A
 //! literal is a number, with a `-` directly before it if negative (§2), a
-//! string with no interpolation, or bytes. The names in braces may end
-//! with one `...`, and nothing comes after it.
+//! string with no interpolation, bytes, `true` or `false`. The names in
+//! braces may end with one `...`, and nothing comes after it.
 //!
 //! Like an expression, a pattern counts towards [`super::MAX_DEPTH`]:
 //! each node and pair of parentheses is a level.
@@ -29,8 +29,8 @@ use rocoto_ir::Span;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::{Parsed, number_kind};
 use super::{Parser, too_deep};
-use crate::ast::{Expr, FieldPattern, Fields, Ident, Pattern, PatternKind, Rest};
-use crate::lexer::{Punct, Token, TokenKind};
+use crate::ast::{Expr, ExprKind, FieldPattern, Fields, Ident, Pattern, PatternKind, Rest};
+use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
 /// A pattern as parsed: the pattern, its text with any parentheses around
@@ -267,6 +267,9 @@ impl Parser<'_> {
             TokenKind::StrOpen => self.string(token, false),
             TokenKind::BytesOpen => self.bytes(token),
             TokenKind::RawStr | TokenKind::RawBytes => self.raw(token),
+            TokenKind::Keyword(word @ (Keyword::True | Keyword::False)) => {
+                Parsed::leaf(ExprKind::Bool(word == Keyword::True), token.span)
+            }
             // Only a `-` directly before a number is part of it (§2).
             TokenKind::Punct(Punct::Minus) => match self.peek(0)? {
                 Some(n) if n.span.start() == token.span.end() => match number_kind(n) {
@@ -289,6 +292,7 @@ fn starts_literal(token: Token) -> bool {
                 | TokenKind::BytesOpen
                 | TokenKind::RawStr
                 | TokenKind::RawBytes
+                | TokenKind::Keyword(Keyword::True | Keyword::False)
                 | TokenKind::Punct(Punct::Minus)
         )
 }

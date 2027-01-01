@@ -56,7 +56,7 @@ pub enum PatternKind {
     /// A tuple, by its attributes: `{ sno, status: 20, ... }`.
     Tuple(Fields),
     /// A literal, which matches a value equal to it: a number, a string
-    /// with no interpolation, or bytes.
+    /// with no interpolation, bytes, `true` or `false`.
     Literal(Expr),
     /// `a..b` or `a..<b`, either end of which may be left out.
     Range {

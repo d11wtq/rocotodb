@@ -368,6 +368,7 @@ fn pattern() -> impl Strategy<Value = Pattern> {
     // A literal: a number, bytes, or a string with no interpolation.
     let literal = prop_oneof![
         number().prop_map(|n| node(ExprKind::Number(n))),
+        any::<bool>().prop_map(|b| node(ExprKind::Bool(b))),
         prop::collection::vec(any::<u8>(), 0..4).prop_map(|b| node(ExprKind::Bytes(b))),
         prop::option::of(text()).prop_map(|t| node(ExprKind::Str(Str {
             // The parser gives no parts for `""`, not one empty one.
@@ -446,6 +447,7 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
         number().prop_map(|n| node(ExprKind::Number(n))),
         param().prop_map(|p| node(ExprKind::Param(p))),
         Just(node(ExprKind::SelfValue)),
+        any::<bool>().prop_map(|b| node(ExprKind::Bool(b))),
         prop::collection::vec(any::<u8>(), 0..4).prop_map(|b| node(ExprKind::Bytes(b))),
     ];
     leaf.prop_recursive(8, 128, 2, |inner| {

@@ -25,6 +25,11 @@ fn each_operand_parses_as_itself() {
         ("$limit", "$limit"),
         ("$type", "$type"),
         ("self", "self"),
+        // `bool`'s values are reserved words, and quoted they are names (§2).
+        ("true", "#true"),
+        ("false", "#false"),
+        ("`true`", "true"),
+        ("bool::`false`", "bool::false"),
         ("42", "42"),
         ("1_000", "1_000"),
         ("((a))", "a"),
@@ -150,20 +155,26 @@ fn a_very_deep_script_is_refused_without_overflowing_the_stack() {
 
 /// An operand, as text, perhaps in parentheses.
 fn operand() -> impl Strategy<Value = String> {
+    // Generated names may not be keywords; the keywords that are
+    // operands are added after the filter, so it keeps them.
+    let names = prop_oneof!["[a-z][a-z0-9_]{0,3}[?!]?", "[a-z]{1,3} ?:: ?[a-z]{1,3}",].prop_filter(
+        "keywords are not names",
+        |s| {
+            s.split("::").all(|word| {
+                let word = word.trim().trim_end_matches(['?', '!']);
+                rocoto_syntax::lexer::Keyword::from_text(word).is_none()
+            })
+        },
+    );
     let leaf = prop_oneof![
-        "[a-z][a-z0-9_]{0,3}[?!]?",
+        names,
         "`[a-z]( [a-z]{1,2})?`",
         "\\$[a-z]{1,3}[?!]?",
         "-?(0|[1-9][0-9]{0,3}|0x[0-9a-f]{1,3}|[0-9]\\.[0-9]{1,2}|[0-9]e[0-9])",
         Just("self".to_owned()),
-        "[a-z]{1,3} ?:: ?[a-z]{1,3}",
-    ]
-    .prop_filter("keywords are not names", |s| {
-        s.split("::").all(|word| {
-            let word = word.trim().trim_end_matches(['?', '!']);
-            rocoto_syntax::lexer::Keyword::from_text(word).is_none()
-        })
-    });
+        Just("true".to_owned()),
+        Just("false".to_owned()),
+    ];
     (leaf, 0..4usize, " {0,2}")
         .prop_map(|(leaf, n, sp)| format!("{}{leaf}{}", format!("({sp}").repeat(n), ")".repeat(n)))
 }

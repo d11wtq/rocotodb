@@ -24,6 +24,8 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Number(n) => format!("{}{}", if n.negative { "-" } else { "" }, n.text),
         ExprKind::Param(name) => format!("${}", name.as_str()),
         ExprKind::SelfValue => "self".into(),
+        // Marked, so as not to read as a name quoted `` `true` ``.
+        ExprKind::Bool(b) => format!("#{b}"),
         ExprKind::Str(s) => {
             let mut out = "(str".to_owned();
             for part in &s.parts {

@@ -83,6 +83,9 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("a b", "syntax.unexpected_token", "b"),
         ("let", "syntax.unexpected_end", ""),
         ("let 1 = 2", "syntax.unexpected_token", "1"),
+        // No name can hide `true` or `false` (§2).
+        ("let true = 2", "syntax.unexpected_token", "true"),
+        ("false := 2", "syntax.invalid_assignment", "false"),
         ("let x 2", "syntax.unexpected_token", "2"),
         ("let x =", "syntax.unexpected_end", ""),
         ("let x = 1 let y = 2", "syntax.unexpected_token", "let"),

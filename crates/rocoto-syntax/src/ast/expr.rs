@@ -36,6 +36,8 @@ pub enum ExprKind {
     Param(Name),
     /// `self`: the value inside a type's `where` (§3.2).
     SelfValue,
+    /// `true` or `false`, `bool`'s two values (§2).
+    Bool(bool),
     /// A string, such as `"total: #{n}"` or `r"C:\temp"`.
     Str(Str),
     /// Bytes, such as `b"\x7fELF"` or `br"\d"`.
@@ -227,6 +229,7 @@ impl Expr {
             | ExprKind::Number(_)
             | ExprKind::Param(_)
             | ExprKind::SelfValue
+            | ExprKind::Bool(_)
             | ExprKind::Bytes(_) => vec![],
             ExprKind::Unary { operand, .. } => vec![operand],
             ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
@@ -322,6 +325,7 @@ impl Expr {
                 | ExprKind::Number(_)
                 | ExprKind::Param(_)
                 | ExprKind::SelfValue
+                | ExprKind::Bool(_)
                 | ExprKind::Bytes(_)),
                 b,
             ) => a == b,

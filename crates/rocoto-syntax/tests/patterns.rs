@@ -47,6 +47,10 @@ fn a_literal_matches_a_value_equal_to_it() {
         ("r\"C:\\temp\"", "(str \"C:\\\\temp\")"),
         ("b\"\\x00\"", "(bytes \"\\0\")"),
         ("br\"x\"", "(bytes \"x\")"),
+        ("true", "#true"),
+        ("false", "#false"),
+        // Quoted, it is a name, which binds (§2).
+        ("`true`", "true"),
     ] {
         assert_eq!(parsed_pattern(source), tree, "{source}");
     }
@@ -66,6 +70,7 @@ fn a_range_may_leave_out_one_end() {
         ("1.5..<2.5", "(..< 1.5 2.5)"),
         ("\"a\"..\"m\"", "(.. (str \"a\") (str \"m\"))"),
         ("0..<18 | 65..", "(| (..< 0 18) (.. 65 _))"),
+        ("false..true", "(.. #false #true)"),
         ("a @ 1..", "(@ a (.. 1 _))"),
     ] {
         assert_eq!(parsed_pattern(source), tree, "{source}");
@@ -84,7 +89,7 @@ fn a_variant_s_fields_match_by_position_or_by_name() {
         ("some(a | b)", "(some() (| a b))"),
         (
             "weapon::rifle { caliber, auto: true, ... }",
-            "(weapon::rifle{} caliber auto: true ...)",
+            "(weapon::rifle{} caliber auto: #true ...)",
         ),
         ("a { b: c | d }", "(a{} b: (| c d))"),
         ("a { ...rest }", "(a{} ...rest)"),
@@ -107,7 +112,8 @@ fn a_tuple_pattern_matches_by_attribute() {
         ("{ a, ...rest, }", "({} a ...rest)"),
         ("{ t: { u, ... }, ... }", "({} t: ({} u ...) ...)"),
         // A pun binds its field, even one named as a variant is (§6.2).
-        ("{ true }", "({} true)"),
+        ("{ pending }", "({} pending)"),
+        ("{ `true` }", "({} true)"),
         ("s @ { a } | {}", "(| (@ s ({} a)) ({}))"),
         ("{ ...`a b` }", "({} ...a b)"),
     ] {
@@ -173,6 +179,9 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("{ ...a, ...b }", "syntax.unexpected_token", "..."),
         ("{ ...a b }", "syntax.unexpected_token", "b"),
         ("{ 1 }", "syntax.unexpected_token", "1"),
+        // `true` is no name, so it can't be a pun (§6.2).
+        ("{ true }", "syntax.unexpected_token", "true"),
+        ("true @ a", "syntax.unexpected_token", "@"),
         ("{ a: }", "syntax.unexpected_token", "}"),
         ("{ a b }", "syntax.unexpected_token", "b"),
         ("{ a", "syntax.unexpected_end", ""),
@@ -186,7 +195,10 @@ fn what_is_missing_is_said_where_it_is_missing() {
     }
     let message = |s| parse_pattern(s).unwrap_err().to_string();
     assert_eq!(message("+"), "expected a pattern");
-    assert_eq!(message("..a"), "expected a number, a string or bytes");
+    assert_eq!(
+        message("..a"),
+        "expected a number, a string, bytes, `true` or `false`"
+    );
     assert_eq!(
         message("\"#{a}\""),
         "a string in a pattern cannot interpolate, since its value must be known"
@@ -314,10 +326,15 @@ fn text() -> impl Strategy<Value = String> {
         Just("_".to_owned()),
         Just("ready?".to_owned())
     ];
-    let leaf = (name, prop::option::of("x[a-z]?")).prop_map(|(a, b)| match b {
+    let path = (name, prop::option::of("x[a-z]?")).prop_map(|(a, b)| match b {
         Some(b) if a != "_" => format!("{a}::{b}"),
         _ => a,
     });
+    let leaf = prop_oneof![
+        3 => path,
+        1 => Just("true".to_owned()),
+        1 => Just("false".to_owned()),
+    ];
     leaf.prop_recursive(5, 48, 3, |inner| {
         prop_oneof![
             (inner.clone(), " {0,2}").prop_map(|(p, sp)| format!("({sp}{p}{sp})")),
