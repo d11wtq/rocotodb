@@ -88,7 +88,8 @@ pub enum Expected {
     /// The start of a pattern (§6.2): a name, a literal, `_`, `(`, `{`,
     /// `..` or `..<`.
     Pattern,
-    /// A literal: a number, a string or bytes, as a range's end (§6.2).
+    /// A literal: a number, a string, bytes, `true` or `false`, as a
+    /// range's end (§6.2).
     Literal,
     /// This symbol.
     Punct(Punct),
@@ -148,7 +149,7 @@ impl fmt::Display for Expected {
             Expected::Type => f.write_str("a type"),
             Expected::TypeArg => f.write_str("a type or a number"),
             Expected::Pattern => f.write_str("a pattern"),
-            Expected::Literal => f.write_str("a number, a string or bytes"),
+            Expected::Literal => f.write_str("a number, a string, bytes, `true` or `false`"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),

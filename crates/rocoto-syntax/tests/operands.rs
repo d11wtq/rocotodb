@@ -25,6 +25,11 @@ fn each_operand_parses_as_itself() {
         ("$limit", "$limit"),
         ("$type", "$type"),
         ("self", "self"),
+        // `bool`'s values are reserved words, and quoted they are names (§2).
+        ("true", "#true"),
+        ("false", "#false"),
+        ("`true`", "true"),
+        ("bool::`false`", "bool::false"),
         ("42", "42"),
         ("1_000", "1_000"),
         ("((a))", "a"),
@@ -156,6 +161,8 @@ fn operand() -> impl Strategy<Value = String> {
         "\\$[a-z]{1,3}[?!]?",
         "-?(0|[1-9][0-9]{0,3}|0x[0-9a-f]{1,3}|[0-9]\\.[0-9]{1,2}|[0-9]e[0-9])",
         Just("self".to_owned()),
+        Just("true".to_owned()),
+        Just("false".to_owned()),
         "[a-z]{1,3} ?:: ?[a-z]{1,3}",
     ]
     .prop_filter("keywords are not names", |s| {

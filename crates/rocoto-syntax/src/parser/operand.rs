@@ -45,7 +45,7 @@ pub(super) struct Parsed {
 
 impl Parsed {
     /// An operand with no operands of its own.
-    fn leaf(kind: ExprKind, span: Span) -> Result<Self, ParseError> {
+    pub(super) fn leaf(kind: ExprKind, span: Span) -> Result<Self, ParseError> {
         Parsed::node(kind, span, &[], span)
     }
 
@@ -163,6 +163,10 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();
                 Parsed::leaf(ExprKind::SelfValue, token.span)
+            }
+            TokenKind::Keyword(word @ (Keyword::True | Keyword::False)) => {
+                self.bump();
+                Parsed::leaf(ExprKind::Bool(word == Keyword::True), token.span)
             }
             _ => match number_kind(token) {
                 Some(kind) => self.number(token, kind, None),

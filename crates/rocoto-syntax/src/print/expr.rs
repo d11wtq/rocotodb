@@ -63,6 +63,7 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         // A parameter's name is always bare: the lexer reads no other.
         ExprKind::Param(param) => write!(out, "${}", param.as_str()),
         ExprKind::SelfValue => out.write_str("self"),
+        ExprKind::Bool(b) => out.write_str(if *b { "true" } else { "false" }),
         ExprKind::Str(s) => string::string(out, s),
         ExprKind::Bytes(b) => string::bytes(out, b),
         ExprKind::Block(b) => stmt::block_expr(out, e, b),
@@ -295,6 +296,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
         | ExprKind::Number(_)
         | ExprKind::Param(_)
         | ExprKind::SelfValue
+        | ExprKind::Bool(_)
         | ExprKind::Str(_)
         | ExprKind::Bytes(_)
         | ExprKind::Block(_)

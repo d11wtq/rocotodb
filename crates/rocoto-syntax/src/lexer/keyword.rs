@@ -75,6 +75,8 @@ keywords! {
     Revoke = "revoke",
     Use = "use",
     Ref = "ref",
+    True = "true",
+    False = "false",
 }
 
 #[cfg(test)]
@@ -101,7 +103,7 @@ mod tests {
         let words: Vec<_> = Keyword::ALL.iter().map(|k| k.as_str()).collect();
         let spec = "let const fn if else match for while break continue return where is \
                     insert update delete drop alter and or not protocol impl self \
-                    grant revoke use ref";
+                    grant revoke use ref true false";
         assert_eq!(words, spec.split_whitespace().collect::<Vec<_>>());
     }
 }
