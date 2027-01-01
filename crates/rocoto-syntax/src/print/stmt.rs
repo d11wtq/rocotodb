@@ -138,10 +138,13 @@ thread_local! {
     static LEAD: Cell<*const Expr> = const { Cell::new(std::ptr::null()) };
 }
 
-/// Whether `e` ends a statement that begins with it, as a block and an
-/// `if` do (§10).
+/// Whether `e` ends a statement that begins with it, as a block, an `if`
+/// and a `while` do (§10).
 fn ends_a_statement(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Block(_) | ExprKind::If(_))
+    matches!(
+        e.kind,
+        ExprKind::Block(_) | ExprKind::If(_) | ExprKind::While(_)
+    )
 }
 
 /// Whether `e` is what a statement's writer is to put in parentheses. The

@@ -11,8 +11,8 @@
 //!
 //! Each statement ends with `;`, but for an expression statement that
 //! ends in a block, which needs none and ends at its `}`, as in Rust
-//! (§10). The parser knows one by how it begins: with a block or `if`,
-//! and later `while`, `match` and the like. So at the start of a
+//! (§10). The parser knows one by how it begins: with a block, `if` or
+//! `while`, and later `match`, `for` and the like. So at the start of a
 //! statement, `{ a; } - 1` is a block and then `-1`, while a `let` whose
 //! value is a block, `let x = { 1 }`, still needs its `;`. A `{` begins a
 //! block there only where §5 says it begins no tuple, so `{ a }` is a
@@ -127,6 +127,10 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::If) => {
                 self.bump();
                 Some(self.if_expr(first)?)
+            }
+            TokenKind::Keyword(Keyword::While) => {
+                self.bump();
+                Some(self.while_expr(first)?)
             }
             _ => None,
         };

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals (§6.1).
+//! Conditionals and loops (§6.1, §10).
 //!
 //! ```text
 //!   if a { x } else if b { y } else { z }    If { [a => x, b => y], else: z }
+//!   while n < 10 { n := n + 1; }             While { n < 10, body }
 //! ```
 //!
 //! An `if` holds its `else if`s side by side, not one inside another, so a
@@ -30,6 +31,15 @@ pub struct Branch {
     pub cond: Expr,
     /// The body: a block.
     pub body: Expr,
+}
+
+/// `while c { … }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct While {
+    /// The head: what must be `true` for the body to run again.
+    pub cond: Box<Expr>,
+    /// The body: a block.
+    pub body: Box<Expr>,
 }
 
 impl If {

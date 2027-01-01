@@ -10,7 +10,7 @@
 use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
-use super::control::If;
+use super::control::{If, While};
 use super::postfix::{Call, Field, Index, MethodCall};
 use super::stmt::{Block, Stmt};
 use super::string::Str;
@@ -75,6 +75,8 @@ pub enum ExprKind {
     Tuple(Tuple),
     /// `if c { … } else { … }` (§6.1).
     If(If),
+    /// `while c { … }` (§10).
+    While(While),
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -252,6 +254,7 @@ impl Expr {
                 .chain(b.value.as_deref())
                 .collect(),
             ExprKind::If(i) => i.exprs().collect(),
+            ExprKind::While(w) => vec![&w.cond, &w.body],
         }
     }
 
@@ -324,7 +327,8 @@ impl Expr {
             // `else`, so the same number of children is the same shape.
             (ExprKind::Call(_), ExprKind::Call(_))
             | (ExprKind::Index(_), ExprKind::Index(_))
-            | (ExprKind::If(_), ExprKind::If(_)) => true,
+            | (ExprKind::If(_), ExprKind::If(_))
+            | (ExprKind::While(_), ExprKind::While(_)) => true,
             // The rest hold no expressions, so compare whole.
             (
                 a @ (ExprKind::Path(_)
