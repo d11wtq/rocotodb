@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals, and the heads that they and loops begin with (§6.1).
+//! Conditionals and loops, and the heads they begin with (§6.1).
 //!
 //! In a head, a `{` opens the body, so what would write one at the head's
 //! own level is written in parentheses: a brace form, a tuple or a block.
@@ -21,7 +21,7 @@ use std::fmt::{self, Write};
 
 use super::expr::write;
 use super::{scoped, stmt};
-use crate::ast::{Expr, ExprKind, If};
+use crate::ast::{Expr, ExprKind, If, While};
 
 thread_local! {
     /// Whether what is being written is in a head, not in brackets.
@@ -63,6 +63,14 @@ pub fn if_expr(out: &mut impl Write, i: &If) -> fmt::Result {
         body(out, otherwise)?;
     }
     Ok(())
+}
+
+/// Writes the `while` `w`.
+pub fn while_expr(out: &mut impl Write, w: &While) -> fmt::Result {
+    out.write_str("while ")?;
+    head(out, &w.cond)?;
+    out.write_char(' ')?;
+    body(out, &w.body)
 }
 
 /// Writes the head `e`.

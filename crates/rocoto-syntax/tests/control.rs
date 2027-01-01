@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! `if` (§6.1): its heads, which end at the `{` of the body, its bodies,
-//! which are always blocks, and how it ends a statement that begins with
-//! it.
+//! `if` and `while` (§6.1, §10): their heads, which end at the `{` of
+//! the body, their bodies, which are always blocks, and how each ends a
+//! statement that begins with it.
 
 mod common;
 
@@ -37,12 +37,30 @@ fn an_if_has_branches_and_perhaps_an_else() {
 }
 
 #[test]
+fn a_while_has_a_head_and_a_body() {
+    for (source, tree) in [
+        (
+            "while n < 10 { n := n + 1; }",
+            "(while (< n 10) (block (:= n (+ n 1))))",
+        ),
+        ("while more { }", "(while more (block))"),
+        (
+            "while a { while b { c } }",
+            "(while a (block (while b (block c))))",
+        ),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+}
+
+#[test]
 fn a_body_is_a_block_even_where_it_would_be_a_tuple() {
     // §6.1: after a head, `{` opens the body, and `{ a }` elsewhere is a
     // tuple (§5).
     for (source, tree) in [
         ("if c { a }", "(if c (block a))"),
         ("if c { a } else { b }", "(if c (block a) (else (block b)))"),
+        ("while c { a }", "(while c (block a))"),
         ("if c { { a } }", "(if c (block (tuple a)))"),
     ] {
         assert_eq!(parsed(source), tree, "{source}");
@@ -72,11 +90,15 @@ fn a_head_ends_at_its_first_brace() {
         // `tuple {` is a tuple elsewhere (§6.3), but here the name, then
         // the body.
         ("if tuple { a }", "(if tuple (block a))"),
-        ("if t.ok? { a }", "(if (.ok? t) (block a))"),
+        ("while t.ok? { a }", "(while (.ok? t) (block a))"),
         // A head may hold an `if`, whose own body ends its own head.
         (
             "if if a { b } else { c } { d }",
             "(if (if a (block b) (else (block c))) (block d))",
+        ),
+        (
+            "while while a { b } = c { d }",
+            "(while (= (while a (block b)) c) (block d))",
         ),
     ] {
         assert_eq!(parsed(source), tree, "{source}");
@@ -113,7 +135,7 @@ fn in_an_expression_an_if_is_an_operand() {
 }
 
 #[test]
-fn an_if_at_the_start_of_a_statement_ends_it() {
+fn an_if_or_while_at_the_start_of_a_statement_ends_it() {
     // §10: `if a { b } - 1` is the `if`, then `-1`.
     for (source, stmts) in [
         ("if a { b } - 1", "(; (if a (block b))) (; (- 1))"),
@@ -121,7 +143,7 @@ fn an_if_at_the_start_of_a_statement_ends_it() {
             "if a { b } else { c } - 1",
             "(; (if a (block b) (else (block c)))) (; (- 1))",
         ),
-        ("if a { b; } x", "(; (if a (block (; b)))) (; x)"),
+        ("while a { b; } x", "(; (while a (block (; b)))) (; x)"),
         (
             "if a { b } if c { d }",
             "(; (if a (block b))) (; (if c (block d)))",
@@ -142,6 +164,7 @@ fn an_if_at_the_start_of_a_statement_ends_it() {
 fn what_is_missing_is_said_where_it_is_missing() {
     for (source, code, at) in [
         ("if { a } = b { c }", "syntax.unexpected_token", "{"),
+        ("while { a } { b }", "syntax.unexpected_token", "{"),
         ("if a", "syntax.unexpected_end", ""),
         ("if a b", "syntax.unexpected_token", "b"),
         ("if { b }", "syntax.unexpected_token", "{"),
@@ -154,6 +177,7 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ),
         ("if a { b", "syntax.unexpected_end", ""),
         ("else { a }", "syntax.unexpected_token", "else"),
+        ("while a", "syntax.unexpected_end", ""),
     ] {
         assert_eq!(refused(source), (code, at.into()), "{source}");
     }
@@ -192,6 +216,8 @@ fn spans_run_from_the_keyword_to_the_last_brace() {
         .map(|e| e.span.text(source).unwrap())
         .collect();
     assert_eq!(texts, ["a", "{ b }", "c", "{ d }", "{ e }"]);
+    let source = "while (a) { b; }";
+    assert_eq!(parse_expr(source).unwrap().span, Span::new(0, source.len()));
 }
 
 #[test]
@@ -219,6 +245,8 @@ fn a_head_and_a_body_are_each_a_level_below_their_if() {
     // The head: `a` in `n` parentheses is `n + 1` deep, and the `if` one more.
     assert_eq!(bound(n - 1, "if X { b }"), Ok(()));
     assert_eq!(bound(n, "if X { b }"), Err(ParseErrorKind::TooDeep));
+    assert_eq!(bound(n - 1, "while X { b }"), Ok(()));
+    assert_eq!(bound(n, "while X { b }"), Err(ParseErrorKind::TooDeep));
     // A body: its block is one more level.
     assert_eq!(bound(n - 2, "if a { b } else { X }"), Ok(()));
     assert_eq!(
@@ -230,6 +258,8 @@ fn a_head_and_a_body_are_each_a_level_below_their_if() {
         bound(n - 1, "if a { b } else if c { X }"),
         Err(ParseErrorKind::TooDeep)
     );
+    assert_eq!(bound(n - 2, "while a { X }"), Ok(()));
+    assert_eq!(bound(n - 1, "while a { X }"), Err(ParseErrorKind::TooDeep));
 }
 
 /// A writer that panics when it is to write `at`.

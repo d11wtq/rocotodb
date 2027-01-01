@@ -32,13 +32,15 @@ fn deepest() -> Vec<String> {
         format!("{}a{}", "(-".repeat(n / 2), ")".repeat(n / 2)),
         // The innermost body, `{ b }`, is two levels, one more than `a`.
         format!("{}a{}", "if ".repeat(n - 1), " { b }".repeat(n - 1)),
-        // Each body is two: the `if`, and its block.
+        format!("{}a{}", "while ".repeat(n - 1), " { b }".repeat(n - 1)),
+        // Each body is two: the `if` or `while`, and its block.
         format!("{}a{}", "if a { ".repeat(n / 2), " }".repeat(n / 2)),
         format!(
             "{}a{}",
             "if a { b } else if c { ".repeat(n / 2),
             " }".repeat(n / 2)
         ),
+        format!("{}a{}", "while a { ".repeat(n / 2), " }".repeat(n / 2)),
     ]
 }
 

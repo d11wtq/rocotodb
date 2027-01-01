@@ -13,7 +13,7 @@ use rocoto_syntax::ast::{
     Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field, FieldPattern,
     Fields, Heading, HeadingEntry, Ident, If, Index, Let, MethodCall, Number, NumberKind, Path,
     Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
-    Type, TypeArg, TypeKind, UnaryOp,
+    Type, TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -159,6 +159,7 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "if a{b}else if c{d}else{e}",
             "if a { b } else if c { d } else { e }",
         ),
+        ("while a{b;}", "while a { b; }"),
         // In a head, what would write a `{` at its level is in parentheses,
         // and only that (§6.1).
         ("if (t { b }) = k { c }", "if (t { b }) = k { c }"),
@@ -178,6 +179,7 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "if a { t { b } } else { u { c } }",
             "if a { t { b } } else { u { c } }",
         ),
+        ("while (t { b }) = k { c }", "while (t { b }) = k { c }"),
         // After an `if` in a head, the head goes on.
         (
             "if (if a { b } else { c }) = (t { d }) { e }",
@@ -186,6 +188,7 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         // An `if` or `while` begins a statement only where it is not in
         // parentheses, as a block does.
         ("{ (if a { b }) - 1 }", "{ (if a { b }) - 1 }"),
+        ("{ (while a { b; }).f }", "{ (while a { b; }).f }"),
         ("{ x - if a { b } }", "{ x - if a { b } }"),
         ("(if a { b }) - 1", "if a { b } - 1"),
     ] {
@@ -558,6 +561,10 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                         .collect(),
                     otherwise: otherwise.map(Box::new),
                 }))),
+            (inner.clone(), block(inner)).prop_map(|(cond, body)| node(ExprKind::While(While {
+                cond: Box::new(cond),
+                body: Box::new(body),
+            }))),
         ]
     })
 }

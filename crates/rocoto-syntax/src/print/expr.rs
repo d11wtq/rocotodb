@@ -80,6 +80,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::Bytes(b) => string::bytes(out, b),
         ExprKind::Block(b) => stmt::block(out, b),
         ExprKind::If(i) => control::if_expr(out, i),
+        ExprKind::While(w) => control::while_expr(out, w),
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
             let parenthesize = prec(operand) < op.prec();
@@ -316,6 +317,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
         | ExprKind::Bytes(_)
         | ExprKind::Block(_)
         | ExprKind::If(_)
+        | ExprKind::While(_)
         | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

@@ -290,6 +290,7 @@ fn tree() -> impl Strategy<Value = String> {
                     }
                     out
                 }),
+            (inner.clone(), inner.clone()).prop_map(|(c, b)| format!("while ({c}) {{ ({b}); }}")),
             (
                 prop::collection::vec((inner.clone(), "(let v = |v := |w := x, v := )?"), 0..3),
                 prop::option::of(inner)

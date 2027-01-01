@@ -11,7 +11,7 @@
 //!   ( … )                                          parentheses
 //!   { let x = 1; x + 1 }                           a block (§10)
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
-//!   if a { b } else { c }                          a conditional (§6.1)
+//!   if a { b } else { c }   while a { b }          control flow (§6.1)
 //!   -a   not a                                     prefix operators
 //! ```
 //!
@@ -170,6 +170,10 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::If) => {
                 self.bump();
                 self.if_expr(token)
+            }
+            TokenKind::Keyword(Keyword::While) => {
+                self.bump();
+                self.while_expr(token)
             }
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();

@@ -67,6 +67,7 @@ pub(crate) fn sexp(e: &Expr) -> String {
             }
             out + ")"
         }
+        ExprKind::While(_) => format!("(while {})", all(&e.children())),
     }
 }
 

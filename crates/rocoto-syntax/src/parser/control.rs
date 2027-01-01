@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals (§6.1), and the heads that `if`, `while`, `match` and
-//! `for` begin with.
+//! Conditionals and loops (§6.1, §10), and the heads that `if`, `while`,
+//! `match` and `for` begin with.
 //!
 //! ```text
 //!   if     = "if" head block ( "else" "if" head block )* ( "else" block )?
+//!   while  = "while" head block
 //!   head   = expr, in which a `{` opens the body
 //! ```
 //!
@@ -28,7 +29,7 @@
 use super::Parser;
 use super::error::{Expected, ParseError};
 use super::operand::Parsed;
-use crate::ast::{Branch, ExprKind, If, Prec};
+use crate::ast::{Branch, ExprKind, If, Prec, While};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
@@ -69,6 +70,20 @@ impl Parser<'_> {
             otherwise,
         });
         Parsed::node(kind, at.span.to(end), &depths, at.span)
+    }
+
+    /// A `while`, from its `while`, which is taken.
+    pub(super) fn while_expr(&mut self, at: Token) -> Result<Parsed, ParseError> {
+        self.deeper(at.span)?;
+        let cond = self.head()?;
+        let body = self.body()?;
+        self.shallower();
+        let span = at.span.to(body.outer);
+        let kind = ExprKind::While(While {
+            cond: Box::new(cond.expr),
+            body: Box::new(body.expr),
+        });
+        Parsed::node(kind, span, &[cond.depth, body.depth], at.span)
     }
 
     /// A head: an expression that ends at the `{` of its body.
