@@ -23,7 +23,7 @@ use std::fmt::{self, Write};
 use super::expr::{operand_of, path, write};
 use super::first::leading;
 use super::name::name;
-use super::ty;
+use super::{scoped, ty};
 use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind};
 
 /// `script` as text, a statement to a line.
@@ -124,11 +124,9 @@ pub(super) fn statement_expr(out: &mut impl Write, e: &Expr) -> fmt::Result {
         Some(lead) if !std::ptr::eq(lead, e) => lead,
         _ => return write(out, e),
     };
-    LEAD.with(|l| l.set(lead));
-    let written = write(out, e);
-    // Taken when the block is written, but cleared here whatever happens.
-    LEAD.with(|l| l.set(std::ptr::null()));
-    written
+    // Taken when the block is written, and put back after, even if the
+    // writer panics.
+    scoped::with(&LEAD, std::ptr::from_ref(lead), || write(out, e))
 }
 
 thread_local! {

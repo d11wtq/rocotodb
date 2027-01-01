@@ -135,6 +135,11 @@ with enum
 Numbers are written as in Rust, and strings as in Ruby, which has the same
 `#{}` interpolation.
 
+**Booleans:** `true` and `false` are `bool`'s two values (§3.1). They are
+reserved words, so they mean the same everywhere and need no expected
+type: `let done = true;` makes a `bool`. No name can hide them. A field,
+variable or variant with one of these names is quoted: `` `true` ``.
+
 **Integers:** `42`, `1_000_000`, `0xff`, `0o17`, `0b1010`. An underscore
 may sit between any two digits.
 
@@ -189,7 +194,7 @@ ASCII. They take the escapes of strings except `\u` and `\#`, and add
 
 | Type | Notes |
 |---|---|
-| `bool` | |
+| `bool` | Built in as ``enum { `false`, `true` }`` (§3.2), deriving `ordered`, so `false < true`. Its variants are written `true` and `false` (§2), or in full as ``bool::`true` ``. A `match` on one is checked like any other. It is stored and sent as Arrow's `Boolean`, not in the tagged form of other enums (§13). |
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
 | `f32 f64` | NaN is excluded; see §4. |
 | `decimal<p, s>` | Exact decimals, for money. See below. |
@@ -1113,8 +1118,15 @@ for t in (r { sno, city }) { ... }
 if (t { sno }) = key { ... }
 ```
 
-After `is`, a pattern's own braces are part of the pattern, so
-`if t is { sno, ... } { ... }` needs none.
+After `is`, a pattern that begins with `{` is a tuple pattern (§6.2), so
+`if t is { sno, ... } { ... }` needs no parentheses. But a `{` after a path
+opens the body, as it does after an expression. So named fields need
+parentheses in a head:
+
+```
+if w is (weapon::rifle { caliber, ... }) { ... }
+if w is arrow::flint { ... }              // a variant with no fields, then the body
+```
 
 ### 6.2 Pattern matching
 
@@ -1129,11 +1141,55 @@ match status {
 - A match must be exhaustive.
 - A guard is written `where`, not Rust's `if`.
 - Arms use `=>`, and `->` is kept for return types and for `rename` (§7.3).
-- Named fields match with `variant { a, b: 1, ... }`, and tuples with
-  `{ a, b: 1, ... }`. A bare name binds the field of that name (§5,
-  punning), and `...` stands for the remaining fields.
+- Arms are separated by commas, and the last may have one too. As in
+  Rust, an arm whose body is a block needs none.
+- A guard is an expression, and ends at `=>`. A clause (§6.3) in it needs
+  parentheses.
 
-`x is pattern` tests a match and returns a `bool`. Names it binds are in
+| Pattern | Matches |
+|---|---|
+| `_` | anything |
+| `n` | anything, and binds it as `n`, unless `n` is a variant of the matched type (§3.2) |
+| `order_status::shipped`, `app::limit` | that variant, or a value equal to that constant (§9) |
+| `some(n)`, `distance::metres(m)` | a variant, and its fields by position |
+| `weapon::rifle { caliber, auto: true, ... }` | a variant, and its fields by name |
+| `{ sno, status: 20, ... }` | a tuple, by its attributes |
+| `20`, `-1`, `"London"`, `b"\x00"`, `true` | a value equal to the literal |
+| `0..<18`, `65..`, `..0` | a value in the range |
+| `a @ 0..<18`, `s @ (pending \| shipped)` | what the pattern after `@` matches, and binds it as `a` or `s` |
+| `pending \| shipped` | what either pattern matches |
+| `(p)` | what `p` matches |
+
+- A quoted name is a name, so `` `_` `` binds a variable called `_`.
+- In braces, a bare name binds the field of that name (§5, punning),
+  even when it is also the name of a variant: `{ pending }` binds a field
+  called `pending`. To test for the variant, write it out:
+  `{ status: pending }`. `true` and `false` are not names (§2), so
+  `{ true }` is an error. A field of that name is bound as `` { `true` } ``,
+  and tested as `` { `true`: true } ``.
+  `name: p` matches the field with `p`. Without `...`, every field must be
+  listed. `...` stands for the remaining fields, and `...rest` binds them
+  as a tuple. There is at most one, and it comes last.
+- A variant with no fields is written without parentheses (§3.2).
+- A literal takes the type of what it matches, as in an expression (§2).
+  A string pattern has no interpolation, since its value must be known.
+- A range's ends are literals of the same type. A range pattern is a test
+  and is never enumerated, so, unlike a range value (§3.7), it needs only
+  `ordered` (§3.6), and either end may be left out: `65..` is `n >= 65`.
+- `|` binds most loosely, and each alternative must bind the same names,
+  with the same types. In a pattern it is never union, so
+  `x is pending | shipped` tests for either variant.
+- `@` binds more tightly than `|`, so `s @ pending | shipped` is
+  `(s @ pending) | shipped`, which is an error, since only one side binds
+  `s`. The name before `@` always binds, even when the matched type has a
+  variant of that name. Unlike a guard, the pattern after `@` counts
+  when the checker decides whether a match is exhaustive.
+- A pattern counts towards the depth limit (§6.3), as an expression does.
+- **Deferred:** array patterns. A guard covers them for now.
+
+`x is pattern` tests a match and returns a `bool`. The pattern reaches as
+far as a pattern can, so in `x is some(n) and n > 0` it ends before `and`.
+Names it binds are in
 scope to the right of `and`, but not under `or` or `not`, as with Rust's let
 chains:
 
@@ -2372,7 +2428,8 @@ x := 5                        // {}, which shows nothing
   array an `Array`, and `{}` gives `nil`.
 
 Enum values, `option` and `result` included, cross in a tagged form that
-loses nothing, in both directions. Many client languages, such as Ruby and
+loses nothing, in both directions. `bool` is the exception: it crosses as
+a native Boolean (§3.1), as `auto: false` does below. Many client languages, such as Ruby and
 TypeScript, have no enums of their own, and this form suits them all:
 
 ```
