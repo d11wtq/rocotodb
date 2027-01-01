@@ -93,6 +93,7 @@ fn an_arm_whose_body_ends_in_a_block_needs_no_comma() {
         ("match x { a => if p { b } else { c } - 1 }", "-"),
         ("match x { a => { b; } + 1 }", "+"),
         ("match x { a => { b; } and c }", "and"),
+        ("match x { a => { b; } is _ }", "is"),
     ] {
         assert_eq!(
             refused(source),
@@ -105,6 +106,7 @@ fn an_arm_whose_body_ends_in_a_block_needs_no_comma() {
         "match x { a => { b; } - 1 => c }",
         "match x { a => { b; } -x => c }",
         "match x { a => { b; } +1 => c }",
+        "match x { a => { b; } is _ }",
     ] {
         let e = parse_expr(source).unwrap_err();
         assert_eq!(e.kind, ParseErrorKind::ArmEnded, "{source}");
