@@ -757,39 +757,6 @@ proptest! {
     }
 
     #[test]
-    fn printing_then_parsing_a_script_gives_the_same_statements(
-        stmts in prop::collection::vec(stmt(tree()), 0..4),
-    ) {
-        let text = print::script(&Script { stmts: stmts.clone() });
-        let again = parse_script(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
-        prop_assert_eq!(stmts.len(), again.stmts.len(), "{:?}", text);
-        for (a, b) in stmts.iter().zip(&again.stmts) {
-            prop_assert!(a.same_shape(b), "{:?}", text);
-            let (xs, ys) = (a.exprs(), b.exprs());
-            prop_assert!(xs.iter().zip(&ys).all(|(x, y)| same(x, y)), "{:?}", text);
-        }
-    }
-
-    #[test]
-    fn printing_then_parsing_gives_the_same_tree(e in tree()) {
-        let text = print::expr(&e);
-        let again = parse_expr(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
-        prop_assert!(same(&e, &again), "{} printed as {text:?}, read as {}", sexp(&e), sexp(&again));
-    }
-
-    #[test]
-    fn printing_needs_no_parenthesis_it_leaves_out(e in tree()) {
-        // Each pair it writes is needed: without it, the tree changes.
-        let text = print::expr(&e);
-        for (open, close) in pairs(&text) {
-            let without = format!("{}{}{}", &text[..open], &text[open + 1..close], &text[close + 1..]);
-            if let Ok(other) = parse_expr(&without) {
-                prop_assert!(!same(&e, &other), "{text:?}: the pair at {open} is not needed");
-            }
-        }
-    }
-
-    #[test]
     fn a_parsed_tree_prints_no_deeper_than_its_source(
         source in "[a-c1 ()+*?<.=-]{0,40}|(not |and |- |\\( |\\) |a |1 |< |\\?\\? |\\* ){0,16}",
     ) {
@@ -800,6 +767,75 @@ proptest! {
             prop_assert_eq!(print::expr(&again), text);
         }
     }
+}
+
+// The trees' generator nests proptest's strategies deeply, and in a debug
+// build their value trees are large, so generating one can take more
+// stack than a test thread has. These run on a thread of their own with
+// more. The parser and printer need no such room: tests/stack.rs runs
+// them on small stacks.
+
+/// The default config, with the file whose regressions to replay and
+/// record, which the closure form of `proptest!` leaves out.
+fn config() -> ProptestConfig {
+    ProptestConfig {
+        source_file: Some(file!()),
+        ..ProptestConfig::default()
+    }
+}
+
+/// Runs `f` on a thread with a large stack, and panics as it does.
+fn on_a_large_stack(f: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(f)
+        .unwrap();
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
+fn printing_then_parsing_a_script_gives_the_same_statements() {
+    on_a_large_stack(|| {
+        proptest!(config(), |(stmts in prop::collection::vec(stmt(tree()), 0..4))| {
+            let text = print::script(&Script { stmts: stmts.clone() });
+            let again = parse_script(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+            prop_assert_eq!(stmts.len(), again.stmts.len(), "{:?}", text);
+            for (a, b) in stmts.iter().zip(&again.stmts) {
+                prop_assert!(a.same_shape(b), "{:?}", text);
+                let (xs, ys) = (a.exprs(), b.exprs());
+                prop_assert!(xs.iter().zip(&ys).all(|(x, y)| same(x, y)), "{:?}", text);
+            }
+        });
+    });
+}
+
+#[test]
+fn printing_then_parsing_gives_the_same_tree() {
+    on_a_large_stack(|| {
+        proptest!(config(), |(e in tree())| {
+            let text = print::expr(&e);
+            let again = parse_expr(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
+            prop_assert!(same(&e, &again), "{} printed as {text:?}, read as {}", sexp(&e), sexp(&again));
+        });
+    });
+}
+
+#[test]
+fn printing_needs_no_parenthesis_it_leaves_out() {
+    on_a_large_stack(|| {
+        proptest!(config(), |(e in tree())| {
+            // Each pair it writes is needed: without it, the tree changes.
+            let text = print::expr(&e);
+            for (open, close) in pairs(&text) {
+                let without = format!("{}{}{}", &text[..open], &text[open + 1..close], &text[close + 1..]);
+                if let Ok(other) = parse_expr(&without) {
+                    prop_assert!(!same(&e, &other), "{text:?}: the pair at {open} is not needed");
+                }
+            }
+        });
+    });
 }
 
 /// The offsets of each pair of parentheses in `text`, as tokens: a `(`
