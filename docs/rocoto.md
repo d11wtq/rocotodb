@@ -2026,8 +2026,26 @@ its value:
 `|x| e` is a closure. A parameter of type `fn(T) -> U` takes one, as in
 `map(a, |x| x * 2)` and the aggregates of §7.5.
 
-- A closure can be bound with `let`, as in `let double = |x| x * 2;`, and
-  used where it is in scope.
+- The parameters are separated by commas, as in `|acc, x| acc + x`, and
+  `|| e` takes none. `||` is two `|`s, so `| | e` is the same.
+- Each parameter is a pattern that every argument matches (§6.2), as a
+  `for` loop's is (§3.8): `shipments.map(|{ qty, ... }| qty * 2)`. One
+  that can fail, such as `some(x)`, is an error. A top-level alternative
+  needs parentheses, `|(a | b)| e`, since its `|` would end the
+  parameters.
+- A parameter may have a type, as in `|x: i32| x * 2`. Where it has none,
+  the type comes from the `fn(T) -> U` the closure is passed to. There is
+  no written return type.
+- The body is an expression, and reaches as far to the right as it can
+  (§6.3). `|t| { t }` returns a tuple, as `{ t }` is one (§5); a block is
+  `|t| { t; }`, or `|t| { let u = t; u }`.
+
+- A closure can be bound with `let`, and used where it is in scope. Its
+  parameters then take their types from the closure or from the `let`,
+  as in `let double = |x: i32| x * 2;` or
+  `let double: fn(i32) -> i32 = |x| x * 2;`. They are not inferred from
+  its uses, so that one use cannot change how another is checked, and a
+  mistake is reported where the closure is written.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
 - A function type is only ever a parameter's or a local `let`'s (§7.5), so a
