@@ -68,6 +68,10 @@ pub(crate) fn sexp(e: &Expr) -> String {
             out + ")"
         }
         ExprKind::While(_) => format!("(while {})", all(&e.children())),
+        ExprKind::Break => "break".into(),
+        ExprKind::Continue => "continue".into(),
+        ExprKind::Return(None) => "(return)".into(),
+        ExprKind::Return(Some(v)) => format!("(return {})", sexp(v)),
         ExprKind::For(f) => format!(
             "(for {} {} {})",
             pattern(&f.pattern),

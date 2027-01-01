@@ -24,6 +24,7 @@
 pub mod control;
 pub mod expr;
 pub mod first;
+pub mod jump;
 pub mod name;
 pub mod pattern;
 pub mod scoped;

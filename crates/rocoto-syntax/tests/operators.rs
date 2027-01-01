@@ -298,6 +298,9 @@ fn tree() -> impl Strategy<Value = String> {
             ),
             (inner.clone(), inner.clone())
                 .prop_map(|(i, b)| format!("for {{ a, ... }} in ({i}) {{ ({b}); }}")),
+            inner.clone().prop_map(|a| format!("(return ({a}))")),
+            prop_oneof![Just("(break)"), Just("(continue)"), Just("(return)")]
+                .prop_map(str::to_owned),
             (
                 inner.clone(),
                 prop::sample::select(vec![
