@@ -116,7 +116,7 @@ control in a string, and the whole comment or raw string otherwise.
 ```
 let const fn if else match for while break continue return where is
 insert update delete drop alter and or not protocol impl self
-grant revoke use ref
+grant revoke use ref true false
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
