@@ -968,6 +968,12 @@ for i in 1..10 {
 - The variables that the body assigns, `total` here, are the accumulator.
   The end of the body is `more`, `continue` is `more` early, and `break` is
   `done`.
+- Between `for` and `in` is a pattern (§6.2) that every element matches:
+  a name, `_`, or one that takes a tuple apart, as in
+  `for { sno, qty, ... } in shipments { … }`. One that can fail, such as
+  `some(x)`, is an error, since the loop would have nothing to do with
+  the rest: filter first. The `for` head ends at its first `{` (§6.1), so
+  as after `is`, a variant's named fields there need parentheses.
 - So a `for` over an array or a range is pure and allowed in a function:
   it only changes the function's own local variables.
 
@@ -1142,7 +1148,11 @@ match status {
 - A guard is written `where`, not Rust's `if`.
 - Arms use `=>`, and `->` is kept for return types and for `rename` (§7.3).
 - Arms are separated by commas, and the last may have one too. As in
-  Rust, an arm whose body is a block needs none.
+  Rust, an arm whose body ends in a block needs none: a block, `if`,
+  `match`, `while`, `for` or a `transaction` block. Such a body ends at
+  its `}`, as a statement that begins with one does (§10), so
+  `n => if a { b } else { c } - 1` is an error: write `(if …) - 1`. A
+  body `{ a }` is a tuple (§5), not a block, so it needs its comma.
 - A guard is an expression, and ends at `=>`. A clause (§6.3) in it needs
   parentheses.
 
