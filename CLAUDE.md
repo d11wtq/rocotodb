@@ -236,6 +236,13 @@ updates as one.
   go in their own.
 - The description says what changed, why, how it was tested, and which
   spec sections it implements.
+- Before opening a PR, review its diff against its base (the parent
+  branch, for a stacked PR) and fix what you find. In Claude Code,
+  `/code-review` does this. CodeRabbit reviews each PR too, but only
+  about once an hour, so catch what you can first.
+- In a spec change, search the spec for other places that state the
+  same rule, and check that the staged diff holds the text you meant
+  before you commit or amend.
 - **Revising a PR:**
   - For feedback given directly in conversation, amend the PR's last
     commit and force-push (`git push --force-with-lease`).
