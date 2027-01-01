@@ -208,7 +208,7 @@ fn spans_run_over_the_type_without_its_parentheses() {
     };
     assert_eq!(r.span.text(source), Some("(str)?"));
     let source = "tuple { ...a::b except { c }, ... , ...d }";
-    let TypeKind::Tuple(h) = parse_type(source).unwrap().kind else {
+    let TypeKind::Tuple(h) = parse_type(source).unwrap().into_kind() else {
         panic!()
     };
     let spans: Vec<_> = h

@@ -27,6 +27,7 @@
 //! [`Span`]: rocoto_ir::Span
 
 pub mod braces;
+pub mod drop;
 pub mod expr;
 pub mod ident;
 pub mod pattern;

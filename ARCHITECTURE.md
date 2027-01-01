@@ -150,9 +150,11 @@ stack a level takes is not: measured, a pair of parentheses takes about
 under 2 KiB, and the figures grow with the grammar. So every function that recurses on a tree goes through
 `rocoto_syntax::stack::guard`, which carries on in a new segment of stack
 on the heap when under 128 KiB is left (`stacker`, as rustc does). A
-script within the limit then never overflows, on any thread, and a test
-parses, prints and drops the deepest trees on a 128 KiB thread. Later
-passes that recurse on the AST or IR use the same guard.
+script within the limit then never overflows, on any thread, and tests
+parse, print and drop the deepest trees on threads of 32 to 128 KiB.
+Dropping is a recursion too, through Rust's drop glue, so `Expr`, `Type`
+and `Pattern` implement `Drop` to free their children inside the guard.
+Later passes that recurse on the AST or IR use the same guard.
 
 Types nest too, through tuple and relation attributes, and the IR
 recurses down them. `rocoto_ir::types::Heading::new` refuses a type that

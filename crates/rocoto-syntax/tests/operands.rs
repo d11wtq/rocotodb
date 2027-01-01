@@ -43,7 +43,7 @@ fn a_number_keeps_its_kind_and_its_digits_as_written() {
         ("12.50", NumberKind::Decimal),
         ("2.5e-3", NumberKind::Float),
     ] {
-        let ExprKind::Number(n) = parse_expr(source).unwrap().kind else {
+        let ExprKind::Number(n) = parse_expr(source).unwrap().into_kind() else {
             panic!("{source}")
         };
         assert_eq!((n.kind, n.text.as_str(), n.negative), (kind, source, false));
@@ -101,7 +101,7 @@ fn a_question_or_bang_directly_after_a_bare_name_is_part_of_it() {
     assert_eq!(refused(&source), ("syntax.name_too_long", source.clone()));
     let e = parse_expr("$ready?").unwrap();
     assert_eq!(e.span, Span::new(0, 7));
-    let ExprKind::Param(name) = e.kind else {
+    let ExprKind::Param(name) = e.into_kind() else {
         panic!()
     };
     assert_eq!(name.as_str(), "ready?");
