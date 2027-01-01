@@ -2024,8 +2024,12 @@ its value:
   (§6.3). `|t| { t }` returns a tuple, as `{ t }` is one (§5); a block is
   `|t| { t; }`, or `|t| { let u = t; u }`.
 
-- A closure can be bound with `let`, as in `let double = |x| x * 2;`, and
-  used where it is in scope.
+- A closure can be bound with `let`, and used where it is in scope. Its
+  parameters then take their types from the closure or from the `let`,
+  as in `let double = |x: i32| x * 2;` or
+  `let double: fn(i32) -> i32 = |x| x * 2;`. They are not inferred from
+  its uses, so that one use cannot change how another is checked, and a
+  mistake is reported where the closure is written.
 - It captures the variables it uses by value, when it is created. A later
   change to a variable, through `ref` for example, does not change it.
 - A function type is only ever a parameter's or a local `let`'s (§7.5), so a
