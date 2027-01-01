@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Entry, Expr, ExprKind, HeadingEntry, Pattern, PatternKind, Stmt, StmtKind, StrPart, Type,
-    TypeArg, TypeKind,
+    Entry, Expr, ExprKind, Fields, HeadingEntry, Pattern, PatternKind, Stmt, StmtKind, StrPart,
+    Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -226,10 +226,38 @@ pub(crate) fn refused_type(source: &str) -> (&'static str, String) {
 }
 
 /// A pattern as an S-expression: `_`, `a::b`, `#-1`, `"s"`, `(.. #1 #2)`,
-/// `(..< _ #2)`, `(@ s p)`, `(| p q)`.
+/// `(..< _ #2)`, `(@ s p)`, `(| p q)`, `(some() n)`, `(w::r{} a b: p ...)`,
+/// `({} a ...rest)`.
 pub(crate) fn pattern(p: &Pattern) -> String {
     let end = |e: &Option<Box<Expr>>| e.as_ref().map_or("_".to_owned(), |e| sexp(e));
+    let path = |p: &rocoto_syntax::ast::Path| {
+        let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
+        names.join("::")
+    };
+    let fields = |head: String, f: &Fields| {
+        let mut out = format!("({head}{{}}");
+        for field in &f.fields {
+            out += &format!(" {}", field.name.name.as_str());
+            if let Some(p) = &field.pattern {
+                out += &format!(": {}", pattern(p));
+            }
+        }
+        if let Some(rest) = &f.rest {
+            out += " ...";
+            out += rest.name.as_ref().map_or("", |n| n.name.as_str());
+        }
+        out + ")"
+    };
     match &p.kind {
+        PatternKind::Positional { path: p, fields } => {
+            let mut out = format!("({}()", path(p));
+            for f in fields {
+                out += &format!(" {}", pattern(f));
+            }
+            out + ")"
+        }
+        PatternKind::Named { path: p, fields: f } => fields(path(p), f),
+        PatternKind::Tuple(f) => fields(String::new(), f),
         PatternKind::Literal(e) => sexp(e),
         PatternKind::Range {
             start,

@@ -85,8 +85,8 @@ pub enum Expected {
     Type,
     /// An argument in a type's `<…>`: a type or a number (§3.5).
     TypeArg,
-    /// The start of a pattern (§6.2): a name, a literal, `_`, `(`, `..`
-    /// or `..<`.
+    /// The start of a pattern (§6.2): a name, a literal, `_`, `(`, `{`,
+    /// `..` or `..<`.
     Pattern,
     /// A literal: a number, a string or bytes, as a range's end (§6.2).
     Literal,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Patterns (§6.2): names, `_`, literals, ranges, `@`, alternatives and
-//! parentheses.
+//! Patterns (§6.2): names, `_`, literals, ranges, variants with fields,
+//! tuples, `@`, alternatives and parentheses.
 
 mod common;
 
@@ -73,6 +73,49 @@ fn a_range_may_leave_out_one_end() {
 }
 
 #[test]
+fn a_variant_s_fields_match_by_position_or_by_name() {
+    for (source, tree) in [
+        ("some(n)", "(some() n)"),
+        ("some(_)", "(some() _)"),
+        ("distance::metres(m)", "(distance::metres() m)"),
+        ("a(b, 1, \"c\",)", "(a() b 1 (str \"c\"))"),
+        ("a()", "(a())"),
+        ("some(some(n))", "(some() (some() n))"),
+        ("some(a | b)", "(some() (| a b))"),
+        (
+            "weapon::rifle { caliber, auto: true, ... }",
+            "(weapon::rifle{} caliber auto: true ...)",
+        ),
+        ("a { b: c | d }", "(a{} b: (| c d))"),
+        ("a { ...rest }", "(a{} ...rest)"),
+        ("a {}", "(a{})"),
+        (
+            "a { ready?, `unit price`: 1.. }",
+            "(a{} ready? unit price: (.. 1 _))",
+        ),
+    ] {
+        assert_eq!(parsed_pattern(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn a_tuple_pattern_matches_by_attribute() {
+    for (source, tree) in [
+        ("{ sno, status: 20, ... }", "({} sno status: 20 ...)"),
+        ("{}", "({})"),
+        ("{ ... }", "({} ...)"),
+        ("{ a, ...rest, }", "({} a ...rest)"),
+        ("{ t: { u, ... }, ... }", "({} t: ({} u ...) ...)"),
+        // A pun binds its field, even one named as a variant is (§6.2).
+        ("{ true }", "({} true)"),
+        ("s @ { a } | {}", "(| (@ s ({} a)) ({}))"),
+        ("{ ...`a b` }", "({} ...a b)"),
+    ] {
+        assert_eq!(parsed_pattern(source), tree, "{source}");
+    }
+}
+
+#[test]
 fn at_binds_more_tightly_than_a_pipe() {
     for (source, tree) in [
         ("a | b", "(| a b)"),
@@ -125,6 +168,19 @@ fn what_is_missing_is_said_where_it_is_missing() {
         ("1.abs()", "syntax.unexpected_token", "."),
         // Parentheses group patterns, not a range's ends.
         ("1..(2)", "syntax.unexpected_token", "("),
+        // At most one `...`, and it comes last.
+        ("{ ..., a }", "syntax.unexpected_token", "a"),
+        ("{ ...a, ...b }", "syntax.unexpected_token", "..."),
+        ("{ ...a b }", "syntax.unexpected_token", "b"),
+        ("{ 1 }", "syntax.unexpected_token", "1"),
+        ("{ a: }", "syntax.unexpected_token", "}"),
+        ("{ a b }", "syntax.unexpected_token", "b"),
+        ("{ a", "syntax.unexpected_end", ""),
+        ("a(b c)", "syntax.unexpected_token", "c"),
+        ("a(", "syntax.unexpected_end", ""),
+        ("a(,)", "syntax.unexpected_token", ","),
+        ("_(a)", "syntax.unexpected_token", "("),
+        ("a @ b(", "syntax.unexpected_end", ""),
     ] {
         assert_eq!(refused_pattern(source), (code, at.into()), "{source}");
     }
@@ -151,15 +207,9 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     };
     assert_eq!(name.span.text(source), Some("s"));
     assert_eq!(pattern.span.text(source), Some("a | (b)"));
-    let children = |p: &Pattern| -> Vec<_> {
-        p.children()
-            .iter()
-            .map(|c| c.span.text(source).unwrap())
-            .collect()
-    };
-    assert_eq!(children(&p), ["s @ (a | (b))", "c"]);
-    assert_eq!(children(&alts[0]), ["a | (b)"]);
-    assert_eq!(children(&alts[1]), Vec::<&str>::new());
+    assert_eq!(children(source, &p), ["s @ (a | (b))", "c"]);
+    assert_eq!(children(source, &alts[0]), ["a | (b)"]);
+    assert_eq!(children(source, &alts[1]), Vec::<&str>::new());
     let source = "(-1..<2) | (\"a\"..) | ..b\"z\"";
     let PatternKind::Or(alts) = parse_pattern(source).unwrap().kind else {
         panic!()
@@ -176,6 +226,29 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     };
     assert_eq!(start.span.text(source), Some("-1"));
     assert_eq!(end.span.text(source), Some("2"));
+    let source = "w::r { c: (1), ...rest } | some((x), y)";
+    let p = parse_pattern(source).unwrap();
+    let PatternKind::Or(alts) = &p.kind else {
+        panic!()
+    };
+    assert_eq!(alts[0].span.text(source), Some("w::r { c: (1), ...rest }"));
+    let PatternKind::Named { fields, .. } = &alts[0].kind else {
+        panic!()
+    };
+    let rest = fields.rest.as_ref().unwrap();
+    assert_eq!(rest.span.text(source), Some("...rest"));
+    assert_eq!(rest.name.as_ref().unwrap().span.text(source), Some("rest"));
+    assert_eq!(fields.fields[0].name.span.text(source), Some("c"));
+    assert_eq!(children(source, &alts[0]), ["1"]);
+    assert_eq!(alts[1].span.text(source), Some("some((x), y)"));
+    assert_eq!(children(source, &alts[1]), ["x", "y"]);
+    let source = "{ a, b: c, ... }";
+    let p = parse_pattern(source).unwrap();
+    assert_eq!(children(source, &p), ["c"]);
+    let PatternKind::Tuple(fields) = &p.kind else {
+        panic!()
+    };
+    assert_eq!(fields.rest.as_ref().unwrap().span.text(source), Some("..."));
     let source = "`a b` @ ready?";
     let PatternKind::Bind { name, pattern } = parse_pattern(source).unwrap().kind else {
         panic!()
@@ -184,11 +257,26 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     assert_eq!(pattern.span.text(source), Some("ready?"));
 }
 
+/// The text of each pattern directly in `p`.
+fn children<'s>(source: &'s str, p: &Pattern) -> Vec<&'s str> {
+    p.children()
+        .iter()
+        .map(|c| c.span.text(source).unwrap())
+        .collect()
+}
+
 #[test]
 fn nested_patterns_count_towards_the_depth() {
     // Each form is as many levels as it says, and the name inside is one
     // more: `(a | …)` is the parentheses and the alternatives.
-    for (open, close, levels) in [("(", ")", 1), ("a @ ", "", 1), ("(a | ", ")", 2)] {
+    for (open, close, levels) in [
+        ("(", ")", 1),
+        ("a @ ", "", 1),
+        ("(a | ", ")", 2),
+        ("some(", ")", 1),
+        ("a { b: ", " }", 1),
+        ("{ b: ", " }", 1),
+    ] {
         let nested = |n: usize| format!("{}x{}", open.repeat(n), close.repeat(n));
         let depth = |n| parse_pattern(&nested(n)).map(|_| ()).map_err(|e| e.kind);
         let most = (MAX_DEPTH - 1) / levels;
@@ -234,6 +322,23 @@ fn text() -> impl Strategy<Value = String> {
         prop_oneof![
             (inner.clone(), " {0,2}").prop_map(|(p, sp)| format!("({sp}{p}{sp})")),
             ("x[a-z]?", inner.clone()).prop_map(|(n, p)| format!("{n} @ ({p})")),
+            ("x[a-z]?", prop::collection::vec(inner.clone(), 0..3))
+                .prop_map(|(n, ps)| format!("{n}({})", ps.join(", "))),
+            (
+                prop::option::of("x[a-z]?"),
+                prop::collection::vec(
+                    prop_oneof![
+                        inner.clone().prop_map(|p| format!("f: {p}")),
+                        Just("g".to_owned())
+                    ],
+                    0..3
+                ),
+                prop::option::of(prop_oneof![Just("...".to_owned()), Just("...r".to_owned())])
+            )
+                .prop_map(|(n, fs, rest)| {
+                    let fields: Vec<_> = fs.into_iter().chain(rest).collect();
+                    format!("{} {{ {} }}", n.unwrap_or_default(), fields.join(", "))
+                }),
             (
                 "-?[0-9]{1,2}|\"[a-z]\"",
                 "\\.\\.<?",

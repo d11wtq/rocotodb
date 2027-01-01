@@ -6,6 +6,9 @@
 //! ```text
 //!   _                               Wildcard
 //!   n, order_status::shipped        Path
+//!   some(n)                         Positional
+//!   weapon::rifle { caliber, ... }  Named
+//!   { sno, status: 20, ...rest }    Tuple
 //!   20, -1, "London", b"\x00"       Literal
 //!   0..<18, 65.., ..0               Range
 //!   s @ shipped                     Bind
@@ -36,6 +39,22 @@ pub enum PatternKind {
     Wildcard,
     /// A name or path: a new variable, a variant, or a constant.
     Path(Path),
+    /// A variant, and its fields by position: `some(n)`.
+    Positional {
+        /// The variant.
+        path: Path,
+        /// The fields' patterns, in order.
+        fields: Vec<Pattern>,
+    },
+    /// A variant, and its fields by name: `weapon::rifle { caliber, ... }`.
+    Named {
+        /// The variant.
+        path: Path,
+        /// The fields.
+        fields: Fields,
+    },
+    /// A tuple, by its attributes: `{ sno, status: 20, ... }`.
+    Tuple(Fields),
     /// A literal, which matches a value equal to it: a number, a string
     /// with no interpolation, or bytes.
     Literal(Expr),
@@ -59,11 +78,45 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 
+/// The fields in a pattern's braces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fields {
+    /// The fields named, in order.
+    pub fields: Vec<FieldPattern>,
+    /// The `...` that ends them, if written.
+    pub rest: Option<Rest>,
+}
+
+/// One field in braces: `name: p`, or `name` alone, which binds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldPattern {
+    /// The field's name.
+    pub name: Ident,
+    /// What it must match, or none for a name alone (§5, punning).
+    pub pattern: Option<Pattern>,
+}
+
+/// `...`, or `...rest`, which binds the remaining fields as a tuple.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rest {
+    /// The name the remaining fields are bound to, if any.
+    pub name: Option<Ident>,
+    /// Where it was written, from the `...`.
+    pub span: Span,
+}
+
 impl Pattern {
     /// The patterns directly in this one, in order.
     pub fn children(&self) -> Vec<&Pattern> {
         match &self.kind {
-            PatternKind::Or(alts) => alts.iter().collect(),
+            PatternKind::Positional { fields, .. } | PatternKind::Or(fields) => {
+                fields.iter().collect()
+            }
+            PatternKind::Named { fields, .. } | PatternKind::Tuple(fields) => fields
+                .fields
+                .iter()
+                .filter_map(|f| f.pattern.as_ref())
+                .collect(),
             PatternKind::Bind { pattern, .. } => vec![pattern],
             PatternKind::Wildcard
             | PatternKind::Path(_)
@@ -86,6 +139,11 @@ impl Pattern {
     ///     ("1", "2"), ("1", "-1"), ("\"a\"", "\"b\""), ("1", "\"1\""), ("1", "a"),
     ///     ("1..2", "1..<2"), ("1..2", "0..2"), ("1..2", "1..3"), ("1..", "1..2"),
     ///     ("..2", "1..2"), ("..1", "1.."), ("1..2", "1"),
+    ///     ("a(b)", "a(c)"), ("a(b)", "b(b)"), ("a(b)", "a(b, c)"), ("a(b)", "a"),
+    ///     ("a { b }", "c { b }"), ("a { b }", "a { c }"), ("a { b }", "a { b: c }"),
+    ///     ("a { b: c }", "a { b }"), ("a { b: c }", "a { b: d }"), ("a { b }", "a { b, ... }"),
+    ///     ("a { ... }", "a { ...c }"), ("a { ...b }", "a { ...c }"), ("a { b, ... }", "a { b }"),
+    ///     ("{ b }", "a { b }"), ("{ b }", "{ c }"), ("{ b }", "{ b, c }"), ("a { b }", "a(b)"),
     /// ] {
     ///     assert!(!p(a).same_tree(&p(b)), "{a} {b}");
     /// }
@@ -108,6 +166,15 @@ impl Pattern {
         match (&self.kind, &other.kind) {
             (PatternKind::Wildcard, PatternKind::Wildcard) => true,
             (PatternKind::Path(a), PatternKind::Path(b)) => a == b,
+            (
+                PatternKind::Positional { path: p, fields: a },
+                PatternKind::Positional { path: q, fields: b },
+            ) => p == q && same_all(a, b),
+            (
+                PatternKind::Named { path: p, fields: a },
+                PatternKind::Named { path: q, fields: b },
+            ) => p == q && a.same_fields(b),
+            (PatternKind::Tuple(a), PatternKind::Tuple(b)) => a.same_fields(b),
             (PatternKind::Literal(a), PatternKind::Literal(b)) => a.same_tree(b),
             (
                 PatternKind::Range {
@@ -134,5 +201,27 @@ impl Pattern {
             (PatternKind::Or(a), PatternKind::Or(b)) => same_all(a, b),
             _ => false,
         }
+    }
+}
+
+impl Fields {
+    /// Whether `self` and `other` are the same fields as written.
+    fn same_fields(&self, other: &Fields) -> bool {
+        let same_field = |a: &FieldPattern, b: &FieldPattern| {
+            a.name.name == b.name.name
+                && match (&a.pattern, &b.pattern) {
+                    (Some(p), Some(q)) => p.same_tree(q),
+                    (None, None) => true,
+                    _ => false,
+                }
+        };
+        let rest = |r: &Option<Rest>| r.as_ref().map(|r| r.name.as_ref().map(|n| n.name.clone()));
+        self.fields.len() == other.fields.len()
+            && self
+                .fields
+                .iter()
+                .zip(&other.fields)
+                .all(|(a, b)| same_field(a, b))
+            && rest(&self.rest) == rest(&other.rest)
     }
 }

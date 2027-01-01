@@ -101,6 +101,9 @@ fn the_deepest_patterns_parse_and_print_on_a_small_stack() {
             for source in [
                 nested("(", ")"),
                 nested("a @ ", ""),
+                nested("some(", ")"),
+                nested("a { b: ", " }"),
+                nested("{ b: ", " }"),
                 // Each level is two: the parentheses and the alternatives.
                 format!("{}a{}", "(a | ".repeat(n / 2), ")".repeat(n / 2)),
             ] {
@@ -116,5 +119,5 @@ fn the_deepest_patterns_parse_and_print_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
-    assert_eq!(trees.len(), 3);
+    assert_eq!(trees.len(), 6);
 }
