@@ -1727,6 +1727,16 @@ to be found, and it should not need a run of new keywords, as SQL's does.
 and is durable. Without `stored`, an object exists only in the current
 script or session.
 
+A declaration with `stored`, and `alter`, `drop`, `grant` and `revoke`
+(§9.1, §12.2), are statements only at the top level of a script or
+session, not inside a block, function or procedure. Anything declared in
+a body is local to it, as `let x` in `fn foo() { let x = 42; x }` is, and
+a stored object outlives every body. So the catalog changes only through
+statements someone wrote and can read, and a stored function's names all
+exist when it is checked (§12.1). One elsewhere is
+`syntax.not_at_top_level`. A migration is a script, atomic between
+`begin` and `commit` (§11).
+
 ```
 stored let sp: relation { sno: sno, pno: pno, qty: qty }
   key { sno, pno }
@@ -2135,7 +2145,8 @@ rollback 'import;                 // undoes both, and ends both
 - A label is in scope from its `begin` until its transaction ends. Naming
   one that is not is an error (§14).
 - Bare `begin`, `commit` and `rollback` are only allowed at the top level
-  of a script or session. Procedures use `transaction` blocks, which nest
+  of a script or session, as declarations are (§9); elsewhere they are
+  `syntax.not_at_top_level`. Procedures use `transaction` blocks, which nest
   within the caller's transaction and cannot split it. So no procedure can
   leave a transaction open after it returns.
 
