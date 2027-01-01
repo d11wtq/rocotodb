@@ -65,7 +65,7 @@ impl Parser<'_> {
                 TokenKind::Punct(Punct::LBracket) => {
                     self.bump();
                     self.deeper(token.span)?;
-                    let index = self.climb(Prec::Or)?;
+                    let index = self.in_head(false, |p| p.climb(Prec::Or))?;
                     let close = self.expect(Punct::RBracket)?;
                     self.shallower();
                     let span = base.outer.to(close.span);
@@ -75,7 +75,8 @@ impl Parser<'_> {
                     });
                     Parsed::node(kind, span, &[base.depth, index.depth], token.span)?
                 }
-                TokenKind::Punct(Punct::LBrace) => {
+                // In a head, a `{` opens the body (§6.1).
+                TokenKind::Punct(Punct::LBrace) if !self.head => {
                     self.bump();
                     let (entries, depth, close) = self.entries(token.span)?;
                     let span = base.outer.to(close);
@@ -96,9 +97,11 @@ impl Parser<'_> {
     /// `at` is the span of the token that began the call.
     fn args(&mut self, at: Span) -> Result<(Vec<Expr>, usize, Span), ParseError> {
         self.deeper(at)?;
-        let args = self.list(Punct::RParen, |p| {
-            let arg = p.climb(Prec::Or)?;
-            Ok((arg.expr, arg.depth))
+        let args = self.in_head(false, |p| {
+            p.list(Punct::RParen, |p| {
+                let arg = p.climb(Prec::Or)?;
+                Ok((arg.expr, arg.depth))
+            })
         })?;
         self.shallower();
         Ok(args)

@@ -26,7 +26,7 @@ use std::fmt::{self, Write};
 
 use super::first::begins_with;
 use super::name::{name, quoted};
-use super::{stmt, string};
+use super::{control, stmt, string};
 use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -52,6 +52,18 @@ pub fn write(out: &mut impl Write, e: &Expr) -> fmt::Result {
 
 /// The body of [`write`], for one node.
 fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
+    if control::opens_body(e) || stmt::is_lead(e) {
+        return control::in_head(false, || {
+            out.write_char('(')?;
+            write_kind(out, e)?;
+            out.write_char(')')
+        });
+    }
+    write_kind(out, e)
+}
+
+/// Writes `e`'s node, without parentheses around it.
+fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
     match &e.kind {
         ExprKind::Path(p) => path(out, p),
         ExprKind::Number(n) => {
@@ -66,7 +78,8 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::Bool(b) => out.write_str(if *b { "true" } else { "false" }),
         ExprKind::Str(s) => string::string(out, s),
         ExprKind::Bytes(b) => string::bytes(out, b),
-        ExprKind::Block(b) => stmt::block_expr(out, e, b),
+        ExprKind::Block(b) => stmt::block(out, b),
+        ExprKind::If(i) => control::if_expr(out, i),
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
             let parenthesize = prec(operand) < op.prec();
@@ -108,7 +121,7 @@ fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::Index(i) => {
             base(out, &i.base)?;
             out.write_char('[')?;
-            write(out, &i.index)?;
+            control::in_head(false, || write(out, &i.index))?;
             out.write_char(']')
         }
         // `tuple { … }` is a tuple (§6.3), so a variable named `tuple` is
@@ -239,7 +252,7 @@ fn args(out: &mut impl Write, args: &[Expr]) -> fmt::Result {
         if i > 0 {
             out.write_str(", ")?;
         }
-        write(out, arg)?;
+        control::in_head(false, || write(out, arg))?;
     }
     out.write_char(')')
 }
@@ -247,9 +260,11 @@ fn args(out: &mut impl Write, args: &[Expr]) -> fmt::Result {
 /// Writes `e`, in parentheses if `parenthesize`.
 pub(super) fn operand_of(out: &mut impl Write, e: &Expr, parenthesize: bool) -> fmt::Result {
     if parenthesize {
-        out.write_char('(')?;
-        write(out, e)?;
-        out.write_char(')')
+        control::in_head(false, || {
+            out.write_char('(')?;
+            write(out, e)?;
+            out.write_char(')')
+        })
     } else {
         write(out, e)
     }
@@ -300,6 +315,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
         | ExprKind::Str(_)
         | ExprKind::Bytes(_)
         | ExprKind::Block(_)
+        | ExprKind::If(_)
         | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

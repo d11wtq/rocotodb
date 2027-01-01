@@ -27,6 +27,7 @@
 //! [`Span`]: rocoto_ir::Span
 
 pub mod braces;
+pub mod control;
 pub mod drop;
 pub mod expr;
 pub mod ident;
@@ -37,6 +38,7 @@ pub mod string;
 pub mod ty;
 
 pub use braces::{BraceForm, Entry, Spread, Tuple};
+pub use control::{Branch, If};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
 pub use ident::Ident;
 pub use pattern::{FieldPattern, Fields, Pattern, PatternKind, Rest};

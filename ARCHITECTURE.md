@@ -79,8 +79,8 @@ with a check for write conflicts, and savepoints inside them.
 
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
 for scripts of `let`, assignment and expressions: names, numbers,
-strings, operators, fields, calls, indexing, tuples, the brace form and
-blocks; for types, as in `let n: option<i32> = …`; and for patterns, as
+strings, operators, fields, calls, indexing, tuples, the brace form,
+blocks and `if`; for types, as in `let n: option<i32> = …`; and for patterns, as
 in `s @ shipped | pending`. Each has a fuzz target.
 
 The client depends on nothing server-side: it speaks only the protocol
@@ -131,7 +131,10 @@ block takes (§5): the `{`, a name, which may end in a `?` that the lexer
 leaves apart (§2), and the token after it. The lexer reads `>=` and
 `??` whole, and after a type the parser splits them, as Rust's does `>>`:
 `option<i32>= 1` closes the arguments, and `str??` is an option of an
-option (§3.3). One table gives every
+option (§3.3). In the head of `if`, `while`, `match` and `for`, the parser keeps a flag
+that a `{` ends the head (§6.1), so there it is no brace form and no
+tuple; brackets clear the flag, and the printer writes parentheses by
+the same rule. One table gives every
 operator's level and grouping (§6.3), so the parser and the printer
 can't disagree. The
 printer writes the fewest parentheses that keep a tree's shape, so its

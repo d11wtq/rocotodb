@@ -69,6 +69,9 @@ pub enum ParseErrorKind {
     InvalidAssignment,
     /// `#{…}` in a pattern's string, whose value must be known (§6.2).
     PatternInterpolation,
+    /// A `{` where a head needs an operand, as in `if { a } = b { … }`.
+    /// In a head, a `{` opens the body (§6.1).
+    BraceInHead,
 }
 
 /// What the parser expected.
@@ -100,6 +103,8 @@ pub enum Expected {
     SemiOr(Punct),
     /// A `;`, or the end of the script.
     SemiOrEnd,
+    /// What follows `else`: `if`, or a block.
+    Else,
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -126,9 +131,9 @@ impl ParseError {
                 span: self.span,
             }
             .code(),
-            ParseErrorKind::UnexpectedToken { .. } | ParseErrorKind::NotNeedsParentheses => {
-                "syntax.unexpected_token"
-            }
+            ParseErrorKind::UnexpectedToken { .. }
+            | ParseErrorKind::NotNeedsParentheses
+            | ParseErrorKind::BraceInHead => "syntax.unexpected_token",
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
             ParseErrorKind::Chained { .. } => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
@@ -152,6 +157,7 @@ impl fmt::Display for Expected {
             Expected::Literal => f.write_str("a number, a string, bytes, `true` or `false`"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
+            Expected::Else => f.write_str("`if` or `{`"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),
@@ -191,6 +197,10 @@ impl fmt::Display for ParseError {
             }
             ParseErrorKind::PatternInterpolation => f.write_str(
                 "a string in a pattern cannot interpolate, since its value must be known",
+            ),
+            ParseErrorKind::BraceInHead => f.write_str(
+                "in the head of `if`, `while`, `match` or `for`, a `{` opens the body; \
+                 to use braces there, write them in parentheses",
             ),
         }
     }
@@ -284,6 +294,19 @@ mod tests {
                 ParseErrorKind::PatternInterpolation,
                 "syntax.pattern_interpolation",
                 "a string in a pattern cannot interpolate, since its value must be known",
+            ),
+            (
+                ParseErrorKind::BraceInHead,
+                "syntax.unexpected_token",
+                "in the head of `if`, `while`, `match` or `for`, a `{` opens the body; \
+                 to use braces there, write them in parentheses",
+            ),
+            (
+                ParseErrorKind::UnexpectedToken {
+                    expected: Expected::Else,
+                },
+                "syntax.unexpected_token",
+                "expected `if` or `{`",
             ),
         ];
         for (kind, code, message) in cases {

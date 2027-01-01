@@ -21,10 +21,12 @@
 //!
 //! [`Prec`]: crate::ast::Prec
 
+pub mod control;
 pub mod expr;
 pub mod first;
 pub mod name;
 pub mod pattern;
+pub mod scoped;
 pub mod stmt;
 pub mod string;
 pub mod ty;

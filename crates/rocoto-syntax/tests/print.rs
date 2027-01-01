@@ -10,10 +10,10 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Assign, BinaryOp, Block, BraceForm, Call, Entry, Expr, ExprKind, Field, FieldPattern, Fields,
-    Heading, HeadingEntry, Ident, Index, Let, MethodCall, Number, NumberKind, Path, Pattern,
-    PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type,
-    TypeArg, TypeKind, UnaryOp,
+    Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field, FieldPattern,
+    Fields, Heading, HeadingEntry, Ident, If, Index, Let, MethodCall, Number, NumberKind, Path,
+    Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
+    Type, TypeArg, TypeKind, UnaryOp,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -154,6 +154,40 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         (r#"br"\d""#, r#"b"\\d""#),
         (r#"b"\x7f\"\x41\n\x00\r\t""#, r#"b"\x7f\"A\n\0\r\t""#),
         (r#""é ✓".len()"#, r#""é ✓".len()"#),
+        // A body is a block, so its name alone needs no parentheses.
+        (
+            "if a{b}else if c{d}else{e}",
+            "if a { b } else if c { d } else { e }",
+        ),
+        // In a head, what would write a `{` at its level is in parentheses,
+        // and only that (§6.1).
+        ("if (t { b }) = k { c }", "if (t { b }) = k { c }"),
+        ("if (t { b }).ok { c }", "if (t { b }).ok { c }"),
+        ("if ({ a }) = k { c }", "if ({ a }) = k { c }"),
+        ("if ({ a; }) { c }", "if ({ a; }) { c }"),
+        ("if (tuple { a }) { c }", "if ({ a }) { c }"),
+        ("if f({ a }) { c }", "if f({ a }) { c }"),
+        ("if a[(t { b })] { c }", "if a[t { b }] { c }"),
+        ("if \"#{ (t { b }) }\" { c }", "if \"#{t { b }}\" { c }"),
+        ("if (a + (t { b })) { c }", "if a + (t { b }) { c }"),
+        (
+            "if (if a { b } else { c }) { d }",
+            "if if a { b } else { c } { d }",
+        ),
+        (
+            "if a { t { b } } else { u { c } }",
+            "if a { t { b } } else { u { c } }",
+        ),
+        // After an `if` in a head, the head goes on.
+        (
+            "if (if a { b } else { c }) = (t { d }) { e }",
+            "if if a { b } else { c } = (t { d }) { e }",
+        ),
+        // An `if` or `while` begins a statement only where it is not in
+        // parentheses, as a block does.
+        ("{ (if a { b }) - 1 }", "{ (if a { b }) - 1 }"),
+        ("{ x - if a { b } }", "{ x - if a { b } }"),
+        ("(if a { b }) - 1", "if a { b } - 1"),
     ] {
         assert_eq!(reprinted(source), printed, "{source}");
     }
@@ -252,6 +286,12 @@ fn printed_text_is_no_deeper_than_the_tree() {
     // Only the block a statement begins with is parenthesised, so the
     // operand beside it gains no level.
     let source = format!("{{ ({{ a; }}) + {}x }}", "- ".repeat(MAX_DEPTH - 3));
+    let e = parse_expr(&source).unwrap();
+    let text = print::expr(&e);
+    let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));
+    assert!(same(&e, &again));
+    // Likewise in a head: only what would write a `{` there.
+    let source = format!("if ({{ a }}) = {}x {{ b }}", "- ".repeat(MAX_DEPTH - 3));
     let e = parse_expr(&source).unwrap();
     let text = print::expr(&e);
     let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));
@@ -506,24 +546,40 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
             .prop_map(|parts| node(ExprKind::Str(Str {
                 parts: one_form(parts)
             }))),
+            block(inner.clone()),
             (
-                prop::collection::vec(stmt(inner.clone()), 0..3),
-                prop::option::of(inner.clone()),
-                inner
+                prop::collection::vec((inner.clone(), block(inner.clone())), 1..3),
+                prop::option::of(block(inner.clone()))
             )
-                .prop_map(|(stmts, value, or)| {
-                    // Never empty: `{}` is a tuple.
-                    let value = match (&stmts[..], value) {
-                        ([], None) => Some(or),
-                        (_, value) => value,
-                    };
-                    node(ExprKind::Block(Block {
-                        stmts,
-                        value: value.map(Box::new),
-                    }))
-                }),
+                .prop_map(|(branches, otherwise)| node(ExprKind::If(If {
+                    branches: branches
+                        .into_iter()
+                        .map(|(cond, body)| Branch { cond, body })
+                        .collect(),
+                    otherwise: otherwise.map(Box::new),
+                }))),
         ]
     })
+}
+
+/// A block, with expressions from `e`.
+fn block(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Expr> {
+    (
+        prop::collection::vec(stmt(e.clone()), 0..3),
+        prop::option::of(e.clone()),
+        e,
+    )
+        .prop_map(|(stmts, value, or)| {
+            // Never empty: `{}` is a tuple.
+            let value = match (&stmts[..], value) {
+                ([], None) => Some(or),
+                (_, value) => value,
+            };
+            node(ExprKind::Block(Block {
+                stmts,
+                value: value.map(Box::new),
+            }))
+        })
 }
 
 /// A statement, with expressions from `e`.

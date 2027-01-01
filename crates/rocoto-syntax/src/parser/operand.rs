@@ -11,6 +11,7 @@
 //!   ( … )                                          parentheses
 //!   { let x = 1; x + 1 }                           a block (§10)
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
+//!   if a { b } else { c }                          a conditional (§6.1)
 //!   -a   not a                                     prefix operators
 //! ```
 //!
@@ -111,7 +112,7 @@ impl Parser<'_> {
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(token.span)?;
-                let inner = self.climb(Prec::Or)?;
+                let inner = self.in_head(false, |p| p.climb(Prec::Or))?;
                 let close = self.expect(Punct::RParen)?;
                 self.shallower();
                 // Parentheses are no node, but count as a level (§6.3),
@@ -125,7 +126,9 @@ impl Parser<'_> {
                 })
             }
             TokenKind::Ident | TokenKind::QuotedName => {
+                // In a head, `tuple {` is a name, then the body (§6.3).
                 if self.is_word(token, "tuple")
+                    && !self.head
                     && let Some(open) = self.peek(1)?
                     && open.kind == TokenKind::Punct(Punct::LBrace)
                 {
@@ -135,6 +138,10 @@ impl Parser<'_> {
                 }
                 self.path(token)
             }
+            TokenKind::Punct(Punct::LBrace) if self.head => Err(ParseError {
+                kind: ParseErrorKind::BraceInHead,
+                span: token.span,
+            }),
             // A `{` that begins no tuple begins a block (§5).
             TokenKind::Punct(Punct::LBrace) => {
                 let tuple = self.tuple_ahead()?;
@@ -159,6 +166,10 @@ impl Parser<'_> {
             TokenKind::Param => {
                 let (name, span) = self.segment(token)?;
                 Parsed::leaf(ExprKind::Param(name), span)
+            }
+            TokenKind::Keyword(Keyword::If) => {
+                self.bump();
+                self.if_expr(token)
             }
             TokenKind::Keyword(Keyword::SelfValue) => {
                 self.bump();
