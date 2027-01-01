@@ -116,7 +116,7 @@ control in a string, and the whole comment or raw string otherwise.
 ```
 let const fn if else match for while break continue return where is
 insert update delete drop alter and or not protocol impl self
-grant revoke use ref
+grant revoke use ref true false
 ```
 
 **Contextual** words are special only in one position. Elsewhere they can be
@@ -134,6 +134,11 @@ with enum
 
 Numbers are written as in Rust, and strings as in Ruby, which has the same
 `#{}` interpolation.
+
+**Booleans:** `true` and `false` are `bool`'s two values (§3.1). They are
+reserved words, so they mean the same everywhere and need no expected
+type: `let done = true;` makes a `bool`. No name can hide them. A field,
+variable or variant with one of these names is quoted: `` `true` ``.
 
 **Integers:** `42`, `1_000_000`, `0xff`, `0o17`, `0b1010`. An underscore
 may sit between any two digits.
@@ -189,7 +194,7 @@ ASCII. They take the escapes of strings except `\u` and `\#`, and add
 
 | Type | Notes |
 |---|---|
-| `bool` | Built in as `enum { false, true }` (§3.2), deriving `ordered`, so `false < true`. A `match` on one is checked like any other. It is stored and sent as Arrow's `Boolean`, not in the tagged form of other enums (§13). |
+| `bool` | Built in as ``enum { `false`, `true` }`` (§3.2), deriving `ordered`, so `false < true`. Its variants are written `true` and `false` (§2), or in full as ``bool::`true` ``. A `match` on one is checked like any other. It is stored and sent as Arrow's `Boolean`, not in the tagged form of other enums (§13). |
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | |
 | `f32 f64` | NaN is excluded; see §4. |
 | `decimal<p, s>` | Exact decimals, for money. See below. |
@@ -1149,7 +1154,7 @@ match status {
 | `some(n)`, `distance::metres(m)` | a variant, and its fields by position |
 | `weapon::rifle { caliber, auto: true, ... }` | a variant, and its fields by name |
 | `{ sno, status: 20, ... }` | a tuple, by its attributes |
-| `20`, `-1`, `"London"`, `b"\x00"` | a value equal to the literal |
+| `20`, `-1`, `"London"`, `b"\x00"`, `true` | a value equal to the literal |
 | `0..<18`, `65..`, `..0` | a value in the range |
 | `a @ 0..<18`, `s @ (pending \| shipped)` | what the pattern after `@` matches, and binds it as `a` or `s` |
 | `pending \| shipped` | what either pattern matches |
@@ -1157,8 +1162,11 @@ match status {
 
 - A quoted name is a name, so `` `_` `` binds a variable called `_`.
 - In braces, a bare name binds the field of that name (§5, punning),
-  even when it is also the name of a variant: `{ true }` binds a field
-  called `true`. To test for the variant, write it out: `{ ready: true }`.
+  even when it is also the name of a variant: `{ pending }` binds a field
+  called `pending`. To test for the variant, write it out:
+  `{ status: pending }`. `true` and `false` are not names (§2), so
+  `{ true }` is an error. A field of that name is bound as `` { `true` } ``,
+  and tested as `` { `true`: true } ``.
   `name: p` matches the field with `p`. Without `...`, every field must be
   listed. `...` stands for the remaining fields, and `...rest` binds them
   as a tuple. There is at most one, and it comes last.
