@@ -6,6 +6,8 @@
 //!
 //! ```text
 //!   if     = "if" head block ( "else" "if" head block )* ( "else" block )?
+//!   match  = "match" head "{" ( arm ( "," arm )* ","? )? "}"
+//!   arm    = pattern ( "where" expr )? "=>" expr
 //!   while  = "while" head block
 //!   head   = expr, in which a `{` opens the body
 //! ```
@@ -25,11 +27,16 @@
 //! ```
 //!
 //! An `else if` chain is one [`If`], read by a loop, not by recursion.
+//! An arm whose body ends in a block, as a block, `if`, `match` or
+//! `while` does, needs no comma after it (§6.2), and ends at its `}`, as a
+//! statement would.
+
+use rocoto_ir::Span;
 
 use super::Parser;
-use super::error::{Expected, ParseError};
-use super::operand::Parsed;
-use crate::ast::{Branch, ExprKind, If, Prec, While};
+use super::error::{Expected, ParseError, ParseErrorKind};
+use super::operand::{Parsed, number_kind};
+use crate::ast::{Arm, Branch, ExprKind, If, Match, Prec, While};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
@@ -84,6 +91,86 @@ impl Parser<'_> {
             body: Box::new(body.expr),
         });
         Parsed::node(kind, span, &[cond.depth, body.depth], at.span)
+    }
+
+    /// A `match`, from its `match`, which is taken.
+    pub(super) fn match_expr(&mut self, at: Token) -> Result<Parsed, ParseError> {
+        self.deeper(at.span)?;
+        let scrutinee = self.head()?;
+        self.expect(Punct::LBrace)?;
+        let (arms, depth, close) = self.in_head(false, Parser::arms)?;
+        self.shallower();
+        let span = at.span.to(close);
+        let kind = ExprKind::Match(Match {
+            scrutinee: Box::new(scrutinee.expr),
+            arms,
+        });
+        Parsed::node(kind, span, &[scrutinee.depth, depth], at.span)
+    }
+
+    /// A match's arms, after its `{`, up to and including the `}`: the
+    /// arms, how deep the deepest is, and the `}`'s span.
+    fn arms(&mut self) -> Result<(Vec<Arm>, usize, Span), ParseError> {
+        let mut arms = Vec::new();
+        let mut depth = 0;
+        loop {
+            if let Some(close) = self.eat(Punct::RBrace)? {
+                return Ok((arms, depth, close.span));
+            }
+            let pattern = self.pattern()?;
+            depth = depth.max(pattern.depth);
+            let guard = match self.peek(0)? {
+                Some(t) if t.kind == TokenKind::Keyword(Keyword::Where) => {
+                    self.bump();
+                    let guard = self.climb(Prec::Or)?;
+                    depth = depth.max(guard.depth);
+                    Some(guard.expr)
+                }
+                _ => None,
+            };
+            self.expect(Punct::FatArrow)?;
+            // A body that ends in a block ends the arm there (§6.2).
+            let (body, comma) = match self.block_like()? {
+                Some(body) => (body, false),
+                None => (self.climb(Prec::Or)?, true),
+            };
+            depth = depth.max(body.depth);
+            arms.push(Arm {
+                pattern: pattern.pattern,
+                guard,
+                body: body.expr,
+            });
+            if self.eat(Punct::Comma)?.is_some() {
+                continue;
+            }
+            if comma {
+                let close = self.expect_kind(
+                    TokenKind::Punct(Punct::RBrace),
+                    Expected::CommaOr(Punct::RBrace),
+                )?;
+                return Ok((arms, depth, close.span));
+            }
+            self.arm_ended()?;
+        }
+    }
+
+    /// Checks that no operator follows an arm's body that ended in a
+    /// block, as in `a => if p { b } else { c } - 1`, where it could only
+    /// have meant to go on. A `-` that touches a number begins the next
+    /// arm's pattern, as in `-1 => …`.
+    fn arm_ended(&mut self) -> Result<(), ParseError> {
+        let Some((_, at, _)) = self.operator()? else {
+            return Ok(());
+        };
+        if self.peek(0)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::Minus))
+            && let Some(n) = self.peek(1)?
+            && n.span.start() == at.end()
+            && number_kind(n).is_some()
+        {
+            return Ok(());
+        }
+        let kind = ParseErrorKind::ArmEnded;
+        Err(ParseError { kind, span: at })
     }
 
     /// A head: an expression that ends at the `{` of its body.

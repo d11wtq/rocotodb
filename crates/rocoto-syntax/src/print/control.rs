@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals and loops, and the heads they begin with (§6.1).
+//! Conditionals, matches and loops, and the heads they begin with (§6.1,
+//! §6.2).
 //!
 //! In a head, a `{` opens the body, so what would write one at the head's
 //! own level is written in parentheses: a brace form, a tuple or a block.
@@ -20,8 +21,8 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::write;
-use super::stmt;
-use crate::ast::{Expr, ExprKind, If, While};
+use super::{pattern, stmt};
+use crate::ast::{Expr, ExprKind, If, Match, While};
 
 thread_local! {
     /// Whether what is being written is in a head, not in brackets.
@@ -71,6 +72,41 @@ pub fn if_expr(out: &mut impl Write, i: &If) -> fmt::Result {
         body(out, otherwise)?;
     }
     Ok(())
+}
+
+/// Writes the `match` `m`, on one line.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("match s{n where n>1=>a,_=>{b;}}").unwrap();
+/// assert_eq!(print::expr(&e), "match s { n where n > 1 => a, _ => { b; } }");
+/// ```
+pub fn match_expr(out: &mut impl Write, m: &Match) -> fmt::Result {
+    out.write_str("match ")?;
+    head(out, &m.scrutinee)?;
+    if m.arms.is_empty() {
+        return out.write_str(" {}");
+    }
+    out.write_str(" { ")?;
+    in_head(false, || {
+        for (i, arm) in m.arms.iter().enumerate() {
+            if i > 0 {
+                out.write_str(", ")?;
+            }
+            pattern::write(out, &arm.pattern)?;
+            if let Some(guard) = &arm.guard {
+                out.write_str(" where ")?;
+                write(out, guard)?;
+            }
+            out.write_str(" => ")?;
+            // A body that begins with a block ends there, as a statement
+            // does, so one that goes on has that block in parentheses.
+            stmt::statement_expr(out, &arm.body)?;
+        }
+        Ok(())
+    })?;
+    out.write_str(" }")
 }
 
 /// Writes the `while` `w`.

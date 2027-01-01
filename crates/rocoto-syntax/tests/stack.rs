@@ -41,6 +41,10 @@ fn deepest() -> Vec<String> {
             " }".repeat(n / 2)
         ),
         format!("{}a{}", "while a { ".repeat(n / 2), " }".repeat(n / 2)),
+        // The innermost arm's body, `b`, is as deep as `a`.
+        nested("match ", " { _ => b }"),
+        nested("match x { _ => ", " }"),
+        nested("match x { _ where ", " => b }"),
         format!("{}a{} is b", "(".repeat(n - 1), ")".repeat(n - 1)),
         format!("a is {}b{}", "(".repeat(n - 1), ")".repeat(n - 1)),
         // An `is` in the head at each level.
@@ -55,7 +59,7 @@ fn deepest() -> Vec<String> {
 #[test]
 fn the_deepest_trees_parse_and_print_on_a_small_stack() {
     std::thread::Builder::new()
-        .stack_size(128 * 1024)
+        .stack_size(32 * 1024)
         .spawn(|| {
             for source in deepest() {
                 let e =

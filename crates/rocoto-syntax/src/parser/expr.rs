@@ -141,7 +141,7 @@ impl Parser<'_> {
 
     /// The infix operator at the next token, if there is one: which, its
     /// span, and how many tokens it is.
-    fn operator(&mut self) -> Result<Option<(BinaryOp, Span, usize)>, ParseError> {
+    pub(super) fn operator(&mut self) -> Result<Option<(BinaryOp, Span, usize)>, ParseError> {
         let Some(token) = self.peek(0)? else {
             return Ok(None);
         };

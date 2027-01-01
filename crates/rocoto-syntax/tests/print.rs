@@ -10,10 +10,10 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field, FieldPattern,
-    Fields, Heading, HeadingEntry, Ident, If, Index, Let, MethodCall, Number, NumberKind, Path,
-    Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
-    Type, TypeArg, TypeKind, UnaryOp, While,
+    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field,
+    FieldPattern, Fields, Heading, HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number,
+    NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str,
+    StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -202,6 +202,32 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("{ ({ a; }) is b }", "{ ({ a; }) is b }"),
         // In a head, named fields are in parentheses, and only they.
         ("(x is a) - 1", "(x is a) - 1"),
+        // A match's arms are on one line, with commas between them.
+        (
+            "match x{a=>{b;}c where d=>e,}",
+            "match x { a => { b; }, c where d => e }",
+        ),
+        ("match x{}", "match x {}"),
+        ("match (t { a }) { _ => 1 }", "match (t { a }) { _ => 1 }"),
+        ("match x { w { a } => 1 }", "match x { w { a } => 1 }"),
+        ("match x { _ => { a } }", "match x { _ => { a } }"),
+        ("match x { _ => { (a) } }", "match x { _ => { (a) } }"),
+        // A body that begins with a block is in parentheses where it goes
+        // on, as a statement's is.
+        (
+            "match x { _ => (if a { b }) - 1 }",
+            "match x { _ => (if a { b }) - 1 }",
+        ),
+        ("match x { _ => ({ a; }).f }", "match x { _ => ({ a; }).f }"),
+        (
+            "match x { _ => 1 - (if a { b }) }",
+            "match x { _ => 1 - if a { b } }",
+        ),
+        ("(match x { _ => 1 }) - 1", "match x { _ => 1 } - 1"),
+        (
+            "{ (match x { _ => 1 }) - 1 }",
+            "{ (match x { _ => 1 }) - 1 }",
+        ),
         ("if x is w { a }", "if x is w { a }"),
         ("if x is (w { a }) { b }", "if x is (w { a }) { b }"),
         (
@@ -598,10 +624,34 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                         .collect(),
                     otherwise: otherwise.map(Box::new),
                 }))),
-            (inner.clone(), block(inner)).prop_map(|(cond, body)| node(ExprKind::While(While {
-                cond: Box::new(cond),
-                body: Box::new(body),
-            }))),
+            (inner.clone(), block(inner.clone())).prop_map(|(cond, body)| node(ExprKind::While(
+                While {
+                    cond: Box::new(cond),
+                    body: Box::new(body),
+                }
+            ))),
+            (
+                inner.clone(),
+                prop::collection::vec(
+                    (
+                        pattern(),
+                        prop::option::of(inner.clone()),
+                        prop_oneof![inner.clone(), block(inner)]
+                    ),
+                    0..3
+                )
+            )
+                .prop_map(|(scrutinee, arms)| node(ExprKind::Match(Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms: arms
+                        .into_iter()
+                        .map(|(pattern, guard, body)| Arm {
+                            pattern,
+                            guard,
+                            body
+                        })
+                        .collect(),
+                }))),
         ]
     })
 }

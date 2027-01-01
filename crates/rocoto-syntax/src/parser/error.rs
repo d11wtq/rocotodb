@@ -69,6 +69,9 @@ pub enum ParseErrorKind {
     /// An operator that binds more tightly than `is` after its pattern,
     /// as in `x is 1 + 2`, where it could only apply to the whole `is`.
     AfterPattern,
+    /// An operator after an arm's body that ended in a block, as in
+    /// `a => if p { b } else { c } - 1`: the arm ends at the `}` (§6.2).
+    ArmEnded,
     /// Nesting deeper than [`MAX_DEPTH`].
     TooDeep,
     /// `:=` after something that is no name or path, as in `t.a := 1`.
@@ -140,7 +143,8 @@ impl ParseError {
             ParseErrorKind::UnexpectedToken { .. }
             | ParseErrorKind::NotNeedsParentheses
             | ParseErrorKind::BraceInHead
-            | ParseErrorKind::AfterPattern => "syntax.unexpected_token",
+            | ParseErrorKind::AfterPattern
+            | ParseErrorKind::ArmEnded => "syntax.unexpected_token",
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
             ParseErrorKind::Chained { .. } | ParseErrorKind::ChainedIs => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
@@ -202,6 +206,10 @@ impl fmt::Display for ParseError {
             ParseErrorKind::AfterPattern => f.write_str(
                 "a pattern ends before an operator that binds more tightly than `is`; \
                  to apply it to the `is`, write `(x is p)`",
+            ),
+            ParseErrorKind::ArmEnded => f.write_str(
+                "an arm whose body ends in a block ends at its `}`; \
+                 to go on, write the body in parentheses",
             ),
             ParseErrorKind::TooDeep => {
                 write!(f, "this is nested more than {MAX_DEPTH} deep")
@@ -309,6 +317,12 @@ mod tests {
                 "syntax.unexpected_token",
                 "a pattern ends before an operator that binds more tightly than `is`; \
                  to apply it to the `is`, write `(x is p)`",
+            ),
+            (
+                ParseErrorKind::ArmEnded,
+                "syntax.unexpected_token",
+                "an arm whose body ends in a block ends at its `}`; \
+                 to go on, write the body in parentheses",
             ),
             (
                 ParseErrorKind::TooDeep,
