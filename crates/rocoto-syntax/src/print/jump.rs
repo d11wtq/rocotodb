@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! `break`, `continue` and `return`, and the one place a `return` needs
-//! parentheses: where something follows it (§6.3).
+//! `break`, `continue`, `return` and closures, and the one place a
+//! `return` or a closure needs parentheses: where something follows it
+//! (§6.3).
 //!
-//! A `return`'s operand reaches as far to the right as it can, so what
-//! comes after it is its operand's, not the `return`'s parent's. Written
-//! as the last operand of a left operand, it would take in the rest:
+//! A `return`'s operand, and a closure's body, reach as far to the right
+//! as they can, so what comes after is theirs, not their parent's.
+//! Written as the last operand of a left operand, one would take in the
+//! rest:
 //!
 //! ```text
 //!   Add(Mul(a, Return(b)), c)     a * (return b) + c
 //!   Add(a, Mul(b, Return(c)))     a + b * return c      nothing follows
 //!   Sub(Return, 1)                (return) - 1          `-` could begin a value
 //!   Spread(Return, except { a })  ...(return) except { a }
+//!   Add(Closure(x, x), 1)         (|x| x) + 1
 //! ```
 //!
 //! So before a left operand is written, the printer walks down its right
@@ -27,11 +30,11 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::{operand_needs_parentheses, rhs_needs_parentheses, write};
-use super::scoped;
-use crate::ast::{BinaryOp, Expr, ExprKind};
+use super::{control, pattern, scoped, ty};
+use crate::ast::{BinaryOp, Closure, Expr, ExprKind};
 
 thread_local! {
-    /// The `return` that [`followed`] is to write in parentheses.
+    /// The `return` or closure that [`followed`] is to write in parentheses.
     static TRAIL: Cell<*const Expr> = const { Cell::new(std::ptr::null()) };
 }
 
@@ -44,8 +47,30 @@ pub fn jump(out: &mut impl Write, e: &Expr) -> fmt::Result {
             out.write_str("return ")?;
             write(out, value)
         }
+        ExprKind::Closure(c) => closure(out, c),
         _ => out.write_str("return"),
     }
+}
+
+/// Writes the closure `c`. Its parameters are between `|`s, so out of a
+/// head, and one that is an alternative is in parentheses.
+fn closure(out: &mut impl Write, c: &Closure) -> fmt::Result {
+    out.write_char('|')?;
+    control::in_head(false, || {
+        for (i, param) in c.params.iter().enumerate() {
+            if i > 0 {
+                out.write_str(", ")?;
+            }
+            pattern::alternative(out, &param.pattern)?;
+            if let Some(t) = &param.ty {
+                out.write_str(": ")?;
+                ty::write(out, t)?;
+            }
+        }
+        Ok(())
+    })?;
+    out.write_str("| ")?;
+    write(out, &c.body)
 }
 
 /// What follows an operand, as far as a `return` it ends in cares.
@@ -75,11 +100,13 @@ pub fn is_trail(e: &Expr) -> bool {
 }
 
 /// What follows the left operand of `op`. Its token begins a value if
-/// it is `-`, or a word, which reads as a name.
+/// it is `-`, `|`, which begins a closure, or a word, which reads as a
+/// name.
 pub fn operator(op: BinaryOp) -> Follower {
     let begins = matches!(
         op,
         BinaryOp::Sub
+            | BinaryOp::Union
             | BinaryOp::Join
             | BinaryOp::LeftJoin
             | BinaryOp::FullJoin
@@ -91,14 +118,16 @@ pub fn operator(op: BinaryOp) -> Follower {
     }
 }
 
-/// The `return` that `e`'s text ends in, if it is to be marked.
+/// The `return` or closure that `e`'s text ends in, if it is to be
+/// marked.
 fn trailing(mut e: &Expr, next: Follower) -> Option<&Expr> {
     loop {
         match &e.kind {
-            ExprKind::Return(Some(_)) if next.continues => return Some(e),
+            ExprKind::Return(Some(_)) | ExprKind::Closure(_) if next.continues => return Some(e),
             // It takes nothing that follows, but its value's end is
             // followed by the same.
             ExprKind::Return(Some(value)) => e = value,
+            ExprKind::Closure(c) => e = &c.body,
             ExprKind::Return(None) => return next.begins.then_some(e),
             ExprKind::Binary { op, rhs, .. } if !rhs_needs_parentheses(*op, rhs) => e = rhs,
             ExprKind::Unary { op, operand } if !operand_needs_parentheses(*op, operand) => {

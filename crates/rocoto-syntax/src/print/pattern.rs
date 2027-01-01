@@ -112,7 +112,7 @@ fn write_kind(out: &mut impl Write, p: &Pattern) -> fmt::Result {
 }
 
 /// Writes `p` where `|` would end it: in parentheses if it has its own.
-fn alternative(out: &mut impl Write, p: &Pattern) -> fmt::Result {
+pub(super) fn alternative(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     if !matches!(p.kind, PatternKind::Or(_)) {
         return write(out, p);
     }
