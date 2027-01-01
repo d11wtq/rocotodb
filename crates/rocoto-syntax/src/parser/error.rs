@@ -114,6 +114,8 @@ pub enum Expected {
     SemiOrEnd,
     /// What follows `else`: `if`, or a block.
     Else,
+    /// The word `in`, after `for`'s pattern.
+    In,
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -169,6 +171,7 @@ impl fmt::Display for Expected {
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::Else => f.write_str("`if` or `{`"),
+            Expected::In => f.write_str("`in`"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),

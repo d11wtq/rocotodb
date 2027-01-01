@@ -11,9 +11,9 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field,
-    FieldPattern, Fields, Heading, HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number,
-    NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str,
-    StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
+    FieldPattern, Fields, For, Heading, HeadingEntry, Ident, If, Index, Let, Match, MethodCall,
+    Number, NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt,
+    StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -224,6 +224,13 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "match x { _ => 1 - if a { b } }",
         ),
         ("(match x { _ => 1 }) - 1", "match x { _ => 1 } - 1"),
+        // A `for`'s pattern is in the head, so a variant's named fields
+        // there are in parentheses; a tuple pattern's braces are not.
+        ("for(w{a})in r{b;}", "for (w { a }) in r { b; }"),
+        ("for{a,...}in(r{a}){}", "for { a, ... } in (r { a }) { }"),
+        ("for x in r { a }", "for x in r { a }"),
+        ("for x in r { (w { a }); }", "for x in r { w { a }; }"),
+        ("{ (for x in r {}) + 1 }", "{ (for x in r { }) + 1 }"),
         (
             "{ (match x { _ => 1 }) - 1 }",
             "{ (match x { _ => 1 }) - 1 }",
@@ -630,6 +637,13 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                     body: Box::new(body),
                 }
             ))),
+            (pattern(), inner.clone(), block(inner.clone())).prop_map(|(pattern, iter, body)| {
+                node(ExprKind::For(For {
+                    pattern: Box::new(pattern),
+                    iter: Box::new(iter),
+                    body: Box::new(body),
+                }))
+            }),
             (
                 inner.clone(),
                 prop::collection::vec(

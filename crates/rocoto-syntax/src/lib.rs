@@ -22,7 +22,7 @@
 //! token. So far the parser reads scripts of `let`, assignment and
 //! expressions ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form, blocks, `if`,
-//! `while`, `match` and `x is p`. It reads
+//! `while`, `match`, `for` and `x is p`. It reads
 //! types too ([`parse_type`]), as in `let n: option<i32> = …`, and
 //! patterns ([`parse_pattern`]), as in `s @ shipped | pending`. The
 //! [printer](mod@print) writes them back; the rest of the grammar comes

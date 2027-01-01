@@ -82,6 +82,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::If(i) => control::if_expr(out, i),
         ExprKind::While(w) => control::while_expr(out, w),
         ExprKind::Match(m) => control::match_expr(out, m),
+        ExprKind::For(f) => control::for_expr(out, f),
         ExprKind::Is { value, pattern: p } => {
             operand_of(out, value, is_value_needs_parentheses(value))?;
             out.write_str(" is ")?;
@@ -332,6 +333,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
         | ExprKind::If(_)
         | ExprKind::While(_)
         | ExprKind::Match(_)
+        | ExprKind::For(_)
         | ExprKind::Tuple(_) => Prec::Atom,
     }
 }

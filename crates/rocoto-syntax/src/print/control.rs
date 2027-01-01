@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals, matches and loops, and the heads they begin with (§6.1,
-//! §6.2).
+//! Conditionals, matches and loops, and the heads they begin with (§3.8,
+//! §6.1, §6.2).
 //!
 //! In a head, a `{` opens the body, so what would write one at the head's
 //! own level is written in parentheses: a brace form, a tuple or a block.
@@ -22,7 +22,7 @@ use std::fmt::{self, Write};
 
 use super::expr::write;
 use super::{pattern, scoped, stmt};
-use crate::ast::{Expr, ExprKind, If, Match, While};
+use crate::ast::{Expr, ExprKind, For, If, Match, While};
 
 thread_local! {
     /// Whether what is being written is in a head, not in brackets.
@@ -104,6 +104,23 @@ pub fn match_expr(out: &mut impl Write, m: &Match) -> fmt::Result {
         Ok(())
     })?;
     out.write_str(" }")
+}
+
+/// Writes the `for` `f`. Its pattern is in the head.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("for (w{a}) in r{b;}").unwrap();
+/// assert_eq!(print::expr(&e), "for (w { a }) in r { b; }");
+/// ```
+pub fn for_expr(out: &mut impl Write, f: &For) -> fmt::Result {
+    out.write_str("for ")?;
+    in_head(true, || pattern::write(out, &f.pattern))?;
+    out.write_str(" in ")?;
+    head(out, &f.iter)?;
+    out.write_char(' ')?;
+    body(out, &f.body)
 }
 
 /// Writes the `while` `w`.

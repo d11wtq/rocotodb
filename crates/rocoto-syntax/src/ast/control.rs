@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Conditionals, matches and loops (§6.1, §6.2, §10).
+//! Conditionals, matches and loops (§3.8, §6.1, §6.2, §10).
 //!
 //! ```text
 //!   if a { x } else if b { y } else { z }    If { [a => x, b => y], else: z }
 //!   match s { n where n > 1 => x, _ => y }   Match { s, [n where n > 1 => x, _ => y] }
 //!   while n < 10 { n := n + 1; }             While { n < 10, body }
+//!   for { sno, ... } in sp { … }             For { { sno, ... }, sp, body }
 //! ```
 //!
 //! An `if` holds its `else if`s side by side, not one inside another, so a
@@ -32,6 +33,18 @@ pub struct Branch {
     pub cond: Expr,
     /// The body: a block.
     pub body: Expr,
+}
+
+/// `for p in e { … }` (§3.8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct For {
+    /// What each element is bound to: a pattern that every element
+    /// matches, which the checker, not the parser, makes sure of.
+    pub pattern: Box<Pattern>,
+    /// The head after `in`: what is looped over.
+    pub iter: Box<Expr>,
+    /// The body: a block.
+    pub body: Box<Expr>,
 }
 
 /// `while c { … }`.

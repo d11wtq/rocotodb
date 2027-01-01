@@ -137,11 +137,15 @@ thread_local! {
 }
 
 /// Whether `e` ends a statement or an arm that begins with it, as a block,
-/// an `if`, a `match` and a `while` do (§6.2, §10).
+/// an `if`, a `match`, a `while` and a `for` do (§6.2, §10).
 fn ends_a_statement(e: &Expr) -> bool {
     matches!(
         e.kind,
-        ExprKind::Block(_) | ExprKind::If(_) | ExprKind::Match(_) | ExprKind::While(_)
+        ExprKind::Block(_)
+            | ExprKind::If(_)
+            | ExprKind::Match(_)
+            | ExprKind::While(_)
+            | ExprKind::For(_)
     )
 }
 
