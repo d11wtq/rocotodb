@@ -1124,6 +1124,13 @@ for t in (r { sno, city }) { ... }
 if (t { sno }) = key { ... }
 ```
 
+So does a clause's own `{`, as after `rename`, `by`, `order by` and
+`traverse` (§6.3), so a `{` in a head always opens the body:
+
+```
+for t in (sp order by { qty desc }) { ... }
+```
+
 After `is`, a pattern that begins with `{` is a tuple pattern (§6.2), so
 `if t is { sno, ... } { ... }` needs no parentheses. But a `{` after a path
 opens the body, as it does after an expression. So named fields need
@@ -1565,6 +1572,11 @@ An ordering is not a relation, so `order by` returns an array:
 - `order by { ... } limit n offset m` is one postfix operator. `limit` and
   `offset` are optional, and allowed only after `order by`. On a relation
   alone they would pick arbitrary tuples.
+- Each sort key is an attribute name, then `asc`, the default, or `desc`:
+  `order by { total desc, sno }`. To sort by a computed value, name it
+  first with an extension, `r { ..., value: qty * price } order by
+  { value desc }`, as a view would, whose keys and indexes can then
+  cover it.
 - Tuples that tie on the sort keys are ordered by their remaining
   attributes, in a fixed order the engine chooses. So the result, and what
   `limit` keeps, is always deterministic. Above, two suppliers with the same
