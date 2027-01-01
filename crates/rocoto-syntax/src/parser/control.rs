@@ -187,8 +187,18 @@ impl Parser<'_> {
     /// Checks that no operator follows an arm's body that ended in a
     /// block, as in `a => if p { b } else { c } - 1`, where it could only
     /// have meant to go on. A `-` that touches a number begins the next
-    /// arm's pattern, as in `-1 => …`.
+    /// arm's pattern, as in `-1 => …`. `is` is no operator the chain
+    /// reads, but it goes on the same way.
     fn arm_ended(&mut self) -> Result<(), ParseError> {
+        if let Some(is) = self.peek(0)?
+            && is.kind == TokenKind::Keyword(Keyword::Is)
+        {
+            let kind = ParseErrorKind::ArmEnded;
+            return Err(ParseError {
+                kind,
+                span: is.span,
+            });
+        }
         let Some((_, at, _)) = self.operator()? else {
             return Ok(());
         };
