@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The rocotodb authors
+
+//! Conditionals, and the heads that they and loops begin with (§6.1).
+//!
+//! In a head, a `{` opens the body, so what would write one at the head's
+//! own level is written in parentheses: a brace form, a tuple or a block.
+//! Only that, not the whole head, since any text for the tree must have
+//! those parentheses and no others (see [`super`]):
+//!
+//! ```text
+//!   If(Eq(BraceForm(t, sno), key))    if (t { sno }) = key { … }
+//!   If(Call(f, Tuple(a)))             if f({ a }) { … }, already in ( )
+//! ```
+//!
+//! Whether the printer is in a head is kept beside it, as the block that
+//! begins a statement is ([`super::stmt`]), and brackets clear it.
+
+use std::cell::Cell;
+use std::fmt::{self, Write};
+
+use super::expr::write;
+use super::stmt;
+use crate::ast::{Expr, ExprKind, If};
+
+thread_local! {
+    /// Whether what is being written is in a head, not in brackets.
+    static HEAD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` in a head, if `head`, or out of one, as it was before after.
+pub fn in_head<T>(head: bool, f: impl FnOnce() -> T) -> T {
+    let outer = HEAD.with(|h| h.replace(head));
+    let result = f();
+    HEAD.with(|h| h.set(outer));
+    result
+}
+
+/// Whether `e` must be written in parentheses, being in a head where its
+/// `{` would open the body.
+pub fn opens_body(e: &Expr) -> bool {
+    HEAD.with(Cell::get)
+        && matches!(
+            e.kind,
+            ExprKind::BraceForm(_) | ExprKind::Tuple(_) | ExprKind::Block(_)
+        )
+}
+
+/// Writes the `if` `i`.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("if a{x}else if(t{b})=k{y}else{z}").unwrap();
+/// assert_eq!(print::expr(&e), "if a { x } else if (t { b }) = k { y } else { z }");
+/// ```
+pub fn if_expr(out: &mut impl Write, i: &If) -> fmt::Result {
+    for (n, branch) in i.branches.iter().enumerate() {
+        out.write_str(if n == 0 { "if " } else { " else if " })?;
+        head(out, &branch.cond)?;
+        out.write_char(' ')?;
+        body(out, &branch.body)?;
+    }
+    if let Some(otherwise) = &i.otherwise {
+        out.write_str(" else ")?;
+        body(out, otherwise)?;
+    }
+    Ok(())
+}
+
+/// Writes the head `e`.
+fn head(out: &mut impl Write, e: &Expr) -> fmt::Result {
+    in_head(true, || write(out, e))
+}
+
+/// Writes the body `e`, a block, which after a head is never a tuple.
+fn body(out: &mut impl Write, e: &Expr) -> fmt::Result {
+    match &e.kind {
+        ExprKind::Block(b) => in_head(false, || stmt::body(out, b)),
+        // The parser gives no other, but any expression is one in braces.
+        _ => in_head(false, || {
+            out.write_str("{ ")?;
+            write(out, e)?;
+            out.write_str(" }")
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::Branch;
+    use crate::parse_expr;
+    use crate::print::expr;
+
+    #[test]
+    fn a_body_that_is_no_block_is_written_in_braces() {
+        let (a, b) = (parse_expr("a").unwrap(), parse_expr("b + 1").unwrap());
+        let e = Expr {
+            span: a.span,
+            kind: ExprKind::If(If {
+                branches: vec![Branch { cond: a, body: b }],
+                otherwise: None,
+            }),
+        };
+        assert_eq!(expr(&e), "if a { b + 1 }");
+    }
+}

@@ -21,6 +21,7 @@
 //!
 //! [`Prec`]: crate::ast::Prec
 
+pub mod control;
 pub mod expr;
 pub mod first;
 pub mod name;

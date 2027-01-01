@@ -29,6 +29,7 @@
 //! stops a deep script early, and never refuses a tree the limit allows.
 
 pub mod braces;
+pub mod control;
 pub mod error;
 pub mod expr;
 pub mod generic;
@@ -130,6 +131,9 @@ pub struct Parser<'s> {
     ahead: VecDeque<Token>,
     /// How deeply the operand being parsed is nested.
     depth: usize,
+    /// Whether this is the head of `if`, `while`, `match` or `for`, not
+    /// nested in brackets, where a `{` opens the body (§6.1).
+    head: bool,
 }
 
 impl<'s> Parser<'s> {
@@ -140,6 +144,7 @@ impl<'s> Parser<'s> {
             lexer: Lexer::new(source),
             ahead: VecDeque::with_capacity(2),
             depth: 0,
+            head: false,
         }
     }
 
@@ -230,6 +235,15 @@ impl<'s> Parser<'s> {
     /// Comes back out of a level [`Parser::deeper`] went into.
     fn shallower(&mut self) {
         self.depth -= 1;
+    }
+
+    /// Runs `f` in a head, if `head`, or out of one: inside brackets, or
+    /// in a body. Whichever it was before, it is again after.
+    fn in_head<T>(&mut self, head: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.head, head);
+        let result = f(self);
+        self.head = outer;
+        result
     }
 }
 

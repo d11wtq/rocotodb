@@ -46,6 +46,11 @@ pub fn script(script: &Script) -> String {
     out
 }
 
+/// Writes the block `b`, which after a head is a body (§6.1).
+pub fn body(out: &mut impl Write, b: &Block) -> fmt::Result {
+    write_block(out, b, false)
+}
+
 /// Writes the block `b`.
 ///
 /// ```
@@ -57,6 +62,12 @@ pub fn script(script: &Script) -> String {
 /// assert_eq!(print::expr(&parse_expr("{ (a) }").unwrap()), "{ (a) }");
 /// ```
 pub fn block(out: &mut impl Write, b: &Block) -> fmt::Result {
+    write_block(out, b, true)
+}
+
+/// Writes the block `b`, with its value in parentheses if it is a name
+/// alone and `tuple_if_bare`, since `{ a }` is then a tuple.
+fn write_block(out: &mut impl Write, b: &Block, tuple_if_bare: bool) -> fmt::Result {
     out.write_str("{ ")?;
     for s in &b.stmts {
         stmt(out, s)?;
@@ -64,7 +75,9 @@ pub fn block(out: &mut impl Write, b: &Block) -> fmt::Result {
     }
     match &b.value {
         // `{ a }` is a tuple.
-        Some(value) if b.stmts.is_empty() && is_name(value) => operand_of(out, value, true)?,
+        Some(value) if tuple_if_bare && b.stmts.is_empty() && is_name(value) => {
+            operand_of(out, value, true)?
+        }
         Some(value) => statement_expr(out, value)?,
         None => {}
     }
@@ -107,8 +120,7 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
 /// around all of `e` they would add one to every operand, so a tree at
 /// the limit could print as text past it.
 fn statement_expr(out: &mut impl Write, e: &Expr) -> fmt::Result {
-    let is_block = |e: &Expr| matches!(e.kind, ExprKind::Block(_));
-    let lead = match leading(e, is_block) {
+    let lead = match leading(e, ends_a_statement) {
         Some(lead) if !std::ptr::eq(lead, e) => lead,
         _ => return write(out, e),
     };
@@ -126,16 +138,16 @@ thread_local! {
     static LEAD: Cell<*const Expr> = const { Cell::new(std::ptr::null()) };
 }
 
-/// Writes the block `e`, which is `b`: in parentheses if it is the block
-/// a statement begins with.
-pub fn block_expr(out: &mut impl Write, e: &Expr, b: &Block) -> fmt::Result {
-    let lead = LEAD.with(|l| std::ptr::eq(l.replace(std::ptr::null()), e));
-    if !lead {
-        return block(out, b);
-    }
-    out.write_char('(')?;
-    block(out, b)?;
-    out.write_char(')')
+/// Whether `e` ends a statement that begins with it, as a block and an
+/// `if` do (§10).
+fn ends_a_statement(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Block(_) | ExprKind::If(_))
+}
+
+/// Whether `e` is what a statement's writer is to put in parentheses. The
+/// first such form written takes the mark, so no other one does.
+pub fn is_lead(e: &Expr) -> bool {
+    ends_a_statement(e) && LEAD.with(|l| std::ptr::eq(l.replace(std::ptr::null()), e))
 }
 
 /// Whether `e` is one name, which alone in braces is a tuple.

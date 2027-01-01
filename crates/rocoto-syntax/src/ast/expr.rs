@@ -10,6 +10,7 @@
 use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
+use super::control::If;
 use super::postfix::{Call, Field, Index, MethodCall};
 use super::stmt::{Block, Stmt};
 use super::string::Str;
@@ -72,6 +73,8 @@ pub enum ExprKind {
     BraceForm(BraceForm),
     /// `{ … }` or `tuple { … }` (§5).
     Tuple(Tuple),
+    /// `if c { … } else { … }` (§6.1).
+    If(If),
 }
 
 /// A name, or names joined by `::`: `email`, `shared::email`,
@@ -248,6 +251,7 @@ impl Expr {
                 .flat_map(Stmt::exprs)
                 .chain(b.value.as_deref())
                 .collect(),
+            ExprKind::If(i) => i.exprs().collect(),
         }
     }
 
@@ -316,9 +320,11 @@ impl Expr {
                     && a.stmts.len() == b.stmts.len()
                     && a.stmts.iter().zip(&b.stmts).all(|(x, y)| x.same_shape(y))
             }
-            (ExprKind::Call(_), ExprKind::Call(_)) | (ExprKind::Index(_), ExprKind::Index(_)) => {
-                true
-            }
+            // An `if` has two children for each branch, and one for an
+            // `else`, so the same number of children is the same shape.
+            (ExprKind::Call(_), ExprKind::Call(_))
+            | (ExprKind::Index(_), ExprKind::Index(_))
+            | (ExprKind::If(_), ExprKind::If(_)) => true,
             // The rest hold no expressions, so compare whole.
             (
                 a @ (ExprKind::Path(_)

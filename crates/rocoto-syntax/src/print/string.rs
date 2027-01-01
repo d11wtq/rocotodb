@@ -47,7 +47,7 @@ pub fn string(out: &mut impl Write, s: &Str) -> fmt::Result {
             }
             StrPart::Interp(e) => {
                 out.write_str("#{")?;
-                write(out, e)?;
+                super::control::in_head(false, || write(out, e))?;
                 out.write_char('}')?;
             }
         }

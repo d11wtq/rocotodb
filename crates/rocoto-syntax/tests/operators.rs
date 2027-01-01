@@ -272,6 +272,25 @@ fn tree() -> impl Strategy<Value = String> {
             (inner.clone(), "[a-z ]{0,2}", " {0,2}")
                 .prop_map(|(a, t, sp)| format!("\"{t}#{{{sp}({a}){sp}}}{t}\"")),
             (
+                inner.clone(),
+                inner.clone(),
+                prop::collection::vec((inner.clone(), inner.clone()), 0..2),
+                prop::option::of(inner.clone()),
+                " {0,2}"
+            )
+                .prop_map(|(c, b, more, otherwise, sp)| {
+                    // A body's value in parentheses, since alone the text
+                    // of a body `{ a }` would be a tuple.
+                    let mut out = format!("if{sp} ({c}){sp} {{ ({b}) }}");
+                    for (c, b) in more {
+                        out += &format!(" else{sp} if ({c}) {{{sp}({b}); }}");
+                    }
+                    if let Some(o) = otherwise {
+                        out += &format!("{sp} else {{ ({o}) }}");
+                    }
+                    out
+                }),
+            (
                 prop::collection::vec((inner.clone(), "(let v = |v := |w := x, v := )?"), 0..3),
                 prop::option::of(inner)
             )

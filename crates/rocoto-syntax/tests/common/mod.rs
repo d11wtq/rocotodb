@@ -57,6 +57,16 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Index(_) => format!("([] {})", all(&e.children())),
         ExprKind::BraceForm(b) => format!("({{}} {}{})", sexp(&b.base), entries(&b.entries)),
         ExprKind::Tuple(t) => format!("(tuple{})", entries(&t.entries)),
+        ExprKind::If(i) => {
+            let mut out = "(if".to_owned();
+            for b in &i.branches {
+                out += &format!(" {} {}", sexp(&b.cond), sexp(&b.body));
+            }
+            if let Some(otherwise) = &i.otherwise {
+                out += &format!(" (else {})", sexp(otherwise));
+            }
+            out + ")"
+        }
     }
 }
 
