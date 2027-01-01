@@ -261,3 +261,23 @@ fn a_head_and_a_body_are_each_a_level_below_their_if() {
     assert_eq!(bound(n - 2, "while a { X }"), Ok(()));
     assert_eq!(bound(n - 1, "while a { X }"), Err(ParseErrorKind::TooDeep));
 }
+
+/// A writer that panics when it is to write `at`.
+struct Bomb(&'static str);
+
+impl std::fmt::Write for Bomb {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        assert_ne!(s, self.0, "the writer failed");
+        Ok(())
+    }
+}
+
+#[test]
+fn a_writer_that_panics_in_a_head_leaves_the_printer_out_of_it() {
+    use rocoto_syntax::print;
+    let e = parse_expr("if a { b }").unwrap();
+    let panicked = std::panic::catch_unwind(|| print::expr::write(&mut Bomb("a"), &e));
+    assert!(panicked.is_err());
+    // On the same thread, a tuple is not in a head, so needs no parentheses.
+    assert_eq!(print::expr(&parse_expr("{ a }").unwrap()), "{ a }");
+}
