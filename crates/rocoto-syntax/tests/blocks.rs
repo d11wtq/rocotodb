@@ -83,7 +83,9 @@ fn spans_run_from_a_statement_s_first_token_to_its_last() {
     let source = "{ let x = (1);\n{ x; } f(x); }";
     let e = parse_expr(source).unwrap();
     assert_eq!(e.span.text(source), Some(source));
-    let ExprKind::Block(b) = e.kind else { panic!() };
+    let ExprKind::Block(b) = e.into_kind() else {
+        panic!()
+    };
     let texts: Vec<_> = b
         .stmts
         .iter()
@@ -107,7 +109,7 @@ fn nested_blocks_count_towards_the_depth() {
 #[test]
 fn statements_side_by_side_are_not_nested() {
     let block = format!("{{ {} }}", vec!["let x = { a; (b) };"; 2000].concat());
-    let ExprKind::Block(b) = parse_expr(&block).unwrap().kind else {
+    let ExprKind::Block(b) = parse_expr(&block).unwrap().into_kind() else {
         panic!()
     };
     assert_eq!(b.stmts.len(), 2000);

@@ -20,11 +20,12 @@
 //!
 //! The rule for code that walks a tree: every function that recurses on
 //! it goes through [`guard`], once per level. Here that is the parser's
-//! `climb` and `block`, the printer's `write` and [`Expr::same_tree`]. Dropping a
-//! tree recurses too, but on frames small enough that the limit keeps it
-//! safe, and a test checks that on a small stack.
+//! `climb` and `block`, the printer's `write` and [`Expr::same_tree`].
+//! Dropping a tree recurses too, and [`ast::drop`] guards it the same
+//! way.
 //!
 //! [`Expr::same_tree`]: crate::ast::Expr::same_tree
+//! [`ast::drop`]: crate::ast::drop
 //!
 //! ```text
 //!   thread stack            heap

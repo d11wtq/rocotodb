@@ -58,7 +58,7 @@ fn bytes_are_their_value() {
     ] {
         assert_eq!(parsed(source), tree, "{source}");
     }
-    let ExprKind::Bytes(b) = parse_expr(r#"b"\x7f\xff\0""#).unwrap().kind else {
+    let ExprKind::Bytes(b) = parse_expr(r#"b"\x7f\xff\0""#).unwrap().into_kind() else {
         panic!()
     };
     assert_eq!(b, [0x7f, 0xff, 0]);
@@ -101,7 +101,7 @@ fn a_span_runs_from_the_opening_quote_to_the_closing_one() {
         assert_eq!(parse_expr(source).unwrap().span.text(source), Some(source));
     }
     let source = r#""a#{ b + c }""#;
-    let ExprKind::Str(s) = parse_expr(source).unwrap().kind else {
+    let ExprKind::Str(s) = parse_expr(source).unwrap().into_kind() else {
         panic!()
     };
     let StrPart::Interp(e) = &s.parts[1] else {

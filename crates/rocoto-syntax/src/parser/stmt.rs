@@ -153,7 +153,8 @@ impl Parser<'_> {
         let mut assigns = Vec::new();
         let mut depth = 0;
         loop {
-            let ExprKind::Path(path) = target.expr.kind else {
+            let target_span = target.expr.span;
+            let ExprKind::Path(path) = target.expr.into_kind() else {
                 let kind = ParseErrorKind::InvalidAssignment;
                 return Err(ParseError {
                     kind,
@@ -166,7 +167,7 @@ impl Parser<'_> {
             let end = value.outer;
             assigns.push(Assign {
                 target: path,
-                target_span: target.expr.span,
+                target_span,
                 value: value.expr,
             });
             if self.eat(Punct::Comma)?.is_none() {

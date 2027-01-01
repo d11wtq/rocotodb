@@ -211,7 +211,7 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     assert_eq!(children(source, &alts[0]), ["a | (b)"]);
     assert_eq!(children(source, &alts[1]), Vec::<&str>::new());
     let source = "(-1..<2) | (\"a\"..) | ..b\"z\"";
-    let PatternKind::Or(alts) = parse_pattern(source).unwrap().kind else {
+    let PatternKind::Or(alts) = parse_pattern(source).unwrap().into_kind() else {
         panic!()
     };
     let spans: Vec<_> = alts.iter().map(|a| a.span.text(source).unwrap()).collect();
@@ -250,7 +250,7 @@ fn spans_run_over_the_pattern_without_its_parentheses() {
     };
     assert_eq!(fields.rest.as_ref().unwrap().span.text(source), Some("..."));
     let source = "`a b` @ ready?";
-    let PatternKind::Bind { name, pattern } = parse_pattern(source).unwrap().kind else {
+    let PatternKind::Bind { name, pattern } = parse_pattern(source).unwrap().into_kind() else {
         panic!()
     };
     assert_eq!(name.span.text(source), Some("`a b`"));

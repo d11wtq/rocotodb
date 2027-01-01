@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! The deepest trees the language allows parse and print on any thread,
-//! however small its stack: the stack grows when it runs low
+//! The deepest trees the language allows parse, print and drop on any
+//! thread, however small its stack: the stack grows when it runs low
 //! (`rocoto_syntax::stack`). A failure here is a crash, not a panic, so
 //! these run in a thread of their own, with a small stack.
 
@@ -52,26 +52,44 @@ fn the_deepest_trees_parse_and_print_on_a_small_stack() {
         .unwrap();
 }
 
+/// Each way to nest a type, as deep as the limit allows.
+fn deepest_types() -> Vec<String> {
+    let n = MAX_DEPTH - 1;
+    let nested = |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
+    vec![
+        nested("(", ")"),
+        nested("a<", ">"),
+        nested("fn(", ")"),
+        nested("fn() -> ", ""),
+        nested("tuple { a: ", " }"),
+        nested("", "[]"),
+        nested("", "?"),
+        // Each level is three: the array, the parentheses and the function.
+        format!("{}a{}", "(fn() -> ".repeat(n / 3), ")[]".repeat(n / 3)),
+    ]
+}
+
+/// Each way to nest a pattern, as deep as the limit allows.
+fn deepest_patterns() -> Vec<String> {
+    let n = MAX_DEPTH - 1;
+    let nested = |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
+    vec![
+        nested("(", ")"),
+        nested("a @ ", ""),
+        nested("some(", ")"),
+        nested("a { b: ", " }"),
+        nested("{ b: ", " }"),
+        // Each level is two: the parentheses and the alternatives.
+        format!("{}a{}", "(a | ".repeat(n / 2), ")".repeat(n / 2)),
+    ]
+}
+
 #[test]
 fn the_deepest_types_parse_and_print_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(|| {
-            let n = MAX_DEPTH - 1;
-            let nested =
-                |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
-            for source in [
-                nested("(", ")"),
-                nested("a<", ">"),
-                nested("fn(", ")"),
-                nested("fn() -> ", ""),
-                nested("tuple { a: ", " }"),
-                nested("", "[]"),
-                nested("", "?"),
-                // Each level is three: the array, the parentheses and the
-                // function.
-                format!("{}a{}", "(fn() -> ".repeat(n / 3), ")[]".repeat(n / 3)),
-            ] {
+            for source in deepest_types() {
                 let t =
                     parse_type(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
                 let text = print::ty(&t);
@@ -88,36 +106,40 @@ fn the_deepest_types_parse_and_print_on_a_small_stack() {
 fn the_deepest_patterns_parse_and_print_on_a_small_stack() {
     // Smaller than the guard's red zone, so that the first guard moves to a
     // new segment, and a recursion that skips the guard overflows this
-    // stack even with frames as small as the printer's. Dropping a tree
-    // recurses with no guard, and the depth limit is what bounds it, so the
-    // trees are dropped on the caller's stack, not this one.
-    let trees = std::thread::Builder::new()
+    // stack even with frames as small as the printer's.
+    std::thread::Builder::new()
         .stack_size(32 * 1024)
         .spawn(|| {
-            let mut trees = Vec::new();
-            let n = MAX_DEPTH - 1;
-            let nested =
-                |open: &str, close: &str| format!("{}a{}", open.repeat(n), close.repeat(n));
-            for source in [
-                nested("(", ")"),
-                nested("a @ ", ""),
-                nested("some(", ")"),
-                nested("a { b: ", " }"),
-                nested("{ b: ", " }"),
-                // Each level is two: the parentheses and the alternatives.
-                format!("{}a{}", "(a | ".repeat(n / 2), ")".repeat(n / 2)),
-            ] {
+            for source in deepest_patterns() {
                 let p =
                     parse_pattern(&source).unwrap_or_else(|err| panic!("{}: {err}", &source[..12]));
                 let text = print::pattern(&p);
                 let again = parse_pattern(&text).unwrap();
                 assert!(again.same_tree(&p), "{}", &source[..12]);
-                trees.push((p, again));
             }
-            trees
         })
         .unwrap()
         .join()
         .unwrap();
-    assert_eq!(trees.len(), 6);
+}
+
+#[test]
+fn the_deepest_trees_drop_on_a_small_stack() {
+    // Built here, and dropped on a stack smaller than the guard's red zone,
+    // so that a drop that skips the guard overflows it (`ast::drop`).
+    let exprs: Vec<_> = deepest().iter().map(|s| parse_expr(s).unwrap()).collect();
+    let types: Vec<_> = deepest_types()
+        .iter()
+        .map(|s| parse_type(s).unwrap())
+        .collect();
+    let patterns: Vec<_> = deepest_patterns()
+        .iter()
+        .map(|s| parse_pattern(s).unwrap())
+        .collect();
+    std::thread::Builder::new()
+        .stack_size(32 * 1024)
+        .spawn(move || drop((exprs, types, patterns)))
+        .unwrap()
+        .join()
+        .unwrap();
 }

@@ -67,8 +67,9 @@ impl Parser<'_> {
             return Ok((TypeArg::Type(t.ty), t.depth));
         }
         let e = self.climb(Prec::Postfix)?;
-        match e.expr.kind {
-            ExprKind::Number(n) => Ok((TypeArg::Const(n, e.expr.span), 0)),
+        let span = e.expr.span;
+        match e.expr.into_kind() {
+            ExprKind::Number(n) => Ok((TypeArg::Const(n, span), 0)),
             _ => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     expected: Expected::TypeArg,

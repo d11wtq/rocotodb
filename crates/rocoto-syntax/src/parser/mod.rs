@@ -64,7 +64,7 @@ pub const MAX_DEPTH: usize = 256;
 /// use rocoto_syntax::parse_expr;
 ///
 /// let e = parse_expr("a + b * c").unwrap();
-/// let ExprKind::Binary { op, rhs, .. } = e.kind else { panic!() };
+/// let ExprKind::Binary { op, rhs, .. } = e.into_kind() else { panic!() };
 /// assert_eq!(op, BinaryOp::Add);
 /// assert!(matches!(rhs.kind, ExprKind::Binary { op: BinaryOp::Mul, .. }));
 /// ```
@@ -95,7 +95,7 @@ pub fn parse_script(source: &str) -> Result<Script, ParseError> {
 /// use rocoto_syntax::parse_type;
 ///
 /// let t = parse_type("fn(i32) -> str?[]").unwrap();
-/// let TypeKind::Fn { result: Some(result), .. } = t.kind else { panic!() };
+/// let TypeKind::Fn { result: Some(result), .. } = t.into_kind() else { panic!() };
 /// assert!(matches!(result.kind, TypeKind::Array(_)));
 /// ```
 pub fn parse_type(source: &str) -> Result<Type, ParseError> {
@@ -112,7 +112,7 @@ pub fn parse_type(source: &str) -> Result<Type, ParseError> {
 /// use rocoto_syntax::parse_pattern;
 ///
 /// let p = parse_pattern("s @ shipped | pending").unwrap();
-/// let PatternKind::Or(alts) = p.kind else { panic!() };
+/// let PatternKind::Or(alts) = p.into_kind() else { panic!() };
 /// assert!(matches!(alts[0].kind, PatternKind::Bind { .. }));
 /// ```
 pub fn parse_pattern(source: &str) -> Result<Pattern, ParseError> {
