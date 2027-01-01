@@ -1124,11 +1124,15 @@ for t in (r { sno, city }) { ... }
 if (t { sno }) = key { ... }
 ```
 
-So does a clause's own `{`, as after `rename`, `by`, `order by` and
-`traverse` (§6.3), so a `{` in a head always opens the body:
+A `{` that the syntax before it requires is not the body: a clause's own,
+after `rename`, `by`, `order by` and `traverse` (§6.3), and a tuple pattern
+after `is` or `for` (below and §6.2). So a loop can run over an ordered
+query as written, but a brace form after the clause, as in a summary, still
+opens the body and needs parentheses:
 
 ```
-for t in (sp order by { qty desc }) { ... }
+for t in sp order by { qty desc } { ... }
+for t in (sp group items by { sno } { sno, n: count(items) }) { ... }
 ```
 
 After `is`, a pattern that begins with `{` is a tuple pattern (§6.2), so
