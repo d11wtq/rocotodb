@@ -14,7 +14,7 @@
 
 use std::fmt::{self, Write};
 
-use super::expr::path;
+use super::expr::{self, path};
 use super::name::name;
 use crate::ast::{Pattern, PatternKind};
 use crate::stack;
@@ -24,8 +24,8 @@ use crate::stack;
 /// ```
 /// use rocoto_syntax::{parse_pattern, print};
 ///
-/// let p = parse_pattern("s@(a|(b))|((c|d))").unwrap();
-/// assert_eq!(print::pattern(&p), "s @ (a | b) | (c | d)");
+/// let p = parse_pattern("s@(a|(b))|((-1..<2|\"x\"))").unwrap();
+/// assert_eq!(print::pattern(&p), "s @ (a | b) | (-1..<2 | \"x\")");
 /// ```
 pub fn pattern(p: &Pattern) -> String {
     let mut out = String::new();
@@ -44,6 +44,21 @@ fn write_node(out: &mut impl Write, p: &Pattern) -> fmt::Result {
     match &p.kind {
         PatternKind::Wildcard => out.write_char('_'),
         PatternKind::Path(p) => path(out, p),
+        PatternKind::Literal(e) => expr::write(out, e),
+        PatternKind::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            if let Some(s) = start {
+                expr::write(out, s)?;
+            }
+            out.write_str(if *inclusive { ".." } else { "..<" })?;
+            match end {
+                Some(e) => expr::write(out, e),
+                None => Ok(()),
+            }
+        }
         PatternKind::Bind { name: n, pattern } => {
             name(out, &n.name)?;
             out.write_str(" @ ")?;

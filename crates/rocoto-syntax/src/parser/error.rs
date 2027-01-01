@@ -13,6 +13,7 @@
 //!   syntax.chained_operator     `a < b < c`, `1..2..3`: these do not chain (§6.3)
 //!   syntax.too_deep             nested past MAX_DEPTH (§6.3)
 //!   syntax.invalid_assignment   `t.a := 1`: only a name or path (§10)
+//!   syntax.pattern_interpolation  `"#{a}"` in a pattern, whose value must be known (§6.2)
 //! ```
 //!
 //! The parser stops at its first error, for now. A script's statements
@@ -66,6 +67,8 @@ pub enum ParseErrorKind {
     TooDeep,
     /// `:=` after something that is no name or path, as in `t.a := 1`.
     InvalidAssignment,
+    /// `#{…}` in a pattern's string, whose value must be known (§6.2).
+    PatternInterpolation,
 }
 
 /// What the parser expected.
@@ -82,8 +85,11 @@ pub enum Expected {
     Type,
     /// An argument in a type's `<…>`: a type or a number (§3.5).
     TypeArg,
-    /// The start of a pattern (§6.2): a name, `_` or `(`.
+    /// The start of a pattern (§6.2): a name, a literal, `_`, `(`, `..`
+    /// or `..<`.
     Pattern,
+    /// A literal: a number, a string or bytes, as a range's end (§6.2).
+    Literal,
     /// This symbol.
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
@@ -126,6 +132,7 @@ impl ParseError {
             ParseErrorKind::Chained { .. } => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
+            ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
         }
     }
 }
@@ -141,6 +148,7 @@ impl fmt::Display for Expected {
             Expected::Type => f.write_str("a type"),
             Expected::TypeArg => f.write_str("a type or a number"),
             Expected::Pattern => f.write_str("a pattern"),
+            Expected::Literal => f.write_str("a number, a string or bytes"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
@@ -180,6 +188,9 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
             }
+            ParseErrorKind::PatternInterpolation => f.write_str(
+                "a string in a pattern cannot interpolate, since its value must be known",
+            ),
         }
     }
 }
@@ -267,6 +278,11 @@ mod tests {
                 ParseErrorKind::TooDeep,
                 "syntax.too_deep",
                 "this is nested more than 256 deep",
+            ),
+            (
+                ParseErrorKind::PatternInterpolation,
+                "syntax.pattern_interpolation",
+                "a string in a pattern cannot interpolate, since its value must be known",
             ),
         ];
         for (kind, code, message) in cases {

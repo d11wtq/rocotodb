@@ -7,19 +7,24 @@
 //!   pattern = alt ( "|" alt )*
 //!   alt     = name "@" alt
 //!           | "_" | "(" pattern ")"
+//!           | literal ( ( ".." | "..<" ) literal? )?
+//!           | ( ".." | "..<" ) literal
 //!           | path
 //! ```
 //!
-//! `@` binds more tightly than `|`, so `a @ b | c` is `(a @ b) | c`.
+//! `@` binds more tightly than `|`, so `a @ b | c` is `(a @ b) | c`. A
+//! literal is a number, with a `-` directly before it if negative (§2), a
+//! string with no interpolation, or bytes.
 //!
 //! Like an expression, a pattern counts towards [`super::MAX_DEPTH`]:
 //! each node and pair of parentheses is a level.
 
 use rocoto_ir::Span;
 
-use super::error::{Expected, ParseError};
+use super::error::{Expected, ParseError, ParseErrorKind};
+use super::operand::{Parsed, number_kind};
 use super::{Parser, too_deep};
-use crate::ast::{Ident, Pattern, PatternKind};
+use crate::ast::{Expr, Ident, Pattern, PatternKind};
 use crate::lexer::{Punct, Token, TokenKind};
 use crate::stack;
 
@@ -98,7 +103,20 @@ impl Parser<'_> {
                     depth,
                 })
             }
+            TokenKind::Punct(Punct::DotDot | Punct::DotDotLt) => self.range(None, first.span),
             TokenKind::Ident | TokenKind::QuotedName => self.path_pattern(first),
+            _ if starts_literal(first) => {
+                let start = self.literal()?;
+                let dots = matches!(
+                    self.peek(0)?.map(|t| t.kind),
+                    Some(TokenKind::Punct(Punct::DotDot | Punct::DotDotLt))
+                );
+                if !dots {
+                    return ParsedPattern::node(PatternKind::Literal(start.expr), start.outer, &[]);
+                }
+                let span = start.outer;
+                self.range(Some(start.expr), span)
+            }
             _ => Err(self.unexpected(Expected::Pattern)?),
         }
     }
@@ -131,4 +149,75 @@ impl Parser<'_> {
             _ => ParsedPattern::node(PatternKind::Path(path), span, &[]),
         }
     }
+
+    /// A range, from its `..` or `..<`, which is next, after `start` if
+    /// one was written, at `span`.
+    fn range(&mut self, start: Option<Expr>, span: Span) -> Result<ParsedPattern, ParseError> {
+        let Some(dots) = self.peek(0)? else {
+            return Err(self.unexpected(Expected::Pattern)?);
+        };
+        self.bump();
+        let inclusive = dots.kind == TokenKind::Punct(Punct::DotDot);
+        let mut end_span = dots.span;
+        let end = match self.peek(0)? {
+            Some(t) if starts_literal(t) => {
+                let e = self.literal()?;
+                end_span = e.outer;
+                Some(Box::new(e.expr))
+            }
+            // A range needs one end at least: `..` alone matches nothing.
+            _ if start.is_none() => return Err(self.unexpected(Expected::Literal)?),
+            _ => None,
+        };
+        let kind = PatternKind::Range {
+            start: start.map(Box::new),
+            end,
+            inclusive,
+        };
+        ParsedPattern::node(kind, span.to(end_span), &[1])
+    }
+
+    /// A literal, which is next.
+    fn literal(&mut self) -> Result<Parsed, ParseError> {
+        let Some(token) = self.peek(0)? else {
+            return Err(self.unexpected(Expected::Literal)?);
+        };
+        if let Some(kind) = number_kind(token) {
+            return self.number(token, kind, None);
+        }
+        let refused = ParseError {
+            kind: ParseErrorKind::UnexpectedToken {
+                expected: Expected::Literal,
+            },
+            span: token.span,
+        };
+        self.bump();
+        match token.kind {
+            TokenKind::StrOpen => self.string(token, false),
+            TokenKind::BytesOpen => self.bytes(token),
+            TokenKind::RawStr | TokenKind::RawBytes => self.raw(token),
+            // Only a `-` directly before a number is part of it (§2).
+            TokenKind::Punct(Punct::Minus) => match self.peek(0)? {
+                Some(n) if n.span.start() == token.span.end() => match number_kind(n) {
+                    Some(kind) => self.number(n, kind, Some(token)),
+                    None => Err(refused),
+                },
+                _ => Err(refused),
+            },
+            _ => Err(refused),
+        }
+    }
+}
+
+/// Whether `token` begins a literal.
+fn starts_literal(token: Token) -> bool {
+    number_kind(token).is_some()
+        || matches!(
+            token.kind,
+            TokenKind::StrOpen
+                | TokenKind::BytesOpen
+                | TokenKind::RawStr
+                | TokenKind::RawBytes
+                | TokenKind::Punct(Punct::Minus)
+        )
 }
