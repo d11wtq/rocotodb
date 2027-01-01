@@ -6,9 +6,10 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Entry, Expr, ExprKind, HeadingEntry, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
+    Entry, Expr, ExprKind, HeadingEntry, Pattern, PatternKind, Stmt, StmtKind, StrPart, Type,
+    TypeArg, TypeKind,
 };
-use rocoto_syntax::{parse_expr, parse_script, parse_type};
+use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
 /// A tree as an S-expression, which shows its grouping and nothing else.
 pub(crate) fn sexp(e: &Expr) -> String {
@@ -220,6 +221,41 @@ pub(crate) fn parsed_type(source: &str) -> String {
 pub(crate) fn refused_type(source: &str) -> (&'static str, String) {
     match parse_type(source) {
         Ok(t) => panic!("{source:?} parsed as {}", ty(&t)),
+        Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
+    }
+}
+
+/// A pattern as an S-expression: `_`, `a::b`, `(@ s p)`, `(| p q)`.
+pub(crate) fn pattern(p: &Pattern) -> String {
+    match &p.kind {
+        PatternKind::Wildcard => "_".to_owned(),
+        PatternKind::Path(p) => {
+            let names: Vec<_> = p.segments.iter().map(|n| n.as_str()).collect();
+            names.join("::")
+        }
+        PatternKind::Bind { name, pattern: p } => {
+            format!("(@ {} {})", name.name.as_str(), pattern(p))
+        }
+        PatternKind::Or(alts) => {
+            let alts: Vec<_> = alts.iter().map(pattern).collect();
+            format!("(| {})", alts.join(" "))
+        }
+    }
+}
+
+/// `source`'s tree as a pattern, as an S-expression.
+pub(crate) fn parsed_pattern(source: &str) -> String {
+    match parse_pattern(source) {
+        Ok(p) => pattern(&p),
+        Err(e) => panic!("{source:?}: {e}"),
+    }
+}
+
+/// The code of the error `source` gives as a pattern, and the text it
+/// covers.
+pub(crate) fn refused_pattern(source: &str) -> (&'static str, String) {
+    match parse_pattern(source) {
+        Ok(p) => panic!("{source:?} parsed as {}", pattern(&p)),
         Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
     }
 }

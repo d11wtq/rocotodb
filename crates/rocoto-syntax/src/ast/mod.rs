@@ -29,6 +29,7 @@
 pub mod braces;
 pub mod expr;
 pub mod ident;
+pub mod pattern;
 pub mod postfix;
 pub mod stmt;
 pub mod string;
@@ -37,6 +38,7 @@ pub mod ty;
 pub use braces::{BraceForm, Entry, Spread, Tuple};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
 pub use ident::Ident;
+pub use pattern::{Pattern, PatternKind};
 pub use postfix::{Call, Field, Index, MethodCall};
 pub use stmt::{Assign, Block, Let, Script, Stmt, StmtKind};
 pub use string::{Str, StrPart};

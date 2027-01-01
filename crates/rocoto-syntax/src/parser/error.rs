@@ -82,6 +82,8 @@ pub enum Expected {
     Type,
     /// An argument in a type's `<…>`: a type or a number (§3.5).
     TypeArg,
+    /// The start of a pattern (§6.2): a name, `_` or `(`.
+    Pattern,
     /// This symbol.
     Punct(Punct),
     /// A `,`, as a list goes on, or this symbol, which ends it.
@@ -138,6 +140,7 @@ impl fmt::Display for Expected {
             Expected::CommaOr(p) => write!(f, "`,` or `{}`", p.as_str()),
             Expected::Type => f.write_str("a type"),
             Expected::TypeArg => f.write_str("a type or a number"),
+            Expected::Pattern => f.write_str("a pattern"),
             Expected::SemiOr(p) => write!(f, "`;` or `{}`", p.as_str()),
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),

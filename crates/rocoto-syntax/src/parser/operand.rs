@@ -186,6 +186,13 @@ impl Parser<'_> {
 
     /// A name, or a path of names joined by `::`, starting at `first`.
     fn path(&mut self, first: Token) -> Result<Parsed, ParseError> {
+        let (path, span) = self.name_path(first)?;
+        Parsed::leaf(ExprKind::Path(path), span)
+    }
+
+    /// The names of a path, joined by `::`, starting at `first`, and its
+    /// span. Each name takes any `?` or `!` directly after it (§2).
+    pub(super) fn name_path(&mut self, first: Token) -> Result<(Path, Span), ParseError> {
         let (name, mut span) = self.segment(first)?;
         let mut segments = vec![name];
         while self.eat(Punct::PathSep)?.is_some() {
@@ -198,7 +205,7 @@ impl Parser<'_> {
                 _ => return Err(self.unexpected(Expected::Name)?),
             }
         }
-        Parsed::leaf(ExprKind::Path(Path { segments }), span)
+        Ok((Path { segments }, span))
     }
 
     /// The name at `token`, a name, quoted name or parameter, and its
