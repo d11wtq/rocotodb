@@ -46,7 +46,7 @@ impl Parser<'_> {
                 if self.eat(Punct::Colon)?.is_none() {
                     return Ok((Entry::Pun(name), 0));
                 }
-                let value = self.climb(Prec::Or)?;
+                let value = self.climb(Prec::Clause)?;
                 let entry = Entry::Named {
                     name,
                     value: value.expr,

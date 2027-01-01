@@ -16,6 +16,7 @@
 //! form's with its base's, unless the printer puts that in parentheses.
 //! A prefix form's text begins with its operator.
 
+use super::clause::base_needs_parentheses;
 use super::expr::{
     callee_needs_parentheses, is_value_needs_parentheses, lhs_needs_parentheses, prec,
 };
@@ -49,6 +50,7 @@ fn first(e: &Expr) -> Option<&Expr> {
         ExprKind::MethodCall(m) => bare(&m.receiver),
         ExprKind::Index(i) => bare(&i.base),
         ExprKind::BraceForm(b) => bare(&b.base),
+        ExprKind::Clause(c) => (!base_needs_parentheses(&c.base)).then_some(&c.base),
         _ => None,
     }
 }

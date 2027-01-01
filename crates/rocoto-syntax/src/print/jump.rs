@@ -30,8 +30,8 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::{operand_needs_parentheses, rhs_needs_parentheses, write};
-use super::{control, pattern, scoped, ty};
-use crate::ast::{BinaryOp, Closure, Expr, ExprKind};
+use super::{clause, control, pattern, scoped, ty};
+use crate::ast::{BinaryOp, ClauseKind, Closure, Expr, ExprKind};
 
 thread_local! {
     /// The `return` or closure that [`followed`] is to write in parentheses.
@@ -130,6 +130,10 @@ fn trailing(mut e: &Expr, next: Follower) -> Option<&Expr> {
             ExprKind::Closure(c) => e = &c.body,
             ExprKind::Return(None) => return next.begins.then_some(e),
             ExprKind::Binary { op, rhs, .. } if !rhs_needs_parentheses(*op, rhs) => e = rhs,
+            ExprKind::Clause(c) => match &c.kind {
+                ClauseKind::Where(p) if !clause::operand_needs_parentheses(p) => e = p,
+                ClauseKind::Where(_) => return None,
+            },
             ExprKind::Unary { op, operand } if !operand_needs_parentheses(*op, operand) => {
                 e = operand
             }

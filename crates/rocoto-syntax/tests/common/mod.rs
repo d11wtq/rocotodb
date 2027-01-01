@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Entry, Expr, ExprKind, Fields, HeadingEntry, Pattern, PatternKind, Stmt, StmtKind, StrPart,
-    Type, TypeArg, TypeKind,
+    ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Pattern, PatternKind, Stmt, StmtKind,
+    StrPart, Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -84,6 +84,9 @@ pub(crate) fn sexp(e: &Expr) -> String {
             }
             format!("{out} {})", sexp(&c.body))
         }
+        ExprKind::Clause(c) => match &c.kind {
+            ClauseKind::Where(p) => format!("(where {} {})", sexp(&c.base), sexp(p)),
+        },
         ExprKind::For(f) => format!(
             "(for {} {} {})",
             pattern(&f.pattern),

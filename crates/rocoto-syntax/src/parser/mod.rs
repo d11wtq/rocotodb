@@ -29,6 +29,7 @@
 //! stops a deep script early, and never refuses a tree the limit allows.
 
 pub mod braces;
+pub mod clause;
 pub mod control;
 pub mod error;
 pub mod expr;

@@ -59,7 +59,7 @@ impl Parser<'_> {
                         parts.push(StrPart::Text(std::mem::take(&mut text)));
                     }
                     self.deeper(span)?;
-                    let value = self.in_head(false, |p| p.climb(Prec::Or))?;
+                    let value = self.in_head(false, |p| p.climb(Prec::Clause))?;
                     self.expect_kind(TokenKind::InterpClose, Expected::InterpClose)?;
                     self.shallower();
                     depth = depth.max(value.depth);

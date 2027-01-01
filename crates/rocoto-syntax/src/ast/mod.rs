@@ -27,6 +27,7 @@
 //! [`Span`]: rocoto_ir::Span
 
 pub mod braces;
+pub mod clause;
 pub mod closure;
 pub mod control;
 pub mod drop;
@@ -39,6 +40,7 @@ pub mod string;
 pub mod ty;
 
 pub use braces::{BraceForm, Entry, Spread, Tuple};
+pub use clause::{Clause, ClauseKind};
 pub use closure::{Closure, ClosureParam};
 pub use control::{Arm, Branch, For, If, Match, While};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};

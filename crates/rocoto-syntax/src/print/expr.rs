@@ -26,7 +26,7 @@ use std::fmt::{self, Write};
 
 use super::first::begins_with;
 use super::name::{name, quoted};
-use super::{control, jump, pattern, stmt, string};
+use super::{clause, control, jump, pattern, stmt, string};
 use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -86,6 +86,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::Break | ExprKind::Continue | ExprKind::Return(_) | ExprKind::Closure(_) => {
             jump::jump(out, e)
         }
+        ExprKind::Clause(c) => clause::clause(out, c),
         ExprKind::Is { value, pattern: p } => {
             let next = jump::Follower {
                 continues: true,
@@ -341,7 +342,7 @@ pub(super) fn operand_needs_parentheses(op: UnaryOp, operand: &Expr) -> bool {
 }
 
 /// Whether `e` is a form whose operand reaches as far right as it can.
-fn reaches(e: &Expr) -> bool {
+pub(super) fn reaches(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Return(Some(_)) | ExprKind::Closure(_))
 }
 
@@ -389,5 +390,6 @@ pub(super) fn prec(e: &Expr) -> Prec {
         // in parentheses, as a prefix operator is.
         ExprKind::Break | ExprKind::Continue | ExprKind::Return(None) => Prec::Prefix,
         ExprKind::Return(Some(_)) | ExprKind::Closure(_) => Prec::Reach,
+        ExprKind::Clause(_) => Prec::Clause,
     }
 }
