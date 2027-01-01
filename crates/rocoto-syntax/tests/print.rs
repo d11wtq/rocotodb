@@ -224,6 +224,58 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "match x { _ => 1 - if a { b } }",
         ),
         ("(match x { _ => 1 }) - 1", "match x { _ => 1 } - 1"),
+        // A `return`'s value reaches to the right, so one that something
+        // follows is in parentheses, and only that one (§6.3).
+        ("(return a) + b", "(return a) + b"),
+        ("a + (return b)", "a + return b"),
+        ("(a * return b) + c", "a * (return b) + c"),
+        ("(a + return b) * c", "(a + return b) * c"),
+        ("(- return a) + b", "-(return a) + b"),
+        ("(not return a) and b", "not (return a) and b"),
+        ("(return a) is p", "(return a) is p"),
+        ("(a + return b) is p", "a + (return b) is p"),
+        ("(return a).f", "(return a).f"),
+        ("f((return a))", "f(return a)"),
+        ("(return (a + b))", "return a + b"),
+        ("(return a) ?? b", "(return a) ?? b"),
+        ("a ?? (return b)", "a ?? return b"),
+        // A bare one only where the token after it could begin a value.
+        ("(return) + 1", "return + 1"),
+        ("(return) - 1", "(return) - 1"),
+        ("(return) join a", "(return) join a"),
+        ("(a + return) - 1", "a + (return) - 1"),
+        ("(return) is _", "return is _"),
+        ("(return).f", "(return).f"),
+        ("(break) - 1", "break - 1"),
+        ("(continue).f", "(continue).f"),
+        ("-(break)", "-break"),
+        // `except` is a word, which a bare `return` would take.
+        (
+            "{ ...(return) except { a } }",
+            "{ ...(return) except { a } }",
+        ),
+        ("{ ...(return), a }", "{ ...return, a }"),
+        (
+            "{ ...(return a) except { b } }",
+            "{ ...return a except { b } }",
+        ),
+        (
+            "{ ...return (return) except { a } }",
+            "{ ...return (return) except { a } }",
+        ),
+        (
+            "{ ...(not (return)) except { a } }",
+            "{ ...(not return) except { a } }",
+        ),
+        // A `return` in brackets already is not marked.
+        ("(a * (b + return c)) + d", "a * (b + return c) + d"),
+        ("(-(a + return b)) + c", "-(a + return b) + c"),
+        // Only the marked `return` is in parentheses, whatever comes
+        // before it.
+        (
+            "(if a { return } else { b }) * (return c) + d",
+            "if a { return } else { b } * (return c) + d",
+        ),
         // A `for`'s pattern is in the head, so a variant's named fields
         // there are in parentheses; a tuple pattern's braces are not.
         ("for(w{a})in r{b;}", "for (w { a }) in r { b; }"),
@@ -558,9 +610,15 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
         Just(node(ExprKind::SelfValue)),
         any::<bool>().prop_map(|b| node(ExprKind::Bool(b))),
         prop::collection::vec(any::<u8>(), 0..4).prop_map(|b| node(ExprKind::Bytes(b))),
+        Just(node(ExprKind::Break)),
+        Just(node(ExprKind::Continue)),
+        Just(node(ExprKind::Return(None))),
     ];
     leaf.prop_recursive(8, 128, 2, |inner| {
         prop_oneof![
+            inner
+                .clone()
+                .prop_map(|v| node(ExprKind::Return(Some(Box::new(v))))),
             (any::<prop::sample::Index>(), inner.clone(), inner.clone()).prop_map(
                 |(i, lhs, rhs)| node(ExprKind::Binary {
                     op: BinaryOp::ALL[i.index(BinaryOp::ALL.len())],

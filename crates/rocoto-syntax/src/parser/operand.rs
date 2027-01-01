@@ -13,6 +13,7 @@
 //!   { sno, status: 20 }   tuple { sno }            a tuple (§5)
 //!   if a { b } else { c }   while a { b }          control flow (§6.1)
 //!   match a { p => b }                             a match (§6.2)
+//!   break   continue   return a                    jumps (§10)
 //!   for p in a { b }                               a loop (§3.8)
 //!   -a   not a                                     prefix operators
 //! ```
@@ -101,10 +102,57 @@ impl Parser<'_> {
                     _ => self.prefix(token, UnaryOp::Neg),
                 }
             }
+            // The forms of level 13 take no postfix form (§6.3).
+            TokenKind::Keyword(Keyword::Break) => {
+                self.bump();
+                Parsed::leaf(ExprKind::Break, token.span)
+            }
+            TokenKind::Keyword(Keyword::Continue) => {
+                self.bump();
+                Parsed::leaf(ExprKind::Continue, token.span)
+            }
+            TokenKind::Keyword(Keyword::Return) => {
+                self.bump();
+                self.return_expr(token)
+            }
             _ => {
                 let atom = self.atom(token)?;
                 self.postfix(atom)
             }
+        }
+    }
+
+    /// Whether `token` can begin an operand: whether [`Parser::operand`]
+    /// would read one from it, not refuse it. In a head, a `{` opens the
+    /// body, so it begins none (§6.1).
+    pub(super) fn begins_operand(&self, token: Token) -> bool {
+        match token.kind {
+            TokenKind::Ident
+            | TokenKind::QuotedName
+            | TokenKind::Param
+            | TokenKind::StrOpen
+            | TokenKind::BytesOpen
+            | TokenKind::RawStr
+            | TokenKind::RawBytes
+            | TokenKind::Int(_)
+            | TokenKind::Decimal
+            | TokenKind::Float
+            | TokenKind::Punct(Punct::LParen | Punct::Minus)
+            | TokenKind::Keyword(
+                Keyword::Not
+                | Keyword::If
+                | Keyword::While
+                | Keyword::For
+                | Keyword::Match
+                | Keyword::SelfValue
+                | Keyword::True
+                | Keyword::False
+                | Keyword::Break
+                | Keyword::Continue
+                | Keyword::Return,
+            ) => true,
+            TokenKind::Punct(Punct::LBrace) => !self.head,
+            _ => false,
         }
     }
 

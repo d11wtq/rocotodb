@@ -34,6 +34,7 @@ pub mod error;
 pub mod expr;
 pub mod generic;
 pub mod heading;
+pub mod jump;
 pub mod list;
 pub mod operand;
 pub mod pattern;

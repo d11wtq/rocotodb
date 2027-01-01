@@ -82,6 +82,12 @@ pub enum ExprKind {
     Match(Match),
     /// `for p in e { … }` (§3.8).
     For(For),
+    /// `break`, which leaves the innermost loop (§3.8).
+    Break,
+    /// `continue`, which goes on to the innermost loop's next turn.
+    Continue,
+    /// `return`, with the value to return, if one is written (§10).
+    Return(Option<Box<Expr>>),
     /// `x is p`: whether `x` matches the pattern `p` (§6.2).
     Is {
         /// What is tested.
@@ -189,10 +195,13 @@ pub enum BinaryOp {
 }
 
 /// How tightly an operator binds, loosest first, as in the table of §6.3
-/// (whose levels count the other way, from the tightest). The levels
-/// above `Or`, the clauses and closures, come with those forms.
+/// (whose levels count the other way, from the tightest). The clauses,
+/// level 12, come with those forms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Prec {
+    /// Level 13: `return`, and later closures, `commit` and `rollback`,
+    /// prefix forms whose operand reaches as far to the right as it can.
+    Reach,
     /// `or`.
     Or,
     /// `and`.
@@ -247,7 +256,9 @@ impl Expr {
             | ExprKind::Param(_)
             | ExprKind::SelfValue
             | ExprKind::Bool(_)
-            | ExprKind::Bytes(_) => vec![],
+            | ExprKind::Bytes(_)
+            | ExprKind::Break
+            | ExprKind::Continue => vec![],
             ExprKind::Unary { operand, .. } => vec![operand],
             ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
             ExprKind::Field(f) => vec![&f.base],
@@ -268,6 +279,7 @@ impl Expr {
             ExprKind::If(i) => i.exprs().collect(),
             ExprKind::While(w) => vec![&w.cond, &w.body],
             ExprKind::For(f) => vec![&f.iter, &f.body],
+            ExprKind::Return(value) => value.iter().map(|v| &**v).collect(),
             ExprKind::Match(m) => m.exprs().collect(),
             // A pattern is no expression: it is compared whole, below.
             ExprKind::Is { value, .. } => vec![value],
@@ -353,7 +365,8 @@ impl Expr {
             (ExprKind::Call(_), ExprKind::Call(_))
             | (ExprKind::Index(_), ExprKind::Index(_))
             | (ExprKind::If(_), ExprKind::If(_))
-            | (ExprKind::While(_), ExprKind::While(_)) => true,
+            | (ExprKind::While(_), ExprKind::While(_))
+            | (ExprKind::Return(_), ExprKind::Return(_)) => true,
             // The rest hold no expressions, so compare whole.
             (
                 a @ (ExprKind::Path(_)
@@ -361,7 +374,9 @@ impl Expr {
                 | ExprKind::Param(_)
                 | ExprKind::SelfValue
                 | ExprKind::Bool(_)
-                | ExprKind::Bytes(_)),
+                | ExprKind::Bytes(_)
+                | ExprKind::Break
+                | ExprKind::Continue),
                 b,
             ) => a == b,
             _ => false,
@@ -381,6 +396,7 @@ impl Prec {
     /// a left-grouping operator of this level may be without parentheses.
     pub fn tighter(self) -> Prec {
         match self {
+            Prec::Reach => Prec::Or,
             Prec::Or => Prec::And,
             Prec::And => Prec::Not,
             Prec::Not => Prec::Compare,

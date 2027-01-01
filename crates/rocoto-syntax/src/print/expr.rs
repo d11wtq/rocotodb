@@ -26,7 +26,7 @@ use std::fmt::{self, Write};
 
 use super::first::begins_with;
 use super::name::{name, quoted};
-use super::{control, pattern, stmt, string};
+use super::{control, jump, pattern, stmt, string};
 use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
 use crate::stack;
 
@@ -52,7 +52,7 @@ pub fn write(out: &mut impl Write, e: &Expr) -> fmt::Result {
 
 /// The body of [`write`], for one node.
 fn write_node(out: &mut impl Write, e: &Expr) -> fmt::Result {
-    if control::opens_body(e) || stmt::is_lead(e) {
+    if control::opens_body(e) || stmt::is_lead(e) || jump::is_trail(e) {
         return control::in_head(false, || {
             out.write_char('(')?;
             write_kind(out, e)?;
@@ -83,23 +83,28 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::While(w) => control::while_expr(out, w),
         ExprKind::Match(m) => control::match_expr(out, m),
         ExprKind::For(f) => control::for_expr(out, f),
+        ExprKind::Break | ExprKind::Continue | ExprKind::Return(_) => jump::jump(out, e),
         ExprKind::Is { value, pattern: p } => {
-            operand_of(out, value, is_value_needs_parentheses(value))?;
+            let next = jump::Follower {
+                continues: true,
+                begins: false,
+            };
+            followed(out, value, is_value_needs_parentheses(value), next)?;
             out.write_str(" is ")?;
             pattern::write(out, p)
         }
         ExprKind::Unary { op, operand } => {
             out.write_str(op.as_str())?;
-            let parenthesize = prec(operand) < op.prec();
+            let parenthesize = operand_needs_parentheses(*op, operand);
             if *op == UnaryOp::Not || !parenthesize && begins_with_literal(operand) {
                 out.write_char(' ')?;
             }
             operand_of(out, operand, parenthesize)
         }
         ExprKind::Binary { op, lhs, rhs } => {
-            let (p, right) = (op.prec(), prec(rhs));
-            let rhs_needs = right < p || (right == p && op.assoc() != Assoc::Right);
-            operand_of(out, lhs, lhs_needs_parentheses(*op, lhs))?;
+            let p = op.prec();
+            let lhs_needs = lhs_needs_parentheses(*op, lhs);
+            followed(out, lhs, lhs_needs, jump::operator(*op))?;
             // Ranges are written tight, as the spec writes them: `1..n`.
             // No operand begins or ends with a `.`, so the `..` stays one
             // token.
@@ -107,7 +112,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
                 Prec::Range => out.write_str(op.as_str())?,
                 _ => write!(out, " {} ", op.as_str())?,
             }
-            operand_of(out, rhs, rhs_needs)
+            operand_of(out, rhs, rhs_needs_parentheses(*op, rhs))
         }
         ExprKind::Field(f) => {
             base(out, &f.base)?;
@@ -169,7 +174,13 @@ fn entries(out: &mut impl Write, entries: &[Entry]) -> fmt::Result {
             Entry::Spread(s) => {
                 out.write_str("...")?;
                 if let Some(value) = &s.value {
-                    spread(out, value)?;
+                    // `except` is a word, which a bare `return` would
+                    // take as its value.
+                    let next = jump::Follower {
+                        continues: false,
+                        begins: !s.except.is_empty(),
+                    };
+                    spread(out, value, next)?;
                 }
                 if !s.except.is_empty() {
                     out.write_str(" except { ")?;
@@ -187,24 +198,27 @@ fn entries(out: &mut impl Write, entries: &[Entry]) -> fmt::Result {
     out.write_str(" }")
 }
 
-/// Writes what a spread spreads, in parentheses if it binds more loosely
-/// than a prefix operator's operand.
+/// Writes what a spread spreads, which `next` follows, in parentheses if
+/// it binds more loosely than a prefix operator's operand, which a
+/// `return v` does not, as it reaches to the right.
 ///
 /// Written bare after `...`, `except {` leaves names out (§6.3), so a
 /// value whose text begins that way has its `except` quoted, as in
 /// `` ...`except` { a } ``. Quoting adds no level, as parentheses would,
 /// so the text stays no deeper than the tree.
-fn spread(out: &mut impl Write, value: &Expr) -> fmt::Result {
-    if prec(value) < Prec::Prefix {
+fn spread(out: &mut impl Write, value: &Expr, next: jump::Follower) -> fmt::Result {
+    if prec(value) < Prec::Prefix && !reaches(value) {
         return operand_of(out, value, true);
     }
-    if !begins_with_except_brace(value) {
-        return write(out, value);
-    }
-    // The text's first word is that `except`, so the printer writes it
-    // first, and alone.
-    let mut quoting = QuoteFirst { out, first: true };
-    write(&mut quoting, value)
+    jump::followed(value, next, || {
+        if !begins_with_except_brace(value) {
+            return write(out, value);
+        }
+        // The text's first word is that `except`, so the printer writes
+        // it first, and alone.
+        let mut quoting = QuoteFirst { out, first: true };
+        write(&mut quoting, value)
+    })
 }
 
 /// Whether `e`'s text begins with `except {`: a brace form on the bare
@@ -295,6 +309,40 @@ pub(super) fn is_value_needs_parentheses(value: &Expr) -> bool {
 
 /// Whether the left operand of `op` is written in parentheses: if it
 /// binds more loosely, or as loosely and `op` doesn't group to the left.
+/// Writes `e`, an operand that something follows, in parentheses if
+/// `parenthesize`, or else with the `return` it ends in marked if that
+/// `return` would go on ([`jump`]).
+fn followed(
+    out: &mut impl Write,
+    e: &Expr,
+    parenthesize: bool,
+    next: jump::Follower,
+) -> fmt::Result {
+    match parenthesize {
+        true => operand_of(out, e, true),
+        false => jump::followed(e, next, || write(out, e)),
+    }
+}
+
+/// Whether `rhs`, the right operand of `op`, needs parentheses. A
+/// `return v` needs none for its own sake: it binds as loosely as
+/// anything, but nothing of the operator's goes after it.
+pub(super) fn rhs_needs_parentheses(op: BinaryOp, rhs: &Expr) -> bool {
+    let (p, right) = (op.prec(), prec(rhs));
+    !reaches(rhs) && (right < p || (right == p && op.assoc() != Assoc::Right))
+}
+
+/// Whether `operand`, the operand of the prefix operator `op`, needs
+/// parentheses, which a `return v` does not, as a right operand does not.
+pub(super) fn operand_needs_parentheses(op: UnaryOp, operand: &Expr) -> bool {
+    !reaches(operand) && prec(operand) < op.prec()
+}
+
+/// Whether `e` is a form whose operand reaches as far right as it can.
+fn reaches(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Return(Some(_)))
+}
+
 pub(super) fn lhs_needs_parentheses(op: BinaryOp, lhs: &Expr) -> bool {
     let (p, left) = (op.prec(), prec(lhs));
     left < p || (left == p && op.assoc() != Assoc::Left)
@@ -335,5 +383,9 @@ pub(super) fn prec(e: &Expr) -> Prec {
         | ExprKind::Match(_)
         | ExprKind::For(_)
         | ExprKind::Tuple(_) => Prec::Atom,
+        // No postfix form may follow them (§6.3), so before one they are
+        // in parentheses, as a prefix operator is.
+        ExprKind::Break | ExprKind::Continue | ExprKind::Return(None) => Prec::Prefix,
+        ExprKind::Return(Some(_)) => Prec::Reach,
     }
 }
