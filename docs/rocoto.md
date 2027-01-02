@@ -1787,6 +1787,19 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   relvar. It is equivalent to a relvar with one tuple, and a procedure that
   names it may change it (§10).
 - A relvar can have several keys, and none of them is special.
+- A key names attributes of the relvar, each once. No two tuples of the
+  relvar agree on all of them. `key {}` names none, so the relvar holds at
+  most one tuple. A relvar with no key written has one, its whole heading,
+  which holds for any relation, as a relation is a set.
+- A key is irreducible: one that holds every attribute of another key is
+  an error, as the smaller key already says what it would. So is a key
+  declared twice.
+- A key cannot hold a relation-valued attribute, nor a tuple that holds
+  one. Keys are stored in order, and a relation has none.
+- A foreign key `foreign key { a, b } in r` says that each tuple's `a` and
+  `b` are those of a tuple of `r`. `r` is a relvar or view whose
+  attributes `a` and `b` have the same types, and `{ a, b }` is one of its
+  keys, so each tuple names exactly one tuple of `r`.
 - Keys follow a type. Where the type is to be inferred from the value,
   `_` stands in for it: `let r: _ key { k } = [ { k: 1 } ]`. Keys with no
   type before them, as in `let r key { k }`, are an error. `_` is a whole
