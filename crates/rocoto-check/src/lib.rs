@@ -15,8 +15,8 @@
 //!
 //! So far it turns types as written into IR types ([`types`]), against
 //! a [`TypeScope`] that says which names are declared types, and checks
-//! a script's type and relvar declarations, in order, into a [`Catalog`]
-//! ([`type_decl`], [`relvar`], [`script`]). It has begun on expressions,
+//! a script's type, relvar and constant declarations, in order, into a
+//! [`Catalog`] ([`type_decl`], [`relvar`], [`constant`], [`script`]). It has begun on expressions,
 //! with literals given the type expected where they are written
 //! ([`expr`], [`literal`]). Other declarations, and the rest of the
 //! expressions, come next; ARCHITECTURE.md, "Checking", describes the
