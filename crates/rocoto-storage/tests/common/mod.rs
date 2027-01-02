@@ -144,6 +144,10 @@ pub fn value(ty: &Type) -> BoxedStrategy<Value> {
                 })
                 .boxed()
         }
+        // The generators make no types of these, which have no values yet.
+        Type::Array(_) | Type::Option(_) => {
+            unreachable!("no values of `{ty}` yet")
+        }
     }
 }
 

@@ -18,9 +18,10 @@
 //! pieces everything else shares, such as source spans. It depends on
 //! no other rocotodb crate, so any crate can use it.
 //!
-//! So far it holds [`Span`], [`Name`], the built-in scalar types and the
-//! tuple and relation types built from headings ([`types`]), and values of
-//! all of them ([`values`]). The IR itself comes next; `ARCHITECTURE.md`
+//! So far it holds [`Span`], [`Name`], the built-in scalar types, the
+//! tuple and relation types built from headings, and arrays and options
+//! ([`types`]), and values of the scalars, tuples and relations
+//! ([`values`]). The IR itself comes next; `ARCHITECTURE.md`
 //! describes the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the

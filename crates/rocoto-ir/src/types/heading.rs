@@ -236,7 +236,7 @@ impl fmt::Display for HeadingError {
             }
             HeadingError::TooDeep { depth } => write!(
                 f,
-                "a type nests {depth} tuples or relations deep, \
+                "a type nests {depth} levels deep, in tuples, relations, arrays and options, \
                  more than the {MAX_TYPE_DEPTH} allowed"
             ),
             HeadingError::TooLarge { size } => write!(
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(err, HeadingError::TooDeep { depth: 65 });
         assert_eq!(
             err.to_string(),
-            "a type nests 65 tuples or relations deep, more than the 64 allowed"
+            "a type nests 65 levels deep, in tuples, relations, arrays and options, more than the 64 allowed"
         );
     }
 
