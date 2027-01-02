@@ -153,12 +153,11 @@ fn built_in(
         _ => Err(takes("no arguments")),
     };
     let precision = |make: fn(TimePrecision) -> ScalarType| {
+        let example = "at most a precision, as in `timestamp<3>`";
         let p = match args {
             [] => TimePrecision::new(6),
-            [TypeArg::Const(n, _)] => TimePrecision::new(
-                number(n).ok_or_else(|| takes("at most a precision, as in `timestamp<3>`"))?,
-            ),
-            _ => return Err(takes("at most a precision, as in `timestamp<3>`")),
+            [p] => TimePrecision::new(const_arg(p, scope)?.ok_or_else(|| takes(example))?),
+            _ => return Err(takes(example)),
         };
         let p = p.map_err(|e| error(CheckErrorKind::TimePrecision(e)))?;
         Ok(Type::Scalar(make(p)))
@@ -176,10 +175,10 @@ fn built_in(
         "duration" => precision(ScalarType::Duration),
         "decimal" => {
             let example = "a precision and a scale, as in `decimal<12, 2>`";
-            let [TypeArg::Const(p, _), TypeArg::Const(s, _)] = args else {
+            let [p, s] = args else {
                 return Err(takes(example));
             };
-            let (Some(p), Some(s)) = (number(p), number(s)) else {
+            let (Some(p), Some(s)) = (const_arg(p, scope)?, const_arg(s, scope)?) else {
                 return Err(takes(example));
             };
             let d = DecimalType::new(p, s).map_err(|e| error(CheckErrorKind::Decimal(e)))?;
@@ -196,6 +195,24 @@ fn built_in(
         other => match IntType::ALL.iter().find(|t| t.to_string() == other) {
             Some(t) => scalar((*t).into()),
             None => Err(error(CheckErrorKind::UnknownType { name })),
+        },
+    }
+}
+
+/// A const argument's value, or `None` if it is no non-negative integer.
+/// A name there that is no type may be a constant, as `SCALE` in
+/// `decimal<12, SCALE>` (§3.5), which is `type.not_yet`.
+fn const_arg(arg: &TypeArg, scope: &impl TypeScope) -> Result<Option<u32>, CheckError> {
+    match arg {
+        TypeArg::Const(n, _) => Ok(number(n)),
+        TypeArg::Type(t) => match resolve_type(t, scope) {
+            Err(e) if matches!(e.kind, CheckErrorKind::UnknownType { .. }) && e.span == t.span => {
+                Err(CheckError {
+                    kind: CheckErrorKind::NotYet("a constant as a type argument"),
+                    span: t.span,
+                })
+            }
+            _ => Ok(None),
         },
     }
 }

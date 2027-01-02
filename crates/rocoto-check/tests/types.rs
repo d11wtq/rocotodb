@@ -192,6 +192,38 @@ fn what_is_refused_says_why_where() {
             "...S",
             "a shape spread can't be checked yet",
         ),
+        // §3.5: a const parameter can be given a constant.
+        (
+            "decimal<12, SCALE>",
+            "type.not_yet",
+            "SCALE",
+            "a constant as a type argument can't be checked yet",
+        ),
+        (
+            "timestamp<app::P>",
+            "type.not_yet",
+            "app::P",
+            "a constant as a type argument can't be checked yet",
+        ),
+        // A name that is a type is no constant.
+        (
+            "decimal<12, qty>",
+            "type.arguments",
+            "decimal<12, qty>",
+            "`decimal` takes a precision and a scale, as in `decimal<12, 2>`",
+        ),
+        (
+            "decimal<12, nope[]>",
+            "type.arguments",
+            "decimal<12, nope[]>",
+            "`decimal` takes a precision and a scale, as in `decimal<12, 2>`",
+        ),
+        (
+            "decimal<12, str[]>",
+            "type.arguments",
+            "decimal<12, str[]>",
+            "`decimal` takes a precision and a scale, as in `decimal<12, 2>`",
+        ),
     ] {
         let (c, a, m) = refused(source);
         assert_eq!((c, a.as_str(), m.as_str()), (code, at, message), "{source}");
