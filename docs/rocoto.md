@@ -920,7 +920,7 @@ arrays and ranges. A type implements one operator, a fold that can stop
 early, and gets the rest as defaults:
 
 ```
-enum control<A> { more(A), done(A) }
+type control<A> = enum { more(A), done(A) };
 
 protocol enumerable<T> {
   fn fold_until<A>(e: self, init: A, f: fn(A, T) -> control<A>) -> A;
