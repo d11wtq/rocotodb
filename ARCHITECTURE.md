@@ -70,6 +70,8 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
   them, with their values: a tuple as its heading and a row of values in
   the heading's order, and a relation as its heading and a sorted set of
   rows.
+- relvar definitions: a heading, its keys as sets of names, with the
+  whole heading when none is declared, and its foreign keys (§9).
 
 And in `rocoto-storage`, the order-preserving key encoding of every
 keyable value, with its strict decoder, the stored encoding of the rest,

@@ -28,6 +28,7 @@
 // items most crates need are re-exported here too.
 pub mod name;
 pub mod qualified;
+pub mod relvar;
 pub mod size;
 pub mod span;
 pub mod types;
