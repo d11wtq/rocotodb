@@ -201,11 +201,15 @@ fn built_in(
 }
 
 /// A const argument's value, or `None` if it is no non-negative integer.
-/// A name there that is no type may be a constant, as `SCALE` in
-/// `decimal<12, SCALE>` (§3.5), which is `type.not_yet`.
+/// A bare name there that is no type may be a constant, as `SCALE` in
+/// `decimal<12, SCALE>` (§3.5), which is `type.not_yet`. One with
+/// arguments of its own, as `Missing<i32>`, is no constant.
 fn const_arg(arg: &TypeArg, scope: &impl TypeScope) -> Result<Option<u32>, CheckError> {
     match arg {
         TypeArg::Const(n, _) => Ok(number(n)),
+        TypeArg::Type(t) if matches!(&t.kind, TypeKind::Named { args, .. } if !args.is_empty()) => {
+            Ok(None)
+        }
         TypeArg::Type(t) => match resolve_type(t, scope) {
             Err(e) if matches!(e.kind, CheckErrorKind::UnknownType { .. }) && e.span == t.span => {
                 Err(CheckError {
