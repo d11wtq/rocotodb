@@ -34,8 +34,9 @@ use std::collections::BTreeMap;
 
 use rocoto_ir::relvar::RelvarDef;
 use rocoto_ir::types::TypeDef;
-use rocoto_ir::{Name, QualifiedName};
+use rocoto_ir::{Name, QualifiedName, Value};
 
+use crate::error::CheckErrorKind;
 use crate::types::TypeScope;
 
 /// What has been declared so far.
@@ -43,6 +44,7 @@ use crate::types::TypeScope;
 pub struct Catalog {
     types: BTreeMap<QualifiedName, Declared>,
     relvars: BTreeMap<QualifiedName, RelvarDef>,
+    consts: BTreeMap<QualifiedName, Value>,
 }
 
 /// A declared type: its definition, and the depth and size a walk that
@@ -72,6 +74,29 @@ impl Catalog {
     /// have their own names, so this can share a type's.
     pub fn relvar(&self, name: &QualifiedName) -> Option<&RelvarDef> {
         self.relvars.get(name)
+    }
+
+    /// The constant declared as `name`, if any: its value.
+    pub fn constant(&self, name: &QualifiedName) -> Option<&Value> {
+        self.consts.get(name)
+    }
+
+    /// Why `name` can't name a new relvar or constant, if it already
+    /// names one: relvars and constants share names, as both are values.
+    pub(crate) fn value_named(&self, name: &QualifiedName) -> Option<CheckErrorKind> {
+        let text = || name.to_string();
+        if self.relvars.contains_key(name) {
+            return Some(CheckErrorKind::DuplicateRelvar { name: text() });
+        }
+        if self.consts.contains_key(name) {
+            return Some(CheckErrorKind::DuplicateConst { name: text() });
+        }
+        None
+    }
+
+    /// Adds the constant `name`, which must be new, with its value.
+    pub(crate) fn add_const(&mut self, name: QualifiedName, value: Value) {
+        self.consts.insert(name, value);
     }
 
     /// Adds `def`, under its name, which must be new.

@@ -78,6 +78,11 @@ pub enum CheckErrorKind {
         /// Its name.
         name: String,
     },
+    /// A relvar or constant has a constant's name.
+    DuplicateConst {
+        /// Its name.
+        name: String,
+    },
     /// A key that can't be one (§9).
     Key(RelvarDefErrorKind),
     /// A relvar with no key declared, whose whole heading, the default
@@ -158,6 +163,7 @@ impl CheckError {
             CheckErrorKind::Heading(HeadingError::TooLarge { .. }) => "type.too_large",
             CheckErrorKind::UnknownRelvar { .. } => "name.unknown",
             CheckErrorKind::DuplicateRelvar { .. } => "name.duplicate",
+            CheckErrorKind::DuplicateConst { .. } => "name.duplicate",
             CheckErrorKind::Key(k) => match k {
                 RelvarDefErrorKind::UnknownAttribute { .. } => "type.key_unknown_attribute",
                 RelvarDefErrorKind::DuplicateAttribute { .. } => "type.key_duplicate_attribute",
@@ -200,6 +206,9 @@ impl fmt::Display for CheckError {
             CheckErrorKind::UnknownRelvar { name } => write!(f, "no relvar is named `{name}`"),
             CheckErrorKind::DuplicateRelvar { name } => {
                 write!(f, "a relvar named `{name}` is already declared")
+            }
+            CheckErrorKind::DuplicateConst { name } => {
+                write!(f, "a constant named `{name}` is already declared")
             }
             CheckErrorKind::Key(k) => k.fmt(f),
             CheckErrorKind::NeedsKey { name } => write!(

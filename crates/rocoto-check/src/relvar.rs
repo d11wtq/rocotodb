@@ -78,10 +78,7 @@ pub fn check_let(decl: &Let, catalog: &mut Catalog) -> Result<QualifiedName, Che
         let kind = CheckErrorKind::NotYet("a variable that isn't a relation");
         return Err(at(ty.span)(kind));
     };
-    if catalog.relvar(&name).is_some() {
-        let kind = CheckErrorKind::DuplicateRelvar {
-            name: name.to_string(),
-        };
+    if let Some(kind) = catalog.value_named(&name) {
         return Err(at(decl.name_span)(kind));
     }
     let keys = decl.keys.iter().map(|k| KeyDecl {

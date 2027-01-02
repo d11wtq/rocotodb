@@ -99,7 +99,8 @@ script's type declarations, base types and enums, checked in order into
 an in-memory catalog that bounds what following their names costs;
 and relvar declarations, their keys and foreign keys, into it too. And
 the first expressions: literals, each given the type expected where it
-is written, or its default (§2).
+is written, or its default (§2). And constant declarations, whose
+values the catalog keeps, and which share their names with relvars.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -644,8 +645,9 @@ it is.
   argument. Each is refused with what it is. So are type parameters, a
   `where`, a `default` and `derives` on a type declaration; a relvar's
   initial value (the relvar is still added), a view, and a `let` of `_`,
-  of no type or of a type that isn't a relation; and every statement but
-  a type or relvar declaration.
+  of no type or of a type that isn't a relation; a constant whose value
+  needs working out, as `1 + 1` does, which needs an evaluator; and every
+  statement but a declaration of a type, relvar or constant.
 - **Only literals are checked as expressions** (`rocoto_check::expr`):
   numbers, with the type expected or their default, `true` and `false`,
   strings without interpolation, and bytes. Anything else is

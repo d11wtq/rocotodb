@@ -15,8 +15,8 @@
 //!
 //! So far it turns types as written into IR types ([`types`]), against
 //! a [`TypeScope`] that says which names are declared types, and checks
-//! a script's type and relvar declarations, in order, into a [`Catalog`]
-//! ([`type_decl`], [`relvar`], [`script`]). It has begun on expressions,
+//! a script's type, relvar and constant declarations, in order, into a
+//! [`Catalog`] ([`type_decl`], [`relvar`], [`constant`], [`script`]). It has begun on expressions,
 //! with literals given the type expected where they are written
 //! ([`expr`], [`literal`]). Other declarations, and the rest of the
 //! expressions, come next; ARCHITECTURE.md, "Checking", describes the
@@ -25,6 +25,7 @@
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most callers need are re-exported here too.
 pub mod catalog;
+pub mod constant;
 pub mod error;
 pub mod expr;
 pub mod literal;
@@ -34,6 +35,7 @@ pub mod type_decl;
 pub mod types;
 
 pub use catalog::{Catalog, Declared};
+pub use constant::check_const;
 pub use error::{CheckError, CheckErrorKind};
 pub use expr::check_expr;
 pub use relvar::check_let;
