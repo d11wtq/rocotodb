@@ -41,7 +41,7 @@ pub mod string;
 pub mod ty;
 
 pub use braces::{BraceForm, Entry, Spread, Tuple};
-pub use clause::{Clause, ClauseKind, Group, Order, SortKey};
+pub use clause::{Arrow, Clause, ClauseKind, Group, Order, SortKey};
 pub use closure::{Closure, ClosureParam};
 pub use control::{Arm, Branch, For, If, Match, While};
 pub use decl::{NamedField, TypeBody, TypeDecl, TypeParam, Variant, VariantField, VariantFields};

@@ -6,8 +6,9 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Key, Path, Pattern, PatternKind, Stmt,
-    StmtKind, StrPart, Type, TypeArg, TypeBody, TypeKind, Variant, VariantField, VariantFields,
+    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Key, Path, Pattern,
+    PatternKind, Stmt, StmtKind, StrPart, Type, TypeArg, TypeBody, TypeKind, Variant, VariantField,
+    VariantFields,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -112,6 +113,12 @@ pub(crate) fn sexp(e: &Expr) -> String {
                 format!("(group {base} {x} [{}])", keys.join(", "))
             }
             ClauseKind::Ungroup(x) => format!("(ungroup {} {})", sexp(&c.base), x.name.as_str()),
+            // `(rename r [a -> b, c -> d])` and `(traverse r a -> b)`.
+            ClauseKind::Rename(arrows) => {
+                let arrows: Vec<_> = arrows.iter().map(arrow).collect();
+                format!("(rename {} [{}])", sexp(&c.base), arrows.join(", "))
+            }
+            ClauseKind::Traverse(a) => format!("(traverse {} {})", sexp(&c.base), arrow(a)),
         },
         ExprKind::For(f) => format!(
             "(for {} {} {})",
@@ -497,4 +504,8 @@ pub(crate) fn refused_pattern(source: &str) -> (&'static str, String) {
         Ok(p) => panic!("{source:?} parsed as {}", pattern(&p)),
         Err(e) => (e.code(), e.span.text(source).unwrap_or_default().to_owned()),
     }
+}
+
+fn arrow(a: &Arrow) -> String {
+    format!("{} -> {}", a.from.name.as_str(), a.to.name.as_str())
 }

@@ -22,7 +22,7 @@ use std::fmt::{self, Write};
 use super::expr::{operand_of, prec, reaches, write};
 use super::jump::{self, Follower};
 use super::name::name;
-use crate::ast::{Clause, ClauseKind, Expr, Group, Order, Prec};
+use crate::ast::{Arrow, Clause, ClauseKind, Expr, Group, Order, Prec};
 
 /// Writes the clause `c`.
 ///
@@ -55,7 +55,34 @@ pub fn clause(out: &mut impl Write, c: &Clause) -> fmt::Result {
             out.write_str(" ungroup ")?;
             name(out, &x.name)
         }
+        ClauseKind::Rename(arrows) => {
+            out.write_str(" rename {")?;
+            for (i, a) in arrows.iter().enumerate() {
+                out.write_str(if i == 0 { " " } else { ", " })?;
+                arrow(out, a)?;
+            }
+            out.write_str(if arrows.is_empty() { "}" } else { " }" })
+        }
+        ClauseKind::Traverse(a) => {
+            out.write_str(" traverse { ")?;
+            arrow(out, a)?;
+            out.write_str(" }")
+        }
     }
+}
+
+/// Writes `from -> to`.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("r rename{a->b,`c d`->e,}traverse{x->y}").unwrap();
+/// assert_eq!(print::expr(&e), "r rename { a -> b, `c d` -> e } traverse { x -> y }");
+/// ```
+fn arrow(out: &mut impl Write, a: &Arrow) -> fmt::Result {
+    name(out, &a.from.name)?;
+    out.write_str(" -> ")?;
+    name(out, &a.to.name)
 }
 
 /// Writes `group x by { … }`.

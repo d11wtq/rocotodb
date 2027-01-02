@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! The clauses (§6.3, level 12): `where`, `order by … offset … limit`,
-//! `group … by` and `ungroup`, and later `rename` and `traverse`.
+//! The clauses (§6.3, level 12): `where`, `rename`, `group … by`,
+//! `ungroup`, `order by … offset … limit` and `traverse`.
 //!
 //! ```text
 //!   s join sp where qty > 100 order by { qty desc }
@@ -39,6 +39,27 @@ pub enum ClauseKind {
     Group(Group),
     /// `ungroup x`: the relation-valued attribute `x` unnested (§7.4).
     Ungroup(Ident),
+    /// `rename { old -> new }`: each `old` under its new name, where it
+    /// was (§7.3).
+    Rename(Vec<Arrow>),
+    /// `traverse { a -> b }`: the transitive closure of edges from `a` to
+    /// `b` (§7.8).
+    Traverse(Arrow),
+}
+
+/// `from -> to`, two attribute names, as `rename` and `traverse` take.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrow {
+    /// The name before the arrow.
+    pub from: Ident,
+    /// The name after it.
+    pub to: Ident,
+}
+
+impl Arrow {
+    fn same(&self, other: &Arrow) -> bool {
+        self.from.name == other.from.name && self.to.name == other.to.name
+    }
 }
 
 /// `group x by { keys }`.
@@ -78,19 +99,25 @@ impl Clause {
         match &self.kind {
             ClauseKind::Where(p) => vec![p],
             ClauseKind::Order(o) => o.offset.iter().chain(&o.limit).map(|e| &**e).collect(),
-            ClauseKind::Group(_) | ClauseKind::Ungroup(_) => Vec::new(),
+            ClauseKind::Group(_)
+            | ClauseKind::Ungroup(_)
+            | ClauseKind::Rename(_)
+            | ClauseKind::Traverse(_) => Vec::new(),
         }
     }
 
     /// Whether a brace form directly after it applies to its result: if
     /// its text ends in a name or a `}` of its own, not in an operand, as
-    /// `group x by { k }`, `ungroup x` and `order by { k }` with no count
-    /// do (§6.3).
+    /// `group x by { k }`, `ungroup x`, `rename { … }`, `traverse { … }`
+    /// and `order by { k }` with no count do (§6.3).
     pub fn takes_brace_form(&self) -> bool {
         match &self.kind {
             ClauseKind::Where(_) => false,
             ClauseKind::Order(o) => o.offset.is_none() && o.limit.is_none(),
-            ClauseKind::Group(_) | ClauseKind::Ungroup(_) => true,
+            ClauseKind::Group(_)
+            | ClauseKind::Ungroup(_)
+            | ClauseKind::Rename(_)
+            | ClauseKind::Traverse(_) => true,
         }
     }
 
@@ -115,6 +142,10 @@ impl Clause {
                     && a.keys.iter().zip(&b.keys).all(|(x, y)| x.name == y.name)
             }
             (ClauseKind::Ungroup(a), ClauseKind::Ungroup(b)) => a.name == b.name,
+            (ClauseKind::Rename(a), ClauseKind::Rename(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y))
+            }
+            (ClauseKind::Traverse(a), ClauseKind::Traverse(b)) => a.same(b),
             _ => false,
         }
     }
