@@ -86,6 +86,25 @@ pub(crate) fn sexp(e: &Expr) -> String {
         }
         ExprKind::Clause(c) => match &c.kind {
             ClauseKind::Where(p) => format!("(where {} {})", sexp(&c.base), sexp(p)),
+            // `(order r [a desc, b] (offset m) (limit n))`.
+            ClauseKind::Order(o) => {
+                let keys: Vec<_> = o
+                    .keys
+                    .iter()
+                    .map(|k| match k.descending {
+                        true => format!("{} desc", k.name.name.as_str()),
+                        false => k.name.name.as_str().to_owned(),
+                    })
+                    .collect();
+                let mut out = format!("(order {} [{}]", sexp(&c.base), keys.join(", "));
+                if let Some(m) = &o.offset {
+                    out += &format!(" (offset {})", sexp(m));
+                }
+                if let Some(n) = &o.limit {
+                    out += &format!(" (limit {})", sexp(n));
+                }
+                out + ")"
+            }
         },
         ExprKind::For(f) => format!(
             "(for {} {} {})",

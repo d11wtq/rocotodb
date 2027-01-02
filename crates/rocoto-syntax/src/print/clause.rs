@@ -21,7 +21,8 @@ use std::fmt::{self, Write};
 
 use super::expr::{operand_of, prec, reaches, write};
 use super::jump::{self, Follower};
-use crate::ast::{Clause, ClauseKind, Expr, Prec};
+use super::name::name;
+use crate::ast::{Clause, ClauseKind, Expr, Order, Prec};
 
 /// Writes the clause `c`.
 ///
@@ -32,9 +33,12 @@ use crate::ast::{Clause, ClauseKind, Expr, Prec};
 /// assert_eq!(print::expr(&e), "s join sp where qty > 1 where c");
 /// ```
 pub fn clause(out: &mut impl Write, c: &Clause) -> fmt::Result {
+    // A `return`'s value would take the clause, and a bare `return` would
+    // take `order` as its value, since a word can begin a name.
     let next = Follower {
         continues: true,
-        begins: false,
+        begins: matches!(c.kind, ClauseKind::Order(_)),
+        limit: false,
     };
     match base_needs_parentheses(&c.base) {
         true => operand_of(out, &c.base, true)?,
@@ -45,7 +49,46 @@ pub fn clause(out: &mut impl Write, c: &Clause) -> fmt::Result {
             out.write_str(" where ")?;
             operand(out, p)
         }
+        ClauseKind::Order(o) => order(out, o),
     }
+}
+
+/// Writes `order by { … }` and its counts.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("r order by{a asc,b desc}offset 10 limit 5").unwrap();
+/// assert_eq!(print::expr(&e), "r order by { a, b desc } offset 10 limit 5");
+/// ```
+fn order(out: &mut impl Write, o: &Order) -> fmt::Result {
+    out.write_str(" order by {")?;
+    for (i, key) in o.keys.iter().enumerate() {
+        out.write_str(if i == 0 { " " } else { ", " })?;
+        name(out, &key.name.name)?;
+        if key.descending {
+            out.write_str(" desc")?;
+        }
+    }
+    out.write_str(if o.keys.is_empty() { "}" } else { " }" })?;
+    if let Some(offset) = &o.offset {
+        out.write_str(" offset ")?;
+        // A bare `return` would take `limit` as its value.
+        let next = Follower {
+            continues: false,
+            begins: o.limit.is_some(),
+            limit: o.limit.is_some(),
+        };
+        match operand_needs_parentheses(offset) {
+            true => operand_of(out, offset, true)?,
+            false => jump::followed(offset, next, || write(out, offset))?,
+        }
+    }
+    if let Some(limit) = &o.limit {
+        out.write_str(" limit ")?;
+        operand(out, limit)?;
+    }
+    Ok(())
 }
 
 /// Whether the base of a clause is written in parentheses: if it binds

@@ -78,18 +78,24 @@ impl Parser<'_> {
                 // In a head, a `{` opens the body (§6.1).
                 TokenKind::Punct(Punct::LBrace) if !self.head => {
                     self.bump();
-                    let (entries, depth, close) = self.entries(token.span)?;
-                    let span = base.outer.to(close);
-                    let kind = ExprKind::BraceForm(BraceForm {
-                        base: Box::new(base.expr),
-                        entries,
-                    });
-                    Parsed::node(kind, span, &[base.depth, depth], token.span)?
+                    self.brace_form(base, token.span)?
                 }
                 _ => break,
             };
         }
         Ok(base)
+    }
+
+    /// `base { … }`, from after its `{`, at `at`: on an operand, or on a
+    /// clause that ends in a `}` of its own (§6.3).
+    pub(super) fn brace_form(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        let (entries, depth, close) = self.entries(at)?;
+        let span = base.outer.to(close);
+        let kind = ExprKind::BraceForm(BraceForm {
+            base: Box::new(base.expr),
+            entries,
+        });
+        Parsed::node(kind, span, &[base.depth, depth], at)
     }
 
     /// The arguments after a `(`, which is taken, up to and including the

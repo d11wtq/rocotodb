@@ -18,7 +18,8 @@
 
 use super::clause::base_needs_parentheses;
 use super::expr::{
-    callee_needs_parentheses, is_value_needs_parentheses, lhs_needs_parentheses, prec,
+    callee_needs_parentheses, ends_in_clause_brace, is_value_needs_parentheses,
+    lhs_needs_parentheses, prec,
 };
 use crate::ast::{Expr, ExprKind, Prec};
 
@@ -49,6 +50,7 @@ fn first(e: &Expr) -> Option<&Expr> {
         ExprKind::Field(f) => bare(&f.base),
         ExprKind::MethodCall(m) => bare(&m.receiver),
         ExprKind::Index(i) => bare(&i.base),
+        ExprKind::BraceForm(b) if ends_in_clause_brace(&b.base) => Some(&b.base),
         ExprKind::BraceForm(b) => bare(&b.base),
         ExprKind::Clause(c) => (!base_needs_parentheses(&c.base)).then_some(&c.base),
         _ => None,

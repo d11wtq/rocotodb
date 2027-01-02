@@ -357,9 +357,7 @@ impl Expr {
             (ExprKind::Is { pattern: a, .. }, ExprKind::Is { pattern: b, .. }) => a.same_tree(b),
             (ExprKind::For(a), ExprKind::For(b)) => a.pattern.same_tree(&b.pattern),
             // The same clause: its operands are the children.
-            (ExprKind::Clause(a), ExprKind::Clause(b)) => {
-                std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
-            }
+            (ExprKind::Clause(a), ExprKind::Clause(b)) => a.same_shape(b),
             (ExprKind::Closure(a), ExprKind::Closure(b)) => {
                 a.params.len() == b.params.len()
                     && a.params.iter().zip(&b.params).all(|(x, y)| {
