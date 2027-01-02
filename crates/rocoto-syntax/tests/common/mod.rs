@@ -105,6 +105,13 @@ pub(crate) fn sexp(e: &Expr) -> String {
                 }
                 out + ")"
             }
+            // `(group r x [a, b])` and `(ungroup r x)`.
+            ClauseKind::Group(g) => {
+                let keys: Vec<_> = g.keys.iter().map(|k| k.name.as_str()).collect();
+                let (base, x) = (sexp(&c.base), g.name.name.as_str());
+                format!("(group {base} {x} [{}])", keys.join(", "))
+            }
+            ClauseKind::Ungroup(x) => format!("(ungroup {} {})", sexp(&c.base), x.name.as_str()),
         },
         ExprKind::For(f) => format!(
             "(for {} {} {})",

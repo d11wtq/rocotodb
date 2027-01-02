@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
-    ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading,
+    ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Group, Heading,
     HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Order, Path,
     Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart,
     Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
@@ -370,6 +370,30 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "for t in ((r order by { k }) { a }) { t }",
             "for t in (r order by { k } { a }) { t }",
         ),
+        // `group` and `ungroup` end in a `}` or a name of their own (§7.4).
+        ("(sp group x by { k,}) { k }", "sp group x by { k } { k }"),
+        ("r group x by { }", "r group x by {}"),
+        ("(r ungroup x) { a }", "r ungroup x { a }"),
+        ("((r ungroup x) { a }).f", "(r ungroup x { a }).f"),
+        ("(r ungroup x) ungroup y", "r ungroup x ungroup y"),
+        ("r where (a ungroup x)", "r where (a ungroup x)"),
+        ("(return) ungroup x", "(return) ungroup x"),
+        ("(return) group x by { k }", "(return) group x by { k }"),
+        ("(return r) ungroup x", "(return r) ungroup x"),
+        ("r ungroup `group`", "r ungroup group"),
+        ("for t in (r ungroup x) { t }", "for t in r ungroup x { t }"),
+        (
+            "for t in ((r group x by { k }) { k }) { t }",
+            "for t in (r group x by { k } { k }) { t }",
+        ),
+        (
+            "r order by {} offset (return (a ungroup x)) limit n",
+            "r order by {} offset return a ungroup x limit n",
+        ),
+        (
+            "{ (({ a; }) ungroup x) { b } }",
+            "{ ({ a; }) ungroup x { b } }",
+        ),
         (
             "{ ...|x| (return) except { a } }",
             "{ ...|x| (return) except { a } }",
@@ -551,9 +575,13 @@ fn name() -> impl Strategy<Value = Name> + Clone {
         "[a-z_][a-z0-9_]{0,3}[?!]?",
         Just("where".to_owned()),
         Just("join".to_owned()),
-        // The words of `order by`, which are contextual (§2).
-        prop::sample::select(&["order", "by", "desc", "asc", "offset", "limit"][..])
-            .prop_map(str::to_owned),
+        // The words of the clauses, which are contextual (§2).
+        prop::sample::select(
+            &[
+                "order", "by", "desc", "asc", "offset", "limit", "group", "ungroup"
+            ][..]
+        )
+        .prop_map(str::to_owned),
         Just("_".to_owned()),
         Just("where?".to_owned()),
         Just("except".to_owned()),
@@ -774,6 +802,19 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                         }),
                     }
                 ))),
+            (inner.clone(), name(), prop::collection::vec(name(), 0..3)).prop_map(
+                |(base, x, keys)| node(ExprKind::Clause(Clause {
+                    base: Box::new(base),
+                    kind: ClauseKind::Group(Group {
+                        name: ident(x),
+                        keys: keys.into_iter().map(ident).collect(),
+                    }),
+                }))
+            ),
+            (inner.clone(), name()).prop_map(|(base, x)| node(ExprKind::Clause(Clause {
+                base: Box::new(base),
+                kind: ClauseKind::Ungroup(ident(x)),
+            }))),
             (
                 prop::collection::vec((pattern(), prop::option::of(ty())), 0..3),
                 inner.clone()

@@ -24,6 +24,8 @@ fn deepest() -> Vec<String> {
         nested("|x| ", ""),
         format!("a{}", " where a".repeat(n)),
         format!("a{}", " order by { k }".repeat(n)),
+        format!("a{}", " group g by { k }".repeat(n)),
+        format!("a{}", " ungroup g".repeat(n)),
         // Each `limit (` is two levels.
         format!(
             "{}a{}",
