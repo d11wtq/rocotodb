@@ -5,18 +5,21 @@
 //!
 //! ```text
 //!   type qty = i32;                          Base(i32)
-//!   type tree = enum {                       Enum, and `tree` may name
-//!     leaf(i32),                             itself in a variant
+//!   type arrow = enum { flint, steel };      Enum
+//!   type a = tuple { next: a };              type.cycle, at `tuple …`
+//!   type tree = enum {                       type.cycle, at the first
+//!     leaf(i32),                             `tree`
 //!     node { left: tree, right: tree },
 //!   };
-//!   type a = tuple { next: a };              type.cycle: only an enum
-//!                                            can hold itself
 //! ```
 //!
-//! Names are read in order: a declaration names types declared before
-//! it, and an enum may name itself too. So no two types can name each
-//! other, and following names always ends, which is what lets the
-//! catalog count what following them costs ([`crate::catalog`]).
+//! Version 1 has no recursive types (§3.5): a value is held as Arrow
+//! columns, and a type that holds itself has no column type. Names are
+//! read in order, so a declaration can name only types declared before
+//! it, and no two types can name each other. That leaves a type naming
+//! itself, which is `type.cycle`. So following names always ends, which
+//! is what lets the catalog count what following them costs
+//! ([`crate::catalog`]).
 //!
 //! **Not yet:** type parameters, a `where` on the type or a field, a
 //! `default` and `derives` (§3.2, §3.5, §3.6), each `type.not_yet`, at
@@ -83,19 +86,10 @@ pub fn check_type_decl(
         name: &name,
     };
     let body = match &decl.base {
-        ast::TypeBody::Type(base) => {
-            let ty = resolve_type(base, &scope)?;
-            if mentions(&ty, &name) {
-                let kind = CheckErrorKind::Cycle {
-                    name: name.to_string(),
-                };
-                return Err(at(base.span)(kind));
-            }
-            TypeBody::Base(ty)
-        }
+        ast::TypeBody::Type(base) => TypeBody::Base(not_itself(base, &scope)?),
         ast::TypeBody::Enum(variants) => TypeBody::Enum(enum_variants(variants, &scope)?),
     };
-    let (depth, size) = expanded_body(&body, catalog, &name);
+    let (depth, size) = expanded_body(&body, catalog);
     if depth > MAX_TYPE_DEPTH {
         let kind = CheckErrorKind::Heading(HeadingError::TooDeep { depth });
         return Err(at(decl.name_span)(kind));
@@ -109,10 +103,14 @@ pub fn check_type_decl(
             TypeDefError::TooLarge { size } => {
                 CheckErrorKind::Heading(HeadingError::TooLarge { size })
             }
-            // Both found above, with a better span.
+            // Found above, with a better span.
             TypeDefError::DuplicateVariant { name } => CheckErrorKind::DuplicateVariant { name },
+            // The parser refuses both (§3.2).
             TypeDefError::NoFields { .. } => {
                 CheckErrorKind::NotYet("a variant with empty brackets")
+            }
+            TypeDefError::DigitFieldName { .. } => {
+                CheckErrorKind::NotYet("a named field named by digits")
             }
         })
     })?;
@@ -120,8 +118,8 @@ pub fn check_type_decl(
     Ok(name)
 }
 
-/// The catalog, with the type being declared in it too, so an enum can
-/// name itself.
+/// The catalog, with the type being declared in it too, so a type that
+/// names itself is a cycle, not an unknown name.
 struct Within<'a> {
     catalog: &'a Catalog,
     name: &'a QualifiedName,
@@ -134,6 +132,21 @@ impl TypeScope for Within<'_> {
             false => self.catalog.declared(path),
         }
     }
+}
+
+/// `ty`, resolved, if it doesn't hold the type being declared.
+fn not_itself(ty: &ast::Type, scope: &Within) -> Result<Type, CheckError> {
+    let resolved = resolve_type(ty, scope)?;
+    if mentions(&resolved, scope.name) {
+        let kind = CheckErrorKind::Cycle {
+            name: scope.name.to_string(),
+        };
+        return Err(CheckError {
+            kind,
+            span: ty.span,
+        });
+    }
+    Ok(resolved)
 }
 
 /// An enum's variants, with their fields' types resolved.
@@ -151,7 +164,7 @@ fn enum_variants(variants: &[ast::Variant], scope: &Within) -> Result<Vec<Varian
         }
         let field = |f: &ast::VariantField| match &f.restriction {
             Some(e) => Err(error(e.span, CheckErrorKind::NotYet("a field's `where`"))),
-            None => resolve_type(&f.ty, scope),
+            None => not_itself(&f.ty, scope),
         };
         let fields = match &v.fields {
             ast::VariantFields::Unit => VariantFields::Unit,
@@ -194,11 +207,11 @@ fn mentions(ty: &Type, name: &QualifiedName) -> bool {
 }
 
 /// The depth and size of `body`, following the names in it, as the
-/// catalog's entries say, but for `name`'s own, which count as names.
-/// An enum is a level, as a union of its variants, and so are a
-/// variant's fields, positional or named, as a struct of them.
-fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
-    let ty = |t: &Type| expanded(t, catalog, name);
+/// catalog's entries say. An enum is a level, as a union of its
+/// variants, and so are a variant's fields, positional or named, as a
+/// struct of them.
+fn expanded_body(body: &TypeBody, catalog: &Catalog) -> (u32, u64) {
+    let ty = |t: &Type| expanded(t, catalog);
     match body {
         TypeBody::Base(t) => ty(t),
         TypeBody::Enum(variants) => {
@@ -209,7 +222,7 @@ fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &QualifiedName) -> (u
                         let (d, s) = fields.iter().map(ty).fold((0, 0), add);
                         (d.saturating_add(1), s)
                     }
-                    VariantFields::Named(h) => heading(h, catalog, name),
+                    VariantFields::Named(h) => heading(h, catalog),
                 };
                 (
                     depth.max(d),
@@ -226,16 +239,15 @@ fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &QualifiedName) -> (u
 /// than what it names, and costs the name too: else a chain of aliases,
 /// `type q1 = q0; type q2 = q1; …`, would nest without limit at no cost.
 /// `t` is within the IR's depth limit, so this recurses at most that far.
-fn expanded(t: &Type, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
+fn expanded(t: &Type, catalog: &Catalog) -> (u32, u64) {
     match t {
         Type::Scalar(_) => (0, 1),
-        Type::Named(n) if n == name => (0, n.size()),
         Type::Named(n) => catalog.ty(n).map_or((0, n.size()), |d| {
             (d.depth.saturating_add(1), d.size.saturating_add(n.size()))
         }),
-        Type::Tuple(h) | Type::Relation(h) => heading(h, catalog, name),
+        Type::Tuple(h) | Type::Relation(h) => heading(h, catalog),
         Type::Array(e) | Type::Option(e) => {
-            let (d, s) = expanded(e.ty(), catalog, name);
+            let (d, s) = expanded(e.ty(), catalog);
             (d.saturating_add(1), s.saturating_add(1))
         }
     }
@@ -243,11 +255,11 @@ fn expanded(t: &Type, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
 
 /// A heading's depth and size, following names: 1 deeper than its
 /// deepest attribute, and 1 plus each attribute's name and type.
-fn heading(h: &Heading, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
+fn heading(h: &Heading, catalog: &Catalog) -> (u32, u64) {
     let (d, s) = h
         .iter()
         .map(|a| {
-            let (d, s) = expanded(&a.ty, catalog, name);
+            let (d, s) = expanded(&a.ty, catalog);
             (d, s.saturating_add(a.name.size()))
         })
         .fold((0, 0), add);
