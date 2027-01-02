@@ -1787,6 +1787,32 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   relvar. It is equivalent to a relvar with one tuple, and a procedure that
   names it may change it (§10).
 - A relvar can have several keys, and none of them is special.
+- A key names attributes of the relvar, each once. No two tuples of the
+  relvar agree on all of them. `key {}` names none, so the relvar holds at
+  most one tuple. A relvar with no key written has one, its whole heading,
+  which holds for any relation, as a relation is a set.
+- A key is irreducible: one that holds every attribute of another key is
+  an error, as the smaller key already says what it would. So is a key
+  declared twice. Like a constraint, this is checked when the transaction
+  commits, so a schema can move from one key to another without a moment
+  in which neither holds: add the new key and drop the old in one
+  transaction (§9.1).
+- A key cannot hold an attribute whose type holds a relation: a
+  relation-valued attribute, or a tuple, array, option or enum with one
+  inside. Keys are stored in order, and a relation has none. So a relvar
+  with such an attribute declares a key, as its whole heading can't be
+  one.
+- A foreign key `foreign key { a, b } in r` says that each tuple's `a` and
+  `b` are those of a tuple of `r`. `r` is a relvar or view whose
+  attributes `a` and `b` have the same types, and `{ a, b }` holds every
+  attribute of one of its keys, so each tuple names exactly one tuple of
+  `r`. It need not be a key itself: `{ a, b }` still names one tuple when
+  `r`'s key is `{ a }`, so a key made smaller leaves the foreign keys into
+  it as they were.
+- A view that is a foreign key's target cannot read the clock, however
+  indirectly, for the reason a constraint cannot (§10.1). A view of the
+  rows not yet expired would lose a tuple as time passed, with no update
+  to check, and the foreign key would no longer hold.
 - Keys follow a type. Where the type is to be inferred from the value,
   `_` stands in for it: `let r: _ key { k } = [ { k: 1 } ]`. Keys with no
   type before them, as in `let r key { k }`, are an error. `_` is a whole
@@ -1896,6 +1922,24 @@ alter sp add { updated_at: timestamp default now() } {
 
 Relational assignment cannot change a relvar's type, so changing its
 structure needs `alter`.
+
+A key is changed by adding the new one and dropping the old in one
+transaction. The key rules (§9) are checked when it commits, so between
+the two the relvar may have both, and it is never without the old key
+until the new one holds:
+
+```
+begin;
+alter sp add key { sno };             // fails if two tuples share an sno
+alter sp drop key { sno, pno };
+commit;
+```
+
+Making a key larger, as here in reverse, can break a foreign key into
+the relvar: one whose attributes hold the old key but none of the keys
+left, since they no longer name one tuple. One that still holds another
+key is unaffected. That `alter` is an error that names the foreign key,
+as the next paragraph says of any object that depends on another.
 
 The catalog records what each stored object depends on. Dropping an object
 that others depend on is an error that names them, and so is an `alter`
@@ -2139,8 +2183,9 @@ are three kinds, and only one of them needs marking:
 
 - A constraint cannot read the clock, because one that held at commit
   could become false later with no update, just because time passed. This
-  includes a function that calls `now()`, however indirectly. The compiler
-  tracks this.
+  includes a function that calls `now()`, however indirectly, and a view
+  that is a foreign key's target, since a foreign key is a constraint
+  too (§9). The compiler tracks this.
 - `uuid::v7!()` and `random!()` would make a function return different
   results for the same arguments, so they are only allowed where effects
   already are.
