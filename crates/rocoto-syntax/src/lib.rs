@@ -24,8 +24,8 @@
 //! ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form, blocks, `if`,
 //! `while`, `match`, `for`, `break`, `continue`, `return`, closures,
-//! `x is p`, and the clauses `where`, `order by … offset … limit`,
-//! `group … by` and `ungroup`. It reads
+//! `x is p`, and the clauses `where`, `rename`, `group … by`,
+//! `ungroup`, `order by … offset … limit` and `traverse`. It reads
 //! types too ([`parse_type`]), as in `let n: option<i32> = …`, and
 //! patterns ([`parse_pattern`]), as in `s @ shipped | pending`. The
 //! [printer](mod@print) writes them back; the rest of the grammar comes

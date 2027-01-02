@@ -10,7 +10,7 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
+    Arm, Arrow, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
     ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Group, Heading,
     HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Order, Path,
     Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart,
@@ -394,6 +394,22 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
             "{ (({ a; }) ungroup x) { b } }",
             "{ ({ a; }) ungroup x { b } }",
         ),
+        // So do `rename` and `traverse` (§7.3, §7.8).
+        ("(r rename { a -> b,}) { b }", "r rename { a -> b } { b }"),
+        ("r rename { }", "r rename {}"),
+        ("(return) rename { a -> b }", "(return) rename { a -> b }"),
+        (
+            "(return) traverse { a -> b }",
+            "(return) traverse { a -> b }",
+        ),
+        (
+            "(r traverse { a -> b }) { a }",
+            "r traverse { a -> b } { a }",
+        ),
+        (
+            "for t in (r traverse { a -> b }) { t }",
+            "for t in r traverse { a -> b } { t }",
+        ),
         (
             "{ ...|x| (return) except { a } }",
             "{ ...|x| (return) except { a } }",
@@ -567,6 +583,14 @@ fn printed_text_is_no_deeper_than_the_tree() {
     let text = print::expr(&e);
     let again = parse_expr(&text).unwrap_or_else(|err| panic!("{err}"));
     assert!(same(&e, &again));
+}
+
+/// `a -> b`.
+fn arrow(a: Name, b: Name) -> Arrow {
+    Arrow {
+        from: ident(a),
+        to: ident(b),
+    }
 }
 
 /// A name, which may need quoting.
@@ -815,6 +839,20 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                 base: Box::new(base),
                 kind: ClauseKind::Ungroup(ident(x)),
             }))),
+            (inner.clone(), prop::collection::vec((name(), name()), 0..3)).prop_map(
+                |(base, arrows)| node(ExprKind::Clause(Clause {
+                    base: Box::new(base),
+                    kind: ClauseKind::Rename(
+                        arrows.into_iter().map(|(a, b)| arrow(a, b)).collect()
+                    ),
+                }))
+            ),
+            (inner.clone(), name(), name()).prop_map(|(base, a, b)| node(ExprKind::Clause(
+                Clause {
+                    base: Box::new(base),
+                    kind: ClauseKind::Traverse(arrow(a, b)),
+                }
+            ))),
             (
                 prop::collection::vec((pattern(), prop::option::of(ty())), 0..3),
                 inner.clone()
