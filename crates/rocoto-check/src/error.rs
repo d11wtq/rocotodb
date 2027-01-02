@@ -3,9 +3,10 @@
 
 //! What the checker refuses, with a code and the span it is about.
 //!
-//! Every error has a code (§14.3): `name.*` for a name that means
-//! nothing, `type.*` for a type that is wrong, `key.*` for a key. The code is the contract,
-//! and the message, for people, can change. Each error points at the
+//! Every error has a code (§14.3), whose first part is its category:
+//! `name.*` for a name that means nothing, and `type.*` for anything
+//! else that is wrong, a key included. The code is the contract, and the
+//! message, for people, can change. Each error points at the
 //! text it is about, as the parser's do.
 //!
 //! ```text
