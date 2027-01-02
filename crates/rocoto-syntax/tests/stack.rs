@@ -22,6 +22,9 @@ fn deepest() -> Vec<String> {
         nested("not ", ""),
         nested("return ", ""),
         nested("|x| ", ""),
+        format!("a{}", " where a".repeat(n)),
+        // Each `where (` is two levels.
+        format!("{}a{}", "a where (".repeat(n / 2), ")".repeat(n / 2)),
         // Each `a + return` is two levels.
         format!("{}a", "a + return ".repeat(n / 2)),
         nested("a ?? ", ""),

@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::fmt::{self, Write};
 
 use super::expr::write;
-use super::{pattern, scoped, stmt};
+use super::{clause, pattern, scoped, stmt};
 use crate::ast::{Expr, ExprKind, For, If, Match, While};
 
 thread_local! {
@@ -94,7 +94,8 @@ pub fn match_expr(out: &mut impl Write, m: &Match) -> fmt::Result {
             pattern::write(out, &arm.pattern)?;
             if let Some(guard) = &arm.guard {
                 out.write_str(" where ")?;
-                write(out, guard)?;
+                // It takes no clause, since one would go on to `=>`.
+                clause::operand(out, guard)?;
             }
             out.write_str(" => ")?;
             // A body that begins with a block ends there, as a statement

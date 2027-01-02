@@ -10,6 +10,7 @@
 use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
+use super::clause::Clause;
 use super::closure::Closure;
 use super::control::{For, If, Match, While};
 use super::pattern::Pattern;
@@ -91,6 +92,8 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
     /// `|p, q: T| e` (§10).
     Closure(Closure),
+    /// A clause, such as `r where p` (§6.3).
+    Clause(Clause),
     /// `x is p`: whether `x` matches the pattern `p` (§6.2).
     Is {
         /// What is tested.
@@ -198,14 +201,16 @@ pub enum BinaryOp {
 }
 
 /// How tightly an operator binds, loosest first, as in the table of §6.3
-/// (whose levels count the other way, from the tightest). The clauses,
-/// level 12, come with those forms.
+/// (whose levels count the other way, from the tightest).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Prec {
     /// Level 13: `return` and closures, and later `commit` and
     /// `rollback`, prefix forms whose operand reaches as far to the right
     /// as it can.
     Reach,
+    /// Level 12: the clauses, such as `where`, which apply to everything
+    /// before them.
+    Clause,
     /// `or`.
     Or,
     /// `and`.
@@ -289,6 +294,7 @@ impl Expr {
             ExprKind::Is { value, .. } => vec![value],
             // The parameters are patterns and types, compared whole.
             ExprKind::Closure(c) => vec![&c.body],
+            ExprKind::Clause(c) => std::iter::once(&*c.base).chain(c.operands()).collect(),
         }
     }
 
@@ -350,6 +356,10 @@ impl Expr {
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
             (ExprKind::Is { pattern: a, .. }, ExprKind::Is { pattern: b, .. }) => a.same_tree(b),
             (ExprKind::For(a), ExprKind::For(b)) => a.pattern.same_tree(&b.pattern),
+            // The same clause: its operands are the children.
+            (ExprKind::Clause(a), ExprKind::Clause(b)) => {
+                std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+            }
             (ExprKind::Closure(a), ExprKind::Closure(b)) => {
                 a.params.len() == b.params.len()
                     && a.params.iter().zip(&b.params).all(|(x, y)| {
@@ -412,7 +422,8 @@ impl Prec {
     /// a left-grouping operator of this level may be without parentheses.
     pub fn tighter(self) -> Prec {
         match self {
-            Prec::Reach => Prec::Or,
+            Prec::Reach => Prec::Clause,
+            Prec::Clause => Prec::Or,
             Prec::Or => Prec::And,
             Prec::And => Prec::Not,
             Prec::Not => Prec::Compare,
@@ -575,8 +586,10 @@ mod tests {
         assert_eq!(Prec::Prefix.tighter(), Prec::Postfix);
         assert_eq!(Prec::Postfix.tighter(), Prec::Atom);
         assert_eq!(Prec::Atom.tighter(), Prec::Atom);
-        // Level 13, the loosest, has no operators, only prefix forms.
-        assert_eq!(Prec::Reach.tighter(), Prec::Or);
+        // Levels 13 and 12 have no operators, only prefix forms and
+        // clauses.
+        assert_eq!(Prec::Reach.tighter(), Prec::Clause);
+        assert_eq!(Prec::Clause.tighter(), Prec::Or);
     }
 
     #[test]

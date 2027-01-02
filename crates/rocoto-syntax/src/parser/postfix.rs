@@ -65,7 +65,7 @@ impl Parser<'_> {
                 TokenKind::Punct(Punct::LBracket) => {
                     self.bump();
                     self.deeper(token.span)?;
-                    let index = self.in_head(false, |p| p.climb(Prec::Or))?;
+                    let index = self.in_head(false, |p| p.climb(Prec::Clause))?;
                     let close = self.expect(Punct::RBracket)?;
                     self.shallower();
                     let span = base.outer.to(close.span);
@@ -99,7 +99,7 @@ impl Parser<'_> {
         self.deeper(at)?;
         let args = self.in_head(false, |p| {
             p.list(Punct::RParen, |p| {
-                let arg = p.climb(Prec::Or)?;
+                let arg = p.climb(Prec::Clause)?;
                 Ok((arg.expr, arg.depth))
             })
         })?;

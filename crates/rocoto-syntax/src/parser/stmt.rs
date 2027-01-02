@@ -105,7 +105,7 @@ impl Parser<'_> {
                 None => None,
             };
             self.expect(Punct::Eq)?;
-            let value = self.climb(Prec::Or)?;
+            let value = self.climb(Prec::Clause)?;
             let span = first.span.to(value.outer);
             let depth = value.depth.max(ty.as_ref().map_or(0, |t| t.depth));
             let kind = StmtKind::Let(Let {
@@ -130,7 +130,7 @@ impl Parser<'_> {
                 block_like: true,
             });
         }
-        let e = self.climb(Prec::Or)?;
+        let e = self.climb(Prec::Clause)?;
         if self.peek(0)?.map(|t| t.kind) != Some(TokenKind::Punct(Punct::Assign)) {
             let stmt = Stmt {
                 span: e.outer,
@@ -181,7 +181,7 @@ impl Parser<'_> {
                 });
             };
             self.expect(Punct::Assign)?;
-            let value = self.climb(Prec::Or)?;
+            let value = self.climb(Prec::Clause)?;
             depth = depth.max(value.depth);
             let end = value.outer;
             assigns.push(Assign {
@@ -200,7 +200,7 @@ impl Parser<'_> {
                     block_like: false,
                 });
             }
-            target = self.climb(Prec::Or)?;
+            target = self.climb(Prec::Clause)?;
         }
     }
 

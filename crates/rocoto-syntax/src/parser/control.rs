@@ -152,6 +152,7 @@ impl Parser<'_> {
             let guard = match self.peek(0)? {
                 Some(t) if t.kind == TokenKind::Keyword(Keyword::Where) => {
                     self.bump();
+                    // §6.2: a guard takes no clause, so it ends at `=>`.
                     let guard = self.climb(Prec::Or)?;
                     depth = depth.max(guard.depth);
                     Some(guard.expr)
@@ -162,7 +163,7 @@ impl Parser<'_> {
             // A body that ends in a block ends the arm there (§6.2).
             let (body, comma) = match self.block_like()? {
                 Some(body) => (body, false),
-                None => (self.climb(Prec::Or)?, true),
+                None => (self.climb(Prec::Clause)?, true),
             };
             depth = depth.max(body.depth);
             arms.push(Arm {
@@ -215,7 +216,7 @@ impl Parser<'_> {
 
     /// A head: an expression that ends at the `{` of its body.
     pub(super) fn head(&mut self) -> Result<Parsed, ParseError> {
-        self.in_head(true, |p| p.climb(Prec::Or))
+        self.in_head(true, |p| p.climb(Prec::Clause))
     }
 
     /// A body: a block, always, even `{ a }`, which elsewhere is a tuple.

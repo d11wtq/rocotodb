@@ -22,8 +22,8 @@
 //! token. So far the parser reads scripts of `let`, assignment and
 //! expressions ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form, blocks, `if`,
-//! `while`, `match`, `for`, `break`, `continue`, `return`, closures and
-//! `x is p`.
+//! `while`, `match`, `for`, `break`, `continue`, `return`, closures,
+//! `x is p` and the `where` clause.
 //! It reads
 //! types too ([`parse_type`]), as in `let n: option<i32> = …`, and
 //! patterns ([`parse_pattern`]), as in `s @ shipped | pending`. The

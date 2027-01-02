@@ -23,7 +23,9 @@
 //! loop is `syntax.chained_operator`. `is` is a comparison whose right
 //! side is a pattern ([`super::pattern`]), so it is taken in the same
 //! loop, and chains with none of them. Prefix operators are operands
-//! ([`super::operand`]).
+//! ([`super::operand`]). The clauses, looser than any operator, are taken
+//! in the same loop too, when the climb is at their level
+//! ([`super::clause`]).
 
 use rocoto_ir::Span;
 
@@ -37,7 +39,7 @@ use crate::stack;
 impl Parser<'_> {
     /// An expression, as far as it goes.
     pub fn expr(&mut self) -> Result<Expr, ParseError> {
-        Ok(self.climb(Prec::Or)?.expr)
+        Ok(self.climb(Prec::Clause)?.expr)
     }
 
     /// An expression whose operators all bind at least as tightly as
@@ -53,6 +55,14 @@ impl Parser<'_> {
         let mut lhs = self.operand(min)?;
         let mut last: Option<BinaryOp> = None;
         loop {
+            if min <= Prec::Clause
+                && let Some(word) = self.peek(0)?
+                && word.kind == TokenKind::Keyword(Keyword::Where)
+            {
+                self.bump();
+                lhs = self.where_clause(lhs, word.span)?;
+                continue;
+            }
             if min <= Prec::Compare
                 && let Some(is) = self.peek(0)?
                 && is.kind == TokenKind::Keyword(Keyword::Is)

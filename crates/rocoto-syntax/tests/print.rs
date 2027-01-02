@@ -10,10 +10,11 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Closure, ClosureParam, Entry, Expr,
-    ExprKind, Field, FieldPattern, Fields, For, Heading, HeadingEntry, Ident, If, Index, Let,
-    Match, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread,
-    Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
+    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
+    ClosureParam, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading, HeadingEntry,
+    Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Rest,
+    Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind,
+    UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -259,6 +260,35 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("{ ...(|x| x) except { a } }", "{ ...|x| x except { a } }"),
         ("|(a | b), c: (i32)| (d)", "|(a | b), c: i32| d"),
         ("|| 0", "|| 0"),
+        // A clause groups from the left, and binds more loosely than any
+        // operator, but not than a `return` or a closure (§6.3).
+        ("(r where a) where b", "r where a where b"),
+        ("r where (a where b)", "r where (a where b)"),
+        ("(r where p) + 1", "(r where p) + 1"),
+        ("a + (r where p)", "a + (r where p)"),
+        ("(a + b) where (c or d)", "a + b where c or d"),
+        ("(return r) where p", "(return r) where p"),
+        ("(|x| x) where p", "(|x| x) where p"),
+        ("r where (return (s where p))", "r where return s where p"),
+        ("(r where (return a)) where b", "r where (return a) where b"),
+        (
+            "(r where a + (return b)) where c",
+            "r where a + (return b) where c",
+        ),
+        ("-(r where p)", "-(r where p)"),
+        ("(r where p).f", "(r where p).f"),
+        ("(return) where p", "return where p"),
+        (
+            "match x { n where (a where b) => c }",
+            "match x { n where (a where b) => c }",
+        ),
+        (
+            "match x { n where (return a where b) => c }",
+            "match x { n where return a where b => c }",
+        ),
+        ("f((r where p))", "f(r where p)"),
+        ("if (r where p) { a }", "if r where p { a }"),
+        ("if r where (t { a }) { b }", "if r where (t { a }) { b }"),
         (
             "{ ...|x| (return) except { a } }",
             "{ ...|x| (return) except { a } }",
@@ -634,6 +664,10 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
             inner
                 .clone()
                 .prop_map(|v| node(ExprKind::Return(Some(Box::new(v))))),
+            (inner.clone(), inner.clone()).prop_map(|(base, p)| node(ExprKind::Clause(Clause {
+                base: Box::new(base),
+                kind: ClauseKind::Where(Box::new(p)),
+            }))),
             (
                 prop::collection::vec((pattern(), prop::option::of(ty())), 0..3),
                 inner.clone()

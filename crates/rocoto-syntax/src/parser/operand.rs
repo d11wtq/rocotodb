@@ -167,7 +167,7 @@ impl Parser<'_> {
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.deeper(token.span)?;
-                let inner = self.in_head(false, |p| p.climb(Prec::Or))?;
+                let inner = self.in_head(false, |p| p.climb(Prec::Clause))?;
                 let close = self.expect(Punct::RParen)?;
                 self.shallower();
                 // Parentheses are no node, but count as a level (§6.3),
