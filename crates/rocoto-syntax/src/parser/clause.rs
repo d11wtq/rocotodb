@@ -11,6 +11,9 @@
 //!   key   = name ["asc" | "desc"]
 //!   group = expr "group" name "by" "{" [name {"," name} [","]] "}"
 //!   ungroup = expr "ungroup" name
+//!   rename = expr "rename" "{" [arrow {"," arrow} [","]] "}"
+//!   traverse = expr "traverse" "{" arrow "}"
+//!   arrow = name "->" name
 //! ```
 //!
 //! The words but `where` are contextual (§2): a name, such as a sort key,
@@ -30,7 +33,7 @@ use rocoto_ir::Span;
 use super::Parser;
 use super::error::ParseError;
 use super::operand::Parsed;
-use crate::ast::{Clause, ClauseKind, ExprKind, Group, Order, Prec, SortKey};
+use crate::ast::{Arrow, Clause, ClauseKind, ExprKind, Group, Order, Prec, SortKey};
 use crate::lexer::Punct;
 
 use super::error::Expected;
@@ -87,23 +90,37 @@ impl Parser<'_> {
         self.by()?;
         self.expect(Punct::LBrace)?;
         let (keys, _, close) = self.list(Punct::RBrace, |p| Ok((p.ident()?, 0)))?;
-        let span = base.outer.to(close);
-        let kind = ExprKind::Clause(Clause {
-            base: Box::new(base.expr),
-            kind: ClauseKind::Group(Group { name, keys }),
-        });
-        Parsed::node(kind, span, &[base.depth], at)
+        clause(base, ClauseKind::Group(Group { name, keys }), close, at)
     }
 
     /// `base ungroup x`, from after its `ungroup`, at `at`.
     pub(super) fn ungroup_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
         let name = self.ident()?;
-        let span = base.outer.to(name.span);
-        let kind = ExprKind::Clause(Clause {
-            base: Box::new(base.expr),
-            kind: ClauseKind::Ungroup(name),
-        });
-        Parsed::node(kind, span, &[base.depth], at)
+        let end = name.span;
+        clause(base, ClauseKind::Ungroup(name), end, at)
+    }
+
+    /// `base rename { old -> new }`, from after its `rename`, at `at`.
+    pub(super) fn rename_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        self.expect(Punct::LBrace)?;
+        let (arrows, _, close) = self.list(Punct::RBrace, |p| Ok((p.arrow()?, 0)))?;
+        clause(base, ClauseKind::Rename(arrows), close, at)
+    }
+
+    /// `base traverse { a -> b }`, from after its `traverse`, at `at`.
+    pub(super) fn traverse_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        self.expect(Punct::LBrace)?;
+        let arrow = self.arrow()?;
+        let close = self.expect(Punct::RBrace)?.span;
+        clause(base, ClauseKind::Traverse(arrow), close, at)
+    }
+
+    /// `from -> to`.
+    fn arrow(&mut self) -> Result<Arrow, ParseError> {
+        let from = self.ident()?;
+        self.expect(Punct::Arrow)?;
+        let to = self.ident()?;
+        Ok(Arrow { from, to })
     }
 
     /// The word `by`, which must be next.
@@ -145,4 +162,14 @@ impl Parser<'_> {
             _ => Ok(None),
         }
     }
+}
+
+/// A clause with no operands of its own, whose text ends at `end`.
+fn clause(base: Parsed, kind: ClauseKind, end: Span, at: Span) -> Result<Parsed, ParseError> {
+    let span = base.outer.to(end);
+    let clause = Clause {
+        base: Box::new(base.expr),
+        kind,
+    };
+    Parsed::node(ExprKind::Clause(clause), span, &[base.depth], at)
 }
