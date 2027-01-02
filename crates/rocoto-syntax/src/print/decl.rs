@@ -6,21 +6,15 @@
 //! ```text
 //!   tree                                  text
 //!   Let(r, R, keys [{ a }])               let r: R key { a }
-//!   Let(v, view, s, keys [{ a }])         let v = virtual s key { a }
-//!   Let(v, view, Return, keys [{ a }])    let v = virtual (return) key { a }
-//!   Let(x, Call(virtual, 1))              let x = `virtual`(1)
+//!   Let(view, v, _, keys [{ a }], s)      virtual let v: _ key { a } = s
 //! ```
 //!
-//! A view's keys follow its expression, so a bare `return` at its end
-//! is written in parentheses, as it would take `key` as its value. At
-//! the start of a `let`'s value, `virtual` is the view's, so a value
-//! that begins with the name `virtual` has it quoted.
+//! A declaration's value ends it, so it is written as it is, and keys
+//! follow a type, which the tree always has where there are keys.
 
 use std::fmt::{self, Write};
 
-use super::expr::{QuoteFirst, path, word, write};
-use super::first::begins_with;
-use super::jump::{self, Follower};
+use super::expr::{path, write};
 use super::name::name;
 use super::ty;
 use crate::ast::{Const, Key, Let};
@@ -35,12 +29,15 @@ use crate::ast::{Const, Key, Let};
 ///     print::script(&s),
 ///     "stored let sp: relation { sno: sno } key { sno } foreign key { sno } in s;\n"
 /// );
-/// let s = parse_script("let v=virtual(s where p)key{a}").unwrap();
-/// assert_eq!(print::script(&s), "let v = virtual s where p key { a };\n");
+/// let s = parse_script("virtual let v:_ key{a}=s where p").unwrap();
+/// assert_eq!(print::script(&s), "virtual let v: _ key { a } = s where p;\n");
 /// ```
 pub fn let_decl(out: &mut impl Write, l: &Let) -> fmt::Result {
     if l.stored {
         out.write_str("stored ")?;
+    }
+    if l.view {
+        out.write_str("virtual ")?;
     }
     out.write_str("let ")?;
     name(out, &l.name.name)?;
@@ -48,35 +45,14 @@ pub fn let_decl(out: &mut impl Write, l: &Let) -> fmt::Result {
         out.write_str(": ")?;
         ty::write(out, t)?;
     }
-    if !l.view {
-        keys(out, &l.keys)?;
-    }
-    let Some(value) = &l.value else {
-        return Ok(());
-    };
-    out.write_str(" = ")?;
-    if !l.view {
-        if !begins_with(value, |e| word(e, "virtual").is_some()) {
-            return write(out, value);
+    keys(out, &l.keys)?;
+    match &l.value {
+        Some(value) => {
+            out.write_str(" = ")?;
+            write(out, value)
         }
-        // The text's first word is that `virtual`, so the printer writes
-        // it first, and alone. Quoting adds no level, as parentheses
-        // would, so the text stays no deeper than the tree.
-        let mut quoting = QuoteFirst {
-            out,
-            word: "virtual",
-            first: true,
-        };
-        return write(&mut quoting, value);
+        None => Ok(()),
     }
-    out.write_str("virtual ")?;
-    let next = Follower {
-        continues: false,
-        begins: !l.keys.is_empty(),
-        limit: false,
-    };
-    jump::followed(value, next, || write(out, value))?;
-    keys(out, &l.keys)
 }
 
 /// Writes `c`.
