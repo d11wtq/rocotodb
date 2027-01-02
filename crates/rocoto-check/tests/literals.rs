@@ -42,7 +42,12 @@ fn text(v: &Value) -> String {
     match s {
         ScalarValue::Int(i) => i.get().to_string(),
         ScalarValue::Decimal(d) => DecimalValue::to_string(d),
-        ScalarValue::Float(f) => FloatValue::as_f64(*f).to_string(),
+        // A whole number with all its digits, else the shortest text
+        // that reads back as it.
+        ScalarValue::Float(f) => match FloatValue::as_f64(*f) {
+            x if x.fract() == 0.0 => format!("{x:.0}"),
+            x => x.to_string(),
+        },
         ScalarValue::Bool(b) => b.to_string(),
         ScalarValue::Str(s) => format!("{s:?}"),
         ScalarValue::Bytes(b) => format!("{b:?}"),
@@ -76,6 +81,22 @@ fn a_literal_takes_the_type_expected() {
         ("300", "f64", ok("f64", "300")),
         ("16777216", "f32", ok("f32", "16777216")),
         ("9007199254740992", "f64", ok("f64", "9007199254740992")),
+        // 2^127, past any integer type but exact in a float, and 2^300,
+        // past an I256 too.
+        (
+            "170141183460469231731687303715884105728",
+            "f32",
+            ok("f32", "170141183460469231731687303715884105728"),
+        ),
+        (
+            "2037035976334486086268445688409378161051468393665936250636140449354381299763336706183397376",
+            "f64",
+            ok(
+                "f64",
+                "2037035976334486086268445688409378161051468393665936250636140449354381299763336706183397376",
+            ),
+        ),
+        ("-0", "f64", ok("f64", "0")),
         // A point literal in a decimal, scaled up, or in a float, rounded.
         ("12.50", "decimal<6, 3>", ok("decimal<6, 3>", "12.500")),
         ("-0.5", "decimal<2, 1>", ok("decimal<2, 1>", "-0.5")),
@@ -145,6 +166,13 @@ fn a_literal_that_does_not_fit_says_so() {
             "f64",
             refused("9007199254740993", "`f64`"),
         ),
+        // i128::MAX, whose nearest float is 2^127, one more.
+        (
+            "170141183460469231731687303715884105727",
+            "f64",
+            refused("170141183460469231731687303715884105727", "`f64`"),
+        ),
+        ("0xffff_ffff", "f32", refused("0xffff_ffff", "`f32`")),
         // Past the largest float.
         ("1e39", "f32", refused("1e39", "`f32`")),
         ("1e309", "", refused("1e309", "`f64`")),
