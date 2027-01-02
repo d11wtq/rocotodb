@@ -146,10 +146,17 @@ fn a_relvar_with_a_value_is_added_and_its_value_is_not_yet() {
 }
 
 #[test]
-fn an_enum_that_names_itself_is_walked_once() {
+fn a_type_named_twice_is_followed_for_a_relation() {
+    // `q` is reached twice, and holds no relation either time.
     let source =
-        "type tree = enum { leaf(i32), node(tree, tree) }; let r: relation { t: tree } key { t }";
-    assert_eq!(relvar(source, "r"), "let r: relation { t: tree } key { t }");
+        "type q = tuple { a: i32 }; type p = tuple { a: q, b: q }; let r: relation { t: p }";
+    assert_eq!(relvar(source, "r"), "let r: relation { t: p } key { t }");
+    // `rs` is reached twice, through an enum's variant, and is a relation.
+    let (_, errors) = check(
+        "type rs = relation { x: i32 }; type p = tuple { a: rs, b: rs }; \
+         type e = enum { none, some(p) }; let r: relation { t: e }",
+    );
+    assert_eq!(errors, [("key.needed", "relation { t: e }".to_owned())]);
 }
 
 #[test]

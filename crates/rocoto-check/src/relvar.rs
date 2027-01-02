@@ -243,11 +243,11 @@ fn holds_relation(ty: &Type, catalog: &Catalog) -> bool {
             Type::Relation(_) => true,
             Type::Tuple(h) => h.iter().any(|a| walk(&a.ty, catalog, seen)),
             Type::Array(e) | Type::Option(e) => walk(e.ty(), catalog, seen),
-            // Each declared type once: a type can name another several
-            // times, so a chain of them would be walked exponentially
-            // often. A seen type held no relation, or the walk would
-            // have stopped. The catalog bounds how deeply names lead,
-            // so this recursion is bounded too.
+            // Each declared type once, since a type can name another
+            // several times: one seen before held no relation, or the
+            // walk would have stopped there. The catalog bounds how
+            // deeply names lead, and how large a type is with them
+            // followed, so this recursion is bounded too.
             Type::Named(n) => {
                 let Some(d) = catalog.ty(n).filter(|_| seen.insert(n)) else {
                     return false;
