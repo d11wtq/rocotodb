@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Declarations (§9): `let` and `const`, and a relvar's keys.
+//! Declarations (§9): `let` and `const`, views, and a relvar's keys.
 //!
 //! ```text
-//!   let   = "let" path [":" type] keys ["=" value]
-//!   value = "virtual" expr keys | expr
+//!   let   = ["virtual"] "let" path [":" ("_" | type) keys] ["=" expr]
 //!   const = "const" path [":" type] "=" expr
 //!   keys  = { "key" names | "foreign" "key" names "in" path }
 //!   names = "{" [name {"," name} [","]] "}"
@@ -13,95 +12,104 @@
 //!
 //! ```text
 //!   stored let sp: relation { sno: sno, pno: pno, qty: qty }
-//!     key { sno, pno }                         a relvar's keys follow its type
+//!     key { sno, pno }                         keys follow a type
 //!     foreign key { sno } in s
-//!     = [ … ];                                 and its value is optional
+//!     = [ … ];                                 and the value is optional
 //!
-//!   stored let london = virtual (s where city = "London") key { sno };
-//!                                              a view's follow its expression
+//!   stored virtual let london: _ key { sno } = s where city = "London";
+//!                                              `_` is a type to infer
 //! ```
 //!
 //! A declared name can be a path, as in `stored let app::users: …`: an
 //! object in a namespace (§12.1). Only a stored object is in one, which
 //! is for the checker to check, with the name resolved.
 //!
-//! Only a `let` with a type can leave out its value, as a relvar that
-//! starts empty or a sequence does. Whether the type allows it is for
-//! the checker.
+//! Keys always follow a type, so that one way of writing a declaration
+//! reads one way: `let r key { k }` is refused with a help that says to
+//! write `: _`. `_` is a whole type only. A `let` can leave out its
+//! value only if its type is written out, as a relvar that starts empty
+//! or a sequence does; whether the type allows it is for the checker. A
+//! view always has a value, its definition.
 //!
 //! `virtual`, `key`, `foreign` and `in` are contextual words (§2). No
-//! name can follow a type or an operand, so after one `key` and
-//! `foreign` begin a key. At the start of a `let`'s value, `virtual` is
-//! the view's when it is a name by itself, not the start of `virtual::x`
-//! or `virtual?`: `let x = virtual(1)` declares a view of `(1)`, and a
-//! value that begins with the name `virtual` is written with it quoted,
-//! `` let x = `virtual`(1) ``, or in parentheses.
+//! name can follow a type, so after one `key` and `foreign` begin a
+//! key, and no expression goes on with `let`, so `virtual` before one
+//! is the view's.
 
 use rocoto_ir::Span;
 
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::stmt::Parts;
-use crate::ast::{Const, Key, Let, Path, Prec, Stmt, StmtKind};
+use crate::ast::{Const, Key, Let, Path, Prec, Stmt, StmtKind, Type, TypeKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
-    /// A `let` or a `const`, `word`, from its first word, `first`, which
-    /// is `stored` if `stored`.
+    /// A `let` or a `const`, `word`, from its first word, `first`: a
+    /// stored one if `stored`, and a view if `view`.
     pub(super) fn declaration(
         &mut self,
         first: Token,
         word: Token,
         stored: bool,
+        view: bool,
     ) -> Result<Parts, ParseError> {
         self.bump();
         let (name, name_span) = self.declared_name()?;
+        let let_ = word.kind == TokenKind::Keyword(Keyword::Let);
         let (mut end, mut depth) = (name_span, 0);
         let ty = match self.eat(Punct::Colon)? {
-            Some(_) => {
-                let t = self.ty()?;
-                (end, depth) = (t.outer, t.depth);
-                Some(t.ty)
-            }
+            Some(_) => match self.peek(0)? {
+                Some(t) if let_ && t.kind == TokenKind::Underscore => {
+                    // A value always follows, so `end` moves past it.
+                    self.bump();
+                    Some(Type {
+                        kind: TypeKind::Inferred,
+                        span: t.span,
+                    })
+                }
+                _ => {
+                    let t = self.ty()?;
+                    (end, depth) = (t.outer, t.depth);
+                    Some(t.ty)
+                }
+            },
             None => None,
         };
-        let kind = if word.kind == TokenKind::Keyword(Keyword::Const) {
-            self.expect(Punct::Eq)?;
-            let value = self.climb(Prec::Clause)?;
-            (end, depth) = (value.outer, depth.max(value.depth));
-            StmtKind::Const(Const {
+        let keys = match &ty {
+            Some(_) if let_ => self.keys(&mut end)?,
+            None => match self.peek(0)? {
+                Some(t) if let_ && (self.is_word(t, "key") || self.is_word(t, "foreign")) => {
+                    let kind = ParseErrorKind::KeysWithoutType;
+                    return Err(ParseError { kind, span: t.span });
+                }
+                _ => Vec::new(),
+            },
+            Some(_) => Vec::new(),
+        };
+        let value = match self.eat(Punct::Eq)? {
+            Some(_) => {
+                let value = self.climb(Prec::Clause)?;
+                (end, depth) = (value.outer, depth.max(value.depth));
+                Some(value.expr)
+            }
+            // Only a relvar or a variable whose type is written out can
+            // leave its value out: a view needs its, and `_` needs one to
+            // infer from.
+            None if let_ && !view && ty.as_ref().is_some_and(|t| t.kind != TypeKind::Inferred) => {
+                None
+            }
+            None => return Err(self.unexpected(Expected::Punct(Punct::Eq))?),
+        };
+        let kind = match value {
+            Some(value) if !let_ => StmtKind::Const(Const {
                 stored,
                 name,
                 name_span,
                 ty,
-                value: value.expr,
-            })
-        } else {
-            let mut keys = self.keys(&mut end)?;
-            let (value, view) = match self.eat(Punct::Eq)? {
-                Some(_) => {
-                    let view = match self.peek(0)? {
-                        Some(v) if self.is_word(v, "virtual") && !self.name_goes_on()? => {
-                            if !keys.is_empty() {
-                                let kind = ParseErrorKind::KeysBeforeView;
-                                return Err(ParseError { kind, span: v.span });
-                            }
-                            self.bump();
-                            true
-                        }
-                        _ => false,
-                    };
-                    let value = self.climb(Prec::Clause)?;
-                    (end, depth) = (value.outer, depth.max(value.depth));
-                    if view {
-                        keys = self.keys(&mut end)?;
-                    }
-                    (Some(value.expr), view)
-                }
-                None if ty.is_some() => (None, false),
-                None => return Err(self.unexpected(Expected::Punct(Punct::Eq))?),
-            };
-            StmtKind::Let(Let {
+                value,
+            }),
+            value => StmtKind::Let(Let {
                 stored,
                 name,
                 name_span,
@@ -109,7 +117,7 @@ impl Parser<'_> {
                 value,
                 view,
                 keys,
-            })
+            }),
         };
         Ok(Parts {
             stmt: Stmt {
@@ -148,19 +156,6 @@ impl Parser<'_> {
             keys.push(Key { names, foreign });
         }
         Ok(keys)
-    }
-
-    /// Whether the name that is next goes on past its first word: into
-    /// a path, as `virtual::x` does, or a name with a `?` or a `!`, as
-    /// `virtual?` is (§2). Neither can begin an operand, so one not
-    /// directly after the word is an error either way.
-    fn name_goes_on(&mut self) -> Result<bool, ParseError> {
-        Ok(self.peek(1)?.is_some_and(|t| {
-            matches!(
-                t.kind,
-                TokenKind::Punct(Punct::PathSep | Punct::Question | Punct::Bang)
-            )
-        }))
     }
 
     /// A name, or a path of names such as `app::users` (§12.1), which

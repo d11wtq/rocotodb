@@ -10,7 +10,6 @@ mod common;
 
 use common::{refused, refused_script, script};
 use rocoto_syntax::ast::{Stmt, StmtKind};
-use rocoto_syntax::parser::MAX_DEPTH;
 use rocoto_syntax::{parse_expr, parse_script, print};
 
 #[test]
@@ -211,7 +210,9 @@ fn a_relvar_declares_its_keys_after_its_type() {
             "let t: R foreign key { role } in sys::roles",
             "(let t: R (foreign key role in sys::roles))",
         ),
-        ("let t key { id } = r", "(let t (key id) r)"),
+        // `_` is a type to infer, for keys to follow (§9).
+        ("let t: _ key { id } = r", "(let t: _ (key id) r)"),
+        ("let t: _ = r", "(let t: _ r)"),
         // The words are contextual (§2).
         (
             "let key: key key { key } foreign key { in } in foreign",
@@ -224,46 +225,36 @@ fn a_relvar_declares_its_keys_after_its_type() {
 }
 
 #[test]
-fn a_view_declares_its_keys_after_its_expression() {
+fn a_view_is_a_let_with_virtual_before_it() {
     for (source, stmts) in [
         (
-            "stored let london_suppliers = virtual (s where city = \"London\") key { sno }",
-            "(stored let london_suppliers (virtual (where s (= city (str \"London\")))) (key sno))",
+            "stored virtual let london_suppliers: _ key { sno } = s where city = \"London\"",
+            "(stored virtual let london_suppliers: _ (key sno) (where s (= city (str \"London\"))))",
         ),
         (
-            "stored let top = virtual above(10) key { sno }",
-            "(stored let top (virtual (call above 10)) (key sno))",
+            "stored virtual let top: _ key { sno } = above(10)",
+            "(stored virtual let top: _ (key sno) (call above 10))",
         ),
-        // A view's expression is a whole one, clauses and all, and ends
-        // where its keys begin.
+        ("virtual let v = s", "(virtual let v s)"),
+        // Unlike a stored one, a view can be declared in a block.
         (
-            "let v = virtual s where p key { a }",
-            "(let v (virtual (where s p)) (key a))",
-        ),
-        ("let v = virtual s", "(let v (virtual s))"),
-        (
-            "let v: R = virtual s foreign key { a } in t",
-            "(let v: R (virtual s) (foreign key a in t))",
-        ),
-        // A `return` takes what follows as its value (§6.3).
-        (
-            "let v = virtual return key { a }",
-            "(let v (virtual (return ({} key a))))",
+            "{ virtual let v = s; v }",
+            "(; (block (virtual let v s) v))",
         ),
         (
-            "let v = virtual (return) key { a }",
-            "(let v (virtual (return)) (key a))",
+            "virtual let v: R foreign key { a } in t = s",
+            "(virtual let v: R (foreign key a in t) s)",
         ),
-        // `virtual` at the start of a value is the view's, but for a longer
-        // name that begins with it.
-        ("let v = virtual virtual", "(let v (virtual virtual))"),
-        ("let x = (virtual)(1)", "(let x (call virtual 1))"),
-        ("let x = `virtual`", "(let x virtual)"),
-        ("let x = virtual::y", "(let x virtual::y)"),
-        ("let x = virtual? + 1", "(let x (+ virtual? 1))"),
-        ("let x = virtual!(1)", "(let x (call virtual! 1))"),
-        ("let x = 1 + virtual", "(let x (+ 1 virtual))"),
-        ("const X = virtual(1)", "(const X (call virtual 1))"),
+        // A view's value ends it, so a `return` there is a whole one.
+        (
+            "virtual let v: _ key { a } = return",
+            "(virtual let v: _ (key a) (return))",
+        ),
+        // `virtual` is a contextual word (§2): a prefix only before `let`.
+        ("let virtual = virtual(1)", "(let virtual (call virtual 1))"),
+        ("virtual + 1", "(; (+ virtual 1))"),
+        ("virtual := 1", "(:= virtual 1)"),
+        ("virtual::x", "(; virtual::x)"),
     ] {
         assert_eq!(script(source), stmts, "{source}");
     }
@@ -292,30 +283,47 @@ fn what_a_key_is_missing_is_said_where_it_is_missing() {
             "1",
         ),
         ("let t: R key { a } in s", "syntax.unexpected_token", "in"),
-        // A `let` with no type still needs a value.
-        ("let t key { a }", "syntax.unexpected_end", ""),
-        ("let v = virtual", "syntax.unexpected_end", ""),
-        ("let v = virtual;", "syntax.unexpected_token", ";"),
-        // A `?` or a `!` is part of the name only directly after it.
-        ("let x = virtual ? + 1", "syntax.unexpected_token", "?"),
-        ("let x = virtual ?? 1", "syntax.unexpected_token", "??"),
+        // Keys follow a type.
+        ("let t key { a } = r", "syntax.unexpected_token", "key"),
         (
-            "let v: R key { a } = virtual s",
+            "let t foreign key { a } in s = r",
             "syntax.unexpected_token",
-            "virtual",
+            "foreign",
         ),
         ("let v = s key { a }", "syntax.unexpected_token", "key"),
         ("const X: R key { a } = 1", "syntax.unexpected_token", "key"),
+        ("const X key { a } = 1", "syntax.unexpected_token", "key"),
+        // `_` is a whole type, for a value to infer it from.
+        ("let t: _", "syntax.unexpected_end", ""),
+        ("let t: _ key { a }", "syntax.unexpected_end", ""),
+        ("let t: _[] = r", "syntax.unexpected_token", "["),
+        ("let t: _? = r", "syntax.unexpected_token", "?"),
+        ("let t: R<_> = r", "syntax.unexpected_token", "_"),
+        (
+            "let t: relation { a: _ } = r",
+            "syntax.unexpected_token",
+            "_",
+        ),
+        ("const X: _ = 1", "syntax.unexpected_token", "_"),
+        // A view has a value, its definition.
+        ("virtual let v: R key { a }", "syntax.unexpected_end", ""),
+        ("virtual let v: R;", "syntax.unexpected_token", ";"),
+        ("virtual const X = 1", "syntax.unexpected_token", "const"),
+        (
+            "virtual stored let x = 1",
+            "syntax.unexpected_token",
+            "stored",
+        ),
     ] {
         assert_eq!(refused_script(source), (code, at.into()), "{source}");
     }
+    let help = "keys follow a type; write `_` for one inferred from the value, \
+                as in `let r: _ key { k } = …`";
     for (source, message) in [
         ("let t: R foreign { a } in s", "expected `key`"),
         ("let t: R foreign key { a } s", "expected `in`"),
-        (
-            "let v: R key { a } = virtual s",
-            "a view's keys go after its expression, as in `let v = virtual r key { k }`",
-        ),
+        ("let t key { a } = r", help),
+        ("virtual let t foreign key { a } in s = r", help),
     ] {
         assert_eq!(
             parse_script(source).unwrap_err().to_string(),
@@ -326,12 +334,13 @@ fn what_a_key_is_missing_is_said_where_it_is_missing() {
 }
 
 #[test]
-fn a_relvar_spans_to_its_last_key() {
+fn a_relvar_spans_from_its_first_word() {
     for source in [
         "let t: R key { a }",
         "let t: R foreign key { a } in app::s",
-        "let v = virtual s key { a }",
-        "let v = virtual s foreign key { a } in t",
+        "virtual let v: _ key { a } = s",
+        "stored virtual let v = s",
+        "let t: _ = s",
     ] {
         let s = parse_script(source).unwrap();
         assert_eq!(s.stmts[0].span.text(source), Some(source), "{source}");
@@ -353,42 +362,33 @@ fn a_relvar_is_the_same_shape_only_with_the_same_keys() {
         "let t: R key { a, b } foreign key { a } in s::t = x",
         "let t: R key { a, b } = x",
         "let t: R foreign key { a } in s key { a, b } = x",
+        "let t: _ key { a, b } foreign key { a } in s = x",
     ] {
         assert!(!s.same_shape(&one(other)), "{other}");
         assert!(!one(other).same_shape(&s), "{other}");
     }
-    let v = one("let v = virtual x key { a }");
-    assert!(v.same_shape(&one("let v = virtual y key { a }")));
-    assert!(!v.same_shape(&one("let v = x")));
-    assert!(!one("let v = x").same_shape(&v));
-    assert!(!v.same_shape(&one("let v = virtual x")));
-    assert!(!one("let v = virtual x").same_shape(&one("let v = x")));
-    assert!(!one("let v = x").same_shape(&one("let v = virtual x")));
+    let v = one("virtual let v: _ key { a } = x");
+    assert!(v.same_shape(&one("virtual let v: _ key { a } = y")));
+    for other in [
+        "let v: _ key { a } = x",
+        "virtual let v: _ = x",
+        "virtual let v: R key { a } = x",
+    ] {
+        assert!(!v.same_shape(&one(other)), "{other}");
+        assert!(!one(other).same_shape(&v), "{other}");
+    }
 }
 
 #[test]
-fn printing_a_declaration_keeps_what_each_word_is() {
+fn printing_a_declaration_gives_it_back() {
     for (source, text) in [
         (
-            "let v = virtual (return) key { a }",
-            "let v = virtual (return) key { a }",
+            "stored virtual let v:_ key{a}=(s where p)",
+            "stored virtual let v: _ key { a } = s where p",
         ),
-        ("let v = virtual (return)", "let v = virtual return"),
-        (
-            "let v = virtual (s where p) key { a }",
-            "let v = virtual s where p key { a }",
-        ),
-        ("let x = (virtual)(1)", "let x = `virtual`(1)"),
-        ("let x = (virtual) + 1", "let x = `virtual` + 1"),
-        ("let x = (virtual) ?? 1", "let x = `virtual` ?? 1"),
-        ("let x = `virtual`", "let x = `virtual`"),
-        ("let x = (virtual.f)", "let x = `virtual`.f"),
-        ("let x = virtual::y", "let x = virtual::y"),
+        ("virtual let v = (return)", "virtual let v = return"),
+        ("let x = virtual(1)", "let x = virtual(1)"),
         ("stored let app::`x y`: R", "stored let app::`x y`: R"),
-        ("let x = virtual? + 1", "let x = virtual? + 1"),
-        ("let x = 1 + virtual", "let x = 1 + virtual"),
-        ("let v = virtual virtual", "let v = virtual virtual"),
-        ("const X = virtual(1)", "const X = virtual(1)"),
         ("let t: R key { }", "let t: R key {}"),
         (
             "let t:R key{a,}foreign key{b}in `x y`",
@@ -398,19 +398,6 @@ fn printing_a_declaration_keeps_what_each_word_is() {
         let s = parse_script(source).unwrap();
         assert_eq!(print::script(&s), format!("{text};\n"), "{source}");
     }
-}
-
-#[test]
-fn quoting_a_leading_virtual_adds_no_level() {
-    // §6.3: parentheses are a level, so a value at the limit that begins
-    // with the name `virtual` prints it quoted.
-    let chain = " + a".repeat(MAX_DEPTH - 1);
-    let source = format!("let x = `virtual`{chain}");
-    let s = parse_script(&source).unwrap();
-    assert!(parse_script(&format!("let x = (virtual){chain}")).is_err());
-    let text = print::script(&s);
-    assert_eq!(text, format!("{source};\n"));
-    assert!(parse_script(&text).is_ok());
 }
 
 #[test]

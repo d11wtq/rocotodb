@@ -10,9 +10,9 @@
 //!   e              an expression
 //! ```
 //!
-//! `stored` before a declaration puts it in the catalog (§9). It is a
-//! contextual word (§2), so it is the prefix only before `let` or
-//! `const`, and a name anywhere else. A stored declaration is a
+//! `stored` before a declaration puts it in the catalog (§9), and
+//! `virtual` before a `let` makes it a view. They are contextual words
+//! (§2), so each is a prefix only there, and a name anywhere else. A stored declaration is a
 //! statement only at the top level of a script: anything declared in a
 //! block or a body is local to it, and a stored object outlives them.
 //!
@@ -105,25 +105,18 @@ impl Parser<'_> {
         let Some(first) = self.peek(0)? else {
             return Err(self.unexpected(Expected::Operand)?);
         };
-        if self.is_word(first, "stored")
-            && let Some(next) = self.peek(1)?
-            && matches!(next.kind, TokenKind::Keyword(Keyword::Let | Keyword::Const))
-        {
-            if !top {
+        if let Some((stored, view, word)) = self.declaration_ahead(first)? {
+            if stored && !top {
                 let kind = ParseErrorKind::NotAtTopLevel("stored");
                 return Err(ParseError {
                     kind,
                     span: first.span,
                 });
             }
-            self.bump();
-            return self.declaration(first, next, true);
-        }
-        if matches!(
-            first.kind,
-            TokenKind::Keyword(Keyword::Let | Keyword::Const)
-        ) {
-            return self.declaration(first, first, false);
+            for _ in 0..usize::from(stored) + usize::from(view) {
+                self.bump();
+            }
+            return self.declaration(first, word, stored, view);
         }
         if let Some(block) = self.block_like()? {
             let stmt = Stmt {
@@ -149,6 +142,29 @@ impl Parser<'_> {
             });
         }
         self.assignments(e)
+    }
+
+    /// Whether a declaration begins at `first`, and if so whether it is
+    /// `stored` and a view, and its `let` or `const`. `stored` and
+    /// `virtual` are its prefixes only where one of those follows them,
+    /// `virtual` before `let` alone, and names anywhere else.
+    fn declaration_ahead(
+        &mut self,
+        first: Token,
+    ) -> Result<Option<(bool, bool, Token)>, ParseError> {
+        let keyword = |t: Option<Token>, words: &[Keyword]| {
+            t.filter(|t| words.iter().any(|w| t.kind == TokenKind::Keyword(*w)))
+        };
+        let stored = self.is_word(first, "stored");
+        let at = usize::from(stored);
+        if let Some(t) = self.peek(at)?
+            && self.is_word(t, "virtual")
+            && let Some(word) = keyword(self.peek(at + 1)?, &[Keyword::Let])
+        {
+            return Ok(Some((stored, true, word)));
+        }
+        let word = keyword(self.peek(at)?, &[Keyword::Let, Keyword::Const]);
+        Ok(word.map(|word| (stored, false, word)))
     }
 
     /// An expression that ends in a block, if one is next: a block, `if`,

@@ -85,8 +85,9 @@ pub enum ParseErrorKind {
     /// declaration, in a block or a body rather than at the top level of
     /// a script (§9). It holds the word that begins the statement.
     NotAtTopLevel(&'static str),
-    /// Keys before `= virtual`, where a view's go after its expression.
-    KeysBeforeView,
+    /// Keys after a `let`'s name with no type before them, as in `let r
+    /// key { k }`, where `let r: _ key { k }` is meant (§9).
+    KeysWithoutType,
     /// `#{…}` in a pattern's string, whose value must be known (§6.2).
     PatternInterpolation,
     /// A `{` where a head needs an operand, as in `if { a } = b { … }`.
@@ -168,7 +169,7 @@ impl ParseError {
             ParseErrorKind::TooDeep => "syntax.too_deep",
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
             ParseErrorKind::NotAtTopLevel(_) => "syntax.not_at_top_level",
-            ParseErrorKind::KeysBeforeView => "syntax.unexpected_token",
+            ParseErrorKind::KeysWithoutType => "syntax.unexpected_token",
             ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
         }
     }
@@ -244,8 +245,9 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
             }
-            ParseErrorKind::KeysBeforeView => f.write_str(
-                "a view's keys go after its expression, as in `let v = virtual r key { k }`",
+            ParseErrorKind::KeysWithoutType => f.write_str(
+                "keys follow a type; write `_` for one inferred from the value, \
+                 as in `let r: _ key { k } = …`",
             ),
             ParseErrorKind::NotAtTopLevel(word) => write!(
                 f,

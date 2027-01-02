@@ -1746,7 +1746,7 @@ stored let sp: relation { sno: sno, pno: pno, qty: qty }
   foreign key { pno } in p
   = [ { sno: sno(1), pno: pno(2), qty: qty(10) } ];    // optional; empty by default
 
-stored let london_suppliers = virtual (s where city = "London") key { sno };
+stored virtual let london_suppliers: _ key { sno } = s where city = "London";
 
 stored constraint valid_marks = empty?(exam_marks where mark < 0 or mark > 100);
 
@@ -1770,7 +1770,14 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   relvar. It is equivalent to a relvar with one tuple, and a procedure that
   names it may change it (§10).
 - A relvar can have several keys, and none of them is special.
-- A view (`virtual`) has keys declared in the same way.
+- Keys follow a type. Where the type is to be inferred from the value,
+  `_` stands in for it: `let r: _ key { k } = [ { k: 1 } ]`. Keys with no
+  type before them, as in `let r key { k }`, are an error. `_` is a whole
+  type only, not part of one, and a `let` with no value needs a type
+  written out, as there is nothing to infer it from.
+- `virtual` before `let` (after `stored`, if any) declares a view. Its
+  keys are declared in the same way, and its value is its definition,
+  which it needs.
 - A view can be updated where the update translates unambiguously into
   updates of the relvars under it.
 - A view is a named expression, evaluated each time it is read. Which
@@ -1788,8 +1795,8 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
     s where status > min
   }
 
-  stored let top = virtual above(10) key { sno };
-  stored let top = virtual above(MIN_STATUS) key { sno };
+  stored virtual let top: _ key { sno } = above(10);
+  stored virtual let top: _ key { sno } = above(MIN_STATUS);
   ```
 
   `virtual` is still needed beside it, because a view declares keys and can
@@ -1814,7 +1821,7 @@ type temp_id = i64;
 stored let t: relation { id: temp_id } key { id };    // error: `temp_id` is not stored
 
 let min_status = 10;
-stored let top = virtual (s where status > min_status) key { sno };   // error: `min_status` is not stored
+stored virtual let top: _ key { sno } = s where status > min_status;   // error: `min_status` is not stored
 ```
 
 The fix is to store the dependency, or to use a literal or a `stored const`.
@@ -2349,9 +2356,8 @@ stored fn app::current_tenant() -> tenant_id {
 }
 
 // What a tenant sees: its own projects, without the `tenant` attribute.
-stored let portal::projects = virtual (
-  (app::projects where tenant = app::current_tenant()) { ... except { tenant } }
-) key { pno };
+stored virtual let portal::projects: _ key { pno } =
+  (app::projects where tenant = app::current_tenant()) { ... except { tenant } };
 
 // Every tenant's users get this role. It is the only grant they need.
 stored role tenant_users;
@@ -2760,7 +2766,7 @@ Each code has a page of documentation, which the CLI shows with
 |---|---|
 | `VAR ... BASE/REAL RELATION ... KEY` | `stored let x: relation {...} key {...}` |
 | `INIT` | `= value` |
-| `VAR ... VIRTUAL` | `virtual (expr) key {...}` |
+| `VAR ... VIRTUAL` | `virtual let x: _ key {...} = expr` |
 | `TYPE ... POSSREP` | `type x = base where ...`, or `enum` (with different meaning, §3.2) |
 | `CONSTRAINT` | `stored constraint x = expr` |
 | `FOREIGN KEY ... REFERENCES` | `foreign key {...} in r` |
