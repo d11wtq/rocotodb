@@ -424,18 +424,20 @@ stored type address = tuple { street: str, postcode: str }
 
 A `where` only narrows. A value must first be a value of the type it
 restricts, and then satisfy the predicate, so no `where` can admit a value
-its type does not. Over `qty`, `type small = qty where self < 1000` holds
-the `qty` values below 1000: `qty`'s own `self >= 0` still applies, and
+its type does not. Over `qty`, `type small = qty where self < qty(1000)`
+holds the `qty` values below 1000: `qty`'s own `self >= 0` still applies, and
 cannot be overridden. The same holds for an enum field's `where`.
 
-`where` goes only in a type's declaration, where a nominal type is defined:
-on the type, or on one of an enum's fields. Tuple and relation types are
-structural (§3.3), so a predicate in a heading, such as
-`relation { qty: i32 where qty >= 0 }`, would make it part of the type's
-identity. So an attribute is restricted by giving it a restricted type,
-such as `qty`; a declared tuple type restricts its attributes together with
-its own `where`, as `address` does; and a relvar's rules about its values
-are constraints (§9).
+A restriction goes only in a type's declaration, where a nominal type is
+defined: on the type, or on one of an enum's fields. The other `where`s,
+of a relational restriction (§7), a `match` guard (§6.2) and a generic
+function's constraints on a shape (§3.5), do not restrict a type's values.
+Tuple and relation types are structural (§3.3), so a predicate in a
+heading, such as `relation { qty: i32 where qty >= 0 }`, would make it part
+of the type's identity. So an attribute is restricted by giving it a
+restricted type, such as `qty`; a declared tuple type restricts its
+attributes together with its own `where`, as `address` does; and a relvar's
+rules about its values are constraints (§9).
 
 A type's structure is public. `a.street` reads a component of an `address`,
 which is what Tutorial D's `THE_STREET(a)` does. *The Third Manifesto* hides
