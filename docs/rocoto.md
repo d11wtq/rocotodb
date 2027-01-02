@@ -1809,6 +1809,10 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   `r`. It need not be a key itself: `{ a, b }` still names one tuple when
   `r`'s key is `{ a }`, so a key made smaller leaves the foreign keys into
   it as they were.
+- A view that is a foreign key's target cannot read the clock, however
+  indirectly, for the reason a constraint cannot (§10.1). A view of the
+  rows not yet expired would lose a tuple as time passed, with no update
+  to check, and the foreign key would no longer hold.
 - Keys follow a type. Where the type is to be inferred from the value,
   `_` stands in for it: `let r: _ key { k } = [ { k: 1 } ]`. Keys with no
   type before them, as in `let r key { k }`, are an error. `_` is a whole
@@ -1925,16 +1929,17 @@ the two the relvar may have both, and it is never without the old key
 until the new one holds:
 
 ```
-transaction {
-  alter sp add key { sno };           // fails if two tuples share an sno
-  alter sp drop key { sno, pno };
-}
+begin;
+alter sp add key { sno };             // fails if two tuples share an sno
+alter sp drop key { sno, pno };
+commit;
 ```
 
-Making a key larger, as here in reverse, breaks a foreign key whose
-attributes hold the old key's but not the new one's, since they no longer
-name one tuple. That `alter` is an error that names the foreign key, as
-the next paragraph says of any object that depends on another.
+Making a key larger, as here in reverse, can break a foreign key into
+the relvar: one whose attributes hold the old key but none of the keys
+left, since they no longer name one tuple. One that still holds another
+key is unaffected. That `alter` is an error that names the foreign key,
+as the next paragraph says of any object that depends on another.
 
 The catalog records what each stored object depends on. Dropping an object
 that others depend on is an error that names them, and so is an `alter`
@@ -2178,8 +2183,9 @@ are three kinds, and only one of them needs marking:
 
 - A constraint cannot read the clock, because one that held at commit
   could become false later with no update, just because time passed. This
-  includes a function that calls `now()`, however indirectly. The compiler
-  tracks this.
+  includes a function that calls `now()`, however indirectly, and a view
+  that is a foreign key's target, since a foreign key is a constraint
+  too (§9). The compiler tracks this.
 - `uuid::v7!()` and `random!()` would make a function return different
   results for the same arguments, so they are only allowed where effects
   already are.
