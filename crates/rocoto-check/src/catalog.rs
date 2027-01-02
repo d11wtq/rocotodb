@@ -32,15 +32,15 @@
 
 use std::collections::BTreeMap;
 
-use rocoto_ir::Name;
-use rocoto_ir::types::{TypeDef, TypeName};
+use rocoto_ir::types::TypeDef;
+use rocoto_ir::{Name, QualifiedName};
 
 use crate::types::TypeScope;
 
 /// What has been declared so far.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
-    types: BTreeMap<TypeName, Declared>,
+    types: BTreeMap<QualifiedName, Declared>,
 }
 
 /// A declared type: its definition, and the depth and size a walk that
@@ -62,7 +62,7 @@ impl Catalog {
     }
 
     /// The type declared as `name`, if any.
-    pub fn ty(&self, name: &TypeName) -> Option<&Declared> {
+    pub fn ty(&self, name: &QualifiedName) -> Option<&Declared> {
         self.types.get(name)
     }
 
@@ -73,8 +73,8 @@ impl Catalog {
 }
 
 impl TypeScope for Catalog {
-    fn declared(&self, path: &[Name]) -> Option<TypeName> {
-        let name = TypeName::new(path.iter().cloned())?;
+    fn declared(&self, path: &[Name]) -> Option<QualifiedName> {
+        let name = QualifiedName::new(path.iter().cloned())?;
         self.types.contains_key(&name).then_some(name)
     }
 }

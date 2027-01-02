@@ -6,7 +6,8 @@
 //! following names costs, with each refusal's code and span.
 
 use rocoto_check::{Catalog, check_script};
-use rocoto_ir::types::{MAX_TYPE_DEPTH, MAX_TYPE_SIZE, TypeName};
+use rocoto_ir::QualifiedName;
+use rocoto_ir::types::{MAX_TYPE_DEPTH, MAX_TYPE_SIZE};
 use rocoto_syntax::parse_script;
 
 /// Checks `source`, and gives the catalog and each error's code and text.
@@ -26,7 +27,7 @@ fn def(source: &str, name: &str) -> String {
     assert_eq!(errors, [], "{source}");
     let path = name.split("::").map(Into::into);
     catalog
-        .ty(&TypeName::new(path).unwrap())
+        .ty(&QualifiedName::new(path).unwrap())
         .unwrap()
         .def
         .to_string()

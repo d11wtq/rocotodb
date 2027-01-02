@@ -7,14 +7,15 @@
 
 use rocoto_check::{CheckError, resolve_type};
 use rocoto_ir::Name;
-use rocoto_ir::types::{MAX_TYPE_DEPTH, Type, TypeName};
+use rocoto_ir::QualifiedName;
+use rocoto_ir::types::{MAX_TYPE_DEPTH, Type};
 use rocoto_syntax::parse_type;
 
 /// A scope where `qty` and `app::weapon` are declared.
-fn declared(path: &[Name]) -> Option<TypeName> {
+fn declared(path: &[Name]) -> Option<QualifiedName> {
     let names: Vec<&str> = path.iter().map(|n| n.as_str()).collect();
     matches!(names[..], ["qty"] | ["app", "weapon"] | ["str"])
-        .then(|| TypeName::new(path.iter().cloned()).unwrap())
+        .then(|| QualifiedName::new(path.iter().cloned()).unwrap())
 }
 
 fn resolve(source: &str) -> Result<Type, CheckError> {
@@ -280,7 +281,7 @@ fn a_type_too_large_is_refused() {
 
 #[test]
 fn built_in_names_are_found_when_nothing_is_declared() {
-    let none = |_: &[Name]| -> Option<TypeName> { None };
+    let none = |_: &[Name]| -> Option<QualifiedName> { None };
     let ty = parse_type("tuple { s: str, q: qty }").unwrap();
     let e = resolve_type(&ty, &none).unwrap_err();
     assert_eq!(e.code(), "name.unknown");

@@ -27,9 +27,10 @@
 
 use std::collections::HashSet;
 
+use rocoto_ir::QualifiedName;
 use rocoto_ir::types::{
     Heading, HeadingError, MAX_TYPE_DEPTH, MAX_TYPE_SIZE, Type, TypeBody, TypeDef, TypeDefError,
-    TypeName, Variant, VariantFields,
+    Variant, VariantFields,
 };
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{self, TypeDecl};
@@ -51,9 +52,12 @@ use crate::types::{TypeScope, resolve_type};
 /// let def = &catalog.ty(&name).unwrap().def;
 /// assert_eq!(def.to_string(), "type arrow = enum { flint, steel(u8) }");
 /// ```
-pub fn check_type_decl(decl: &TypeDecl, catalog: &mut Catalog) -> Result<TypeName, CheckError> {
+pub fn check_type_decl(
+    decl: &TypeDecl,
+    catalog: &mut Catalog,
+) -> Result<QualifiedName, CheckError> {
     let at = |span: Span| move |kind| CheckError { kind, span };
-    let Some(name) = TypeName::new(decl.name.segments.iter().cloned()) else {
+    let Some(name) = QualifiedName::new(decl.name.segments.iter().cloned()) else {
         // A parsed path always has a name in it.
         return Err(at(decl.name_span)(CheckErrorKind::NotYet("an empty name")));
     };
@@ -117,11 +121,11 @@ pub fn check_type_decl(decl: &TypeDecl, catalog: &mut Catalog) -> Result<TypeNam
 /// names itself is a cycle, not an unknown name.
 struct Within<'a> {
     catalog: &'a Catalog,
-    name: &'a TypeName,
+    name: &'a QualifiedName,
 }
 
 impl TypeScope for Within<'_> {
-    fn declared(&self, path: &[Name]) -> Option<TypeName> {
+    fn declared(&self, path: &[Name]) -> Option<QualifiedName> {
         match self.name.path() == path {
             true => Some(self.name.clone()),
             false => self.catalog.declared(path),
@@ -192,7 +196,7 @@ fn enum_variants(variants: &[ast::Variant], scope: &Within) -> Result<Vec<Varian
 }
 
 /// Whether `ty` holds `name` anywhere.
-fn mentions(ty: &Type, name: &TypeName) -> bool {
+fn mentions(ty: &Type, name: &QualifiedName) -> bool {
     match ty {
         Type::Scalar(_) => false,
         Type::Named(n) => n == name,

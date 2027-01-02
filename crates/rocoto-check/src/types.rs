@@ -30,9 +30,10 @@
 
 use std::collections::HashSet;
 
+use rocoto_ir::QualifiedName;
 use rocoto_ir::types::{
     DecimalType, Element, FloatType, Heading, HeadingError, IntType, ScalarType, TimePrecision,
-    Type, TypeName,
+    Type,
 };
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{self, HeadingEntry, NumberKind, TypeArg, TypeKind};
@@ -43,12 +44,12 @@ use crate::error::{CheckError, CheckErrorKind};
 /// Where to find the declared types a name may mean.
 pub trait TypeScope {
     /// The declared type `path` names, if any.
-    fn declared(&self, path: &[Name]) -> Option<TypeName>;
+    fn declared(&self, path: &[Name]) -> Option<QualifiedName>;
 }
 
 /// A closure is a scope, for tests and simple callers.
-impl<F: Fn(&[Name]) -> Option<TypeName>> TypeScope for F {
-    fn declared(&self, path: &[Name]) -> Option<TypeName> {
+impl<F: Fn(&[Name]) -> Option<QualifiedName>> TypeScope for F {
+    fn declared(&self, path: &[Name]) -> Option<QualifiedName> {
         self(path)
     }
 }
@@ -58,10 +59,10 @@ impl<F: Fn(&[Name]) -> Option<TypeName>> TypeScope for F {
 /// ```
 /// use rocoto_check::resolve_type;
 /// use rocoto_ir::Name;
-/// use rocoto_ir::types::TypeName;
+/// use rocoto_ir::QualifiedName;
 /// use rocoto_syntax::parse_type;
 ///
-/// let none = |_: &[Name]| -> Option<TypeName> { None };
+/// let none = |_: &[Name]| -> Option<QualifiedName> { None };
 /// let ty = parse_type("relation { b: str?, a: decimal<12, 2> }").unwrap();
 /// let ir = resolve_type(&ty, &none).unwrap();
 /// assert_eq!(ir.to_string(), "relation { a: decimal<12, 2>, b: str? }");
