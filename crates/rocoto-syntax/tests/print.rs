@@ -1007,6 +1007,11 @@ fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stm
     })
 }
 
+/// A declared name: a name, or a path in a namespace (§12.1).
+fn declared() -> impl Strategy<Value = Path> {
+    prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments })
+}
+
 /// A key, or a foreign key (§9).
 fn key() -> impl Strategy<Value = Key> {
     let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
@@ -1044,7 +1049,7 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
         // type is written out can have no value, and a view has one.
         (
             (
-                name(),
+                declared(),
                 prop::option::of(declared_type()),
                 prop::option::of(e.clone())
             ),
@@ -1059,17 +1064,19 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
                 let keys = if ty.is_some() { keys } else { Vec::new() };
                 StmtKind::Let(Let {
                     stored: false,
-                    name: ident(n),
+                    name: n,
+                    name_span: Span::empty(0),
                     ty,
                     value,
                     view,
                     keys,
                 })
             }),
-        (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
+        (declared(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
             Const {
                 stored: false,
-                name: ident(n),
+                name: n,
+                name_span: Span::empty(0),
                 ty,
                 value
             }

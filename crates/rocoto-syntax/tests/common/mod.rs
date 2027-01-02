@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Key, Pattern,
+    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Key, Path, Pattern,
     PatternKind, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
@@ -205,16 +205,25 @@ fn key(k: &Key) -> String {
     out + ")"
 }
 
+/// A path's names, joined by `::`.
+fn path(p: &Path) -> String {
+    p.segments
+        .iter()
+        .map(|n| n.as_str())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
 /// `(let x v)`, `(const X: T v)`, `(stored let x v)` or `(let x: T)`.
 fn declaration(
     stored: bool,
     word: &str,
-    name: &Ident,
+    name: &Path,
     t: Option<&Type>,
     value: Option<&Expr>,
 ) -> String {
     let stored = if stored { "stored " } else { "" };
-    let mut out = format!("({stored}{word} {}", name.name.as_str());
+    let mut out = format!("({stored}{word} {}", path(name));
     if let Some(t) = t {
         out += &format!(": {}", ty(t));
     }
@@ -231,7 +240,7 @@ pub(crate) fn stmt(s: &Stmt) -> String {
         StmtKind::Let(l) => {
             let stored = if l.stored { "stored " } else { "" };
             let view = if l.view { "virtual " } else { "" };
-            let mut out = format!("({stored}{view}let {}", l.name.name.as_str());
+            let mut out = format!("({stored}{view}let {}", path(&l.name));
             if let Some(t) = &l.ty {
                 out += &format!(": {}", ty(t));
             }

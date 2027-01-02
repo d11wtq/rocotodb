@@ -4,8 +4,8 @@
 //! Declarations (§9): `let` and `const`, views, and a relvar's keys.
 //!
 //! ```text
-//!   let   = ["virtual"] "let" name [":" ("_" | type) keys] ["=" expr]
-//!   const = "const" name [":" type] "=" expr
+//!   let   = ["virtual"] "let" path [":" ("_" | type) keys] ["=" expr]
+//!   const = "const" path [":" type] "=" expr
 //!   keys  = { "key" names | "foreign" "key" names "in" path }
 //!   names = "{" [name {"," name} [","]] "}"
 //! ```
@@ -19,6 +19,10 @@
 //!   stored virtual let london: _ key { sno } = s where city = "London";
 //!                                              `_` is a type to infer
 //! ```
+//!
+//! A declared name can be a path, as in `stored let app::users: …`: an
+//! object in a namespace (§12.1). Only a stored object is in one, which
+//! is for the checker to check, with the name resolved.
 //!
 //! Keys always follow a type, so that one way of writing a declaration
 //! reads one way: `let r key { k }` is refused with a help that says to
@@ -37,7 +41,7 @@ use rocoto_ir::Span;
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::stmt::Parts;
-use crate::ast::{Const, Key, Let, Prec, Stmt, StmtKind, Type, TypeKind};
+use crate::ast::{Const, Key, Let, Path, Prec, Stmt, StmtKind, Type, TypeKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
@@ -51,9 +55,9 @@ impl Parser<'_> {
         view: bool,
     ) -> Result<Parts, ParseError> {
         self.bump();
-        let name = self.ident()?;
+        let (name, name_span) = self.declared_name()?;
         let let_ = word.kind == TokenKind::Keyword(Keyword::Let);
-        let (mut end, mut depth) = (name.span, 0);
+        let (mut end, mut depth) = (name_span, 0);
         let ty = match self.eat(Punct::Colon)? {
             Some(_) => match self.peek(0)? {
                 Some(t) if let_ && t.kind == TokenKind::Underscore => {
@@ -101,12 +105,14 @@ impl Parser<'_> {
             Some(value) if !let_ => StmtKind::Const(Const {
                 stored,
                 name,
+                name_span,
                 ty,
                 value,
             }),
             value => StmtKind::Let(Let {
                 stored,
                 name,
+                name_span,
                 ty,
                 value,
                 view,
@@ -141,11 +147,7 @@ impl Parser<'_> {
             let foreign = match foreign {
                 true => {
                     self.word("in", Expected::In)?;
-                    let first = match self.peek(0)? {
-                        Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => t,
-                        _ => return Err(self.unexpected(Expected::Name)?),
-                    };
-                    let (path, span) = self.name_path(first)?;
+                    let (path, span) = self.declared_name()?;
                     *end = span;
                     Some(path)
                 }
@@ -154,6 +156,17 @@ impl Parser<'_> {
             keys.push(Key { names, foreign });
         }
         Ok(keys)
+    }
+
+    /// A name, or a path of names such as `app::users` (§12.1), which
+    /// must be next, and where it was written.
+    fn declared_name(&mut self) -> Result<(Path, Span), ParseError> {
+        match self.peek(0)? {
+            Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
+                self.name_path(t)
+            }
+            _ => Err(self.unexpected(Expected::Name)?),
+        }
     }
 
     /// The contextual word `word`, which must be next.

@@ -40,7 +40,7 @@ pub fn let_decl(out: &mut impl Write, l: &Let) -> fmt::Result {
         out.write_str("virtual ")?;
     }
     out.write_str("let ")?;
-    name(out, &l.name.name)?;
+    path(out, &l.name)?;
     if let Some(t) = &l.ty {
         out.write_str(": ")?;
         ty::write(out, t)?;
@@ -61,7 +61,7 @@ pub fn const_decl(out: &mut impl Write, c: &Const) -> fmt::Result {
         out.write_str("stored ")?;
     }
     out.write_str("const ")?;
-    name(out, &c.name.name)?;
+    path(out, &c.name)?;
     if let Some(t) = &c.ty {
         out.write_str(": ")?;
         ty::write(out, t)?;
