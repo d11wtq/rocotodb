@@ -86,6 +86,10 @@ strings, operators, fields, calls, indexing, tuples, the brace form,
 blocks, `if`, `while`, `match`, `for`, `break`, `continue`, `return`, closures, `x is p`, and the clauses `where`, `rename`, `group … by`, `ungroup`, `order by … offset … limit` and `traverse`; for types, as in `let n: option<i32> = …`; and for patterns, as
 in `s @ shipped | pending`. Each has a fuzz target.
 
+And in `rocoto-check`, types as written resolved to IR types: the
+built-in scalars with their arguments, headings, arrays, options, and
+declared types by name, with each refusal's code and span.
+
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
 
@@ -615,3 +619,7 @@ it is.
   (`rocoto-storage`, `DecodeError::NotYet`). The IR has their types but
   no values of them, so there is nothing yet to encode. They come with
   their values.
+- **Some types can't be checked yet** (`rocoto-check`,
+  `CheckErrorKind::NotYet`, `type.not_yet`): function types, shape
+  spreads, type arguments to a declared type, and a constant as a type
+  argument. Each is refused with what it is.
