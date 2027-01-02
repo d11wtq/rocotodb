@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The rocotodb authors
 
 //! Type declarations checked into the catalog (§3.2): base types and
-//! enums, names read in order, an enum that holds itself, and what
+//! enums, names read in order, no type that holds itself, and what
 //! following names costs, with each refusal's code and span.
 
 use rocoto_check::{Catalog, check_script};
@@ -51,12 +51,6 @@ fn a_declaration_adds_its_definition() {
             "type arrow = enum { flint }; type weapon = enum { crossbow(arrow), rifle { caliber: f32, auto: bool } }",
             "weapon",
             "type weapon = enum { crossbow(arrow), rifle { auto: bool, caliber: f32 } }",
-        ),
-        // An enum can hold itself (§3.5's `tree`).
-        (
-            "type tree = enum { leaf(i32), node { left: tree, right: tree } }",
-            "tree",
-            "type tree = enum { leaf(i32), node { left: tree, right: tree } }",
         ),
         ("type never = enum {}", "never", "type never = enum {}"),
         (
@@ -120,8 +114,8 @@ fn the_messages_say_what_to_do() {
     assert_eq!(
         messages,
         [
-            "`a` holds itself in its base type; only an enum can, \
-             as `type tree = enum { leaf(i32), node(tree, tree) }` does",
+            "`a` holds itself, and version 1 has no recursive types; \
+             a tree is better as a relation, walked with `traverse`",
             "a type named `a` is already declared",
             "the variant `x` appears twice",
         ]
@@ -202,11 +196,36 @@ fn a_chain_of_enums_is_bounded_in_depth() {
 }
 
 #[test]
-fn an_enum_counts_its_variants_and_itself_as_a_name() {
-    let (catalog, errors) = check("type e = enum { a, b(e, i32), c { x: e } }");
+fn an_enum_counts_its_variants() {
+    let (catalog, errors) = check("type d = i8; type e = enum { a, b(d, i32), c { x: i32 } }");
     assert_eq!(errors, []);
     let e = catalog.ty(&"e".into()).unwrap();
-    // 1, then a: 1; b: 1 + 1 + 1; c: 1 + a heading of 1 + 1 + 1.
-    // The enum is a level, and so are `b`'s and `c`'s fields.
-    assert_eq!((e.depth, e.size), (2, 1 + 1 + 3 + 4));
+    // 1, then a: 1; b: 1 + `d`'s 1 + 1 (its name) + 1; c: 1 + a heading
+    // of 1 + 1 + 1. The enum is a level, and so are `b`'s and `c`'s
+    // fields, and `d` is a level more below `b`'s.
+    assert_eq!((e.depth, e.size), (3, 1 + 1 + 4 + 4));
+}
+
+#[test]
+fn no_type_holds_itself() {
+    // Version 1 has no recursive types (§3.5): not in a base type, and
+    // not in an enum's variant, positional or named, however deep.
+    for (source, at) in [
+        ("type a = tuple { next: a }", "tuple { next: a }"),
+        ("type a = a[]", "a[]"),
+        (
+            "type tree = enum { leaf(i32), node { left: tree, right: tree } }",
+            "tree",
+        ),
+        ("type e = enum { a, b(i32, e?) }", "e?"),
+        (
+            "type e = enum { a(relation { x: e }) }",
+            "relation { x: e }",
+        ),
+    ] {
+        let (catalog, errors) = check(source);
+        assert_eq!(errors, [("type.cycle", at.to_owned())], "{source}");
+        let name = source.split_whitespace().nth(1).unwrap();
+        assert!(catalog.ty(&name.into()).is_none(), "{source}");
+    }
 }

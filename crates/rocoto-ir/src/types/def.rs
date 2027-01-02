@@ -17,12 +17,17 @@
 //!   };
 //! ```
 //!
-//! Naming it is also what lets an enum hold itself, as
+//! A definition holds the names of the types it uses, not those types,
+//! so nothing here stops one from naming itself, as
 //! `type tree = enum { leaf(i32), node { left: tree, right: tree } }`
-//! does: the definition holds the name `tree`, not the type, so it is
-//! no infinite tree. Whether a name means a declared type, and whether a
-//! base type runs in a circle, as `type a = b; type b = a` does, is for
-//! the checker, which has the catalog.
+//! would, or running in a circle, as `type a = b; type b = a` would.
+//! Version 1 has no recursive types (§3.5): a value is held as Arrow
+//! columns, and a type that holds itself has no column type. Whether a
+//! name means a declared type, and whether it leads back to the type
+//! being declared, is for the checker, which has the catalog.
+//!
+//! A named field's name cannot be all digits (§3.2): `` `0` `` would be
+//! a positional field, so [`TypeDef::new`] refuses one.
 //!
 //! A variant's named fields are a heading, so they are sorted by name,
 //! as a tuple's are (§3.3). Its positional fields keep their order,
@@ -44,7 +49,7 @@ use std::fmt;
 
 use crate::name::Name;
 use crate::qualified::QualifiedName;
-use crate::types::{Heading, MAX_TYPE_SIZE, Type};
+use crate::types::{Attribute, Heading, MAX_TYPE_SIZE, Type};
 
 /// A declared type: its name and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +96,14 @@ pub enum TypeDefError {
         /// The name.
         name: Name,
     },
+    /// A variant's named field is named by digits only, as a positional
+    /// field is.
+    DigitFieldName {
+        /// The variant.
+        variant: Name,
+        /// The field.
+        field: Name,
+    },
     /// A variant has brackets but no fields in them.
     NoFields {
         /// The variant.
@@ -105,8 +118,8 @@ pub enum TypeDefError {
 
 impl TypeDef {
     /// The definition of `name` as `body`, if its variants' names are
-    /// all different, each with brackets has a field, and it is within
-    /// the size limit.
+    /// all different, each with brackets has a field, no named field is
+    /// named by digits only, and it is within the size limit.
     ///
     /// ```
     /// use rocoto_ir::types::{TypeBody, TypeDef, Variant, VariantFields};
@@ -127,6 +140,17 @@ impl TypeDef {
                     return Err(TypeDefError::DuplicateVariant { name });
                 }
                 for v in variants {
+                    if let VariantFields::Named(fields) = &v.fields {
+                        // A name is never empty, so this is one of digits only.
+                        let digits =
+                            |a: &&Attribute| a.name.as_str().bytes().all(|b| b.is_ascii_digit());
+                        if let Some(a) = fields.iter().find(digits) {
+                            return Err(TypeDefError::DigitFieldName {
+                                variant: v.name.clone(),
+                                field: a.name.clone(),
+                            });
+                        }
+                    }
                     size = size.saturating_add(v.name.size());
                     size = size.saturating_add(match &v.fields {
                         VariantFields::Unit => 0,
@@ -204,6 +228,12 @@ impl fmt::Display for TypeDefError {
             TypeDefError::DuplicateVariant { name } => {
                 write!(f, "the variant `{name}` appears twice")
             }
+            TypeDefError::DigitFieldName { variant, field } => write!(
+                f,
+                "the variant `{variant}` has a field named `{field}`, \
+                 but a name of digits only is a position; \
+                 write the field as a positional one"
+            ),
             TypeDefError::NoFields { variant } => write!(
                 f,
                 "the variant `{variant}` has brackets but no fields; \
@@ -293,6 +323,33 @@ mod tests {
                 "the variant `b` has brackets but no fields; a variant with none is written without them"
             );
         }
+    }
+
+    #[test]
+    fn a_named_field_is_not_named_by_digits() {
+        let i = Type::from(IntType::I32);
+        let fields = heading(&[("x", i.clone()), ("0", i.clone())]);
+        let body = TypeBody::Enum(vec![variant("v", VariantFields::Named(fields))]);
+        let err = TypeDef::new("t".into(), body).unwrap_err();
+        assert_eq!(
+            err,
+            TypeDefError::DigitFieldName {
+                variant: "v".into(),
+                field: "0".into()
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "the variant `v` has a field named `0`, but a name of digits only \
+             is a position; write the field as a positional one"
+        );
+        // Digits among other characters are fine, and so is a digit-only
+        // attribute of a tuple, which has no positions.
+        let fields = heading(&[("x0", i.clone()), ("_1", i.clone())]);
+        let body = TypeBody::Enum(vec![variant("v", VariantFields::Named(fields))]);
+        assert!(TypeDef::new("t".into(), body).is_ok());
+        let tuple = Type::Tuple(heading(&[("0", i)]));
+        assert!(TypeDef::new("t".into(), TypeBody::Base(tuple)).is_ok());
     }
 
     #[test]
