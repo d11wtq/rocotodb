@@ -1793,13 +1793,22 @@ stored const SUPPLIER_CITIES = relation { city: str } [ { city: "London" }, { ci
   which holds for any relation, as a relation is a set.
 - A key is irreducible: one that holds every attribute of another key is
   an error, as the smaller key already says what it would. So is a key
-  declared twice.
-- A key cannot hold a relation-valued attribute, nor a tuple that holds
-  one. Keys are stored in order, and a relation has none.
+  declared twice. Like a constraint, this is checked when the transaction
+  commits, so a schema can move from one key to another without a moment
+  in which neither holds: add the new key and drop the old in one
+  transaction (§9.1).
+- A key cannot hold an attribute whose type holds a relation: a
+  relation-valued attribute, or a tuple, array, option or enum with one
+  inside. Keys are stored in order, and a relation has none. So a relvar
+  with such an attribute declares a key, as its whole heading can't be
+  one.
 - A foreign key `foreign key { a, b } in r` says that each tuple's `a` and
   `b` are those of a tuple of `r`. `r` is a relvar or view whose
-  attributes `a` and `b` have the same types, and `{ a, b }` is one of its
-  keys, so each tuple names exactly one tuple of `r`.
+  attributes `a` and `b` have the same types, and `{ a, b }` holds every
+  attribute of one of its keys, so each tuple names exactly one tuple of
+  `r`. It need not be a key itself: `{ a, b }` still names one tuple when
+  `r`'s key is `{ a }`, so a key made smaller leaves the foreign keys into
+  it as they were.
 - Keys follow a type. Where the type is to be inferred from the value,
   `_` stands in for it: `let r: _ key { k } = [ { k: 1 } ]`. Keys with no
   type before them, as in `let r key { k }`, are an error. `_` is a whole
@@ -1909,6 +1918,23 @@ alter sp add { updated_at: timestamp default now() } {
 
 Relational assignment cannot change a relvar's type, so changing its
 structure needs `alter`.
+
+A key is changed by adding the new one and dropping the old in one
+transaction. The key rules (§9) are checked when it commits, so between
+the two the relvar may have both, and it is never without the old key
+until the new one holds:
+
+```
+transaction {
+  alter sp add key { sno };           // fails if two tuples share an sno
+  alter sp drop key { sno, pno };
+}
+```
+
+Making a key larger, as here in reverse, breaks a foreign key whose
+attributes hold the old key's but not the new one's, since they no longer
+name one tuple. That `alter` is an error that names the foreign key, as
+the next paragraph says of any object that depends on another.
 
 The catalog records what each stored object depends on. Dropping an object
 that others depend on is an error that names them, and so is an `alter`
