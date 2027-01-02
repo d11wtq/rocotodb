@@ -1242,7 +1242,7 @@ tightest to loosest:
 | 9 | `not` | prefix |
 | 10 | `and` | left to right |
 | 11 | `or` | left to right |
-| 12 | the clauses: `where`, `rename`, `group … by`, `ungroup`, `order by … limit … offset`, `traverse` | left to right |
+| 12 | the clauses: `where`, `rename`, `group … by`, `ungroup`, `order by … offset … limit`, `traverse` | left to right |
 | 13 | closures `\|x\| e`, `return`, `break`, `continue`, `commit`, `rollback` | prefix |
 
 - `&` binds like `*`, and `|` like `+`, as "and" and "or" do in Boolean
@@ -1282,15 +1282,15 @@ s join sp where qty > 100 and city = "Paris" order by { qty desc }
 ```
 
 - A clause's own operands, such as the predicate of `where` and the
-  counts of `limit` and `offset`, take any expression but a clause. So a
+  counts of `offset` and `limit`, take any expression but a clause. So a
   predicate runs to the next clause, and `r where a or b where c` is
   `(r where a or b) where c`.
 - A brace form directly after a clause that ends in a name or a `}`,
   as `group … by { … }`, `rename { … }`, `traverse { … }`, `ungroup x`
-  and an `order by { … }` with no `limit` or `offset` do, applies to the
+  and an `order by { … }` with no `offset` or `limit` do, applies to the
   clause's result. That is how a summary is written:
   `sp group items by { sno } { sno, total: sum(items, qty) }`.
-- A clause that ends in an expression, as `where`, `limit` and `offset`
+- A clause that ends in an expression, as `where`, `offset` and `limit`
   do, ends where that expression does, so a brace form after it is part
   of the expression. In `s where city = "Paris" { sno }` it projects
   `"Paris"`, which is a type error: write `(s where city = "Paris")
@@ -1569,13 +1569,15 @@ empty relation.
 An ordering is not a relation, so `order by` returns an array:
 
 ```
-(sp group items by { sno } { sno, total: sum(items, qty) }) order by { total desc } limit 10 offset 20
+(sp group items by { sno } { sno, total: sum(items, qty) }) order by { total desc } offset 20 limit 10
 // : tuple { sno: sno, total: qty }[]
 ```
 
-- `order by { ... } limit n offset m` is one postfix operator. `limit` and
-  `offset` are optional, and allowed only after `order by`. On a relation
-  alone they would pick arbitrary tuples.
+- `order by { ... } offset m limit n` is one postfix operator. `offset`
+  and `limit` are optional, and allowed only after `order by`, in that
+  order, which is the order they apply in: skip `m`, then keep `n`, as
+  `a.skip(m).take(n)` does. SQL's standard `OFFSET … FETCH FIRST` has the
+  same order. On a relation alone they would pick arbitrary tuples.
 - Each sort key is an attribute name, then `asc`, the default, or `desc`:
   `order by { total desc, sno }`. To sort by a computed value, name it
   first with an extension, `r { ..., value: qty * price } order by
@@ -2582,8 +2584,8 @@ readings join sites                            // every attribute, in name order
   `t`'s order. It is not a rest, so a name it shares with the rest of the
   form is still a clash (§3.4): `r { ...supplier, sno }` is an error if
   `supplier` has `sno`.
-- What keeps the heading keeps the order: `where`, `order by`, `limit` and
-  `offset`, `sole`, and the operators that need matching headings or
+- What keeps the heading keeps the order: `where`, `order by`, `offset`
+  and `limit`, `sole`, and the operators that need matching headings or
   return their left operand's, `|`, `&`, `-`, `^`, `=~` and `!~`, which
   take the order of their left operand. `insert`, `delete` and `update`
   return their tuples (§8) in their relvar's order.
