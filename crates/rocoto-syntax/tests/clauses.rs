@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The rocotodb authors
 
 //! The clauses (§6.3, level 12), which apply to everything before them:
-//! so far `r where p` (§7.1) and `r order by { k } offset m limit n`
-//! (§7.6).
+//! so far `r where p` (§7.1), `r order by { k } offset m limit n`
+//! (§7.6), and `r group x by { k }` and `r ungroup x` (§7.4).
 
 mod common;
 
@@ -384,4 +384,152 @@ fn an_order_is_the_same_tree_only_with_the_same_keys_and_counts() {
     }
     // Only an offset is not only a limit, though each has one operand.
     assert!(!e("r order by {} offset m").same_tree(&e("r order by {} limit m")));
+}
+
+#[test]
+fn group_nests_all_but_its_keys_and_ungroup_unnests() {
+    for (source, tree) in [
+        ("sp group items by { sno }", "(group sp items [sno])"),
+        ("r group x by { a, b, }", "(group r x [a, b])"),
+        // One group of every tuple, if there are any.
+        ("r group x by {}", "(group r x [])"),
+        ("r ungroup items", "(ungroup r items)"),
+        (
+            "sp group items by { sno } ungroup items",
+            "(ungroup (group sp items [sno]) items)",
+        ),
+        // The words are contextual (§2), so names can be any of them.
+        ("group group by by { by }", "(group group by [by])"),
+        ("ungroup ungroup ungroup", "(ungroup ungroup ungroup)"),
+        ("r ungroup `group`", "(ungroup r group)"),
+        // §7.4: division.
+        (
+            "(sp group items by { sno }) where items { pno } >= p { pno }",
+            "(where (group sp items [sno]) (>= ({} items pno) ({} p pno)))",
+        ),
+        (
+            "r where p group x by { k } order by { k }",
+            "(order (group (where r p) x [k]) [k])",
+        ),
+        ("a + r ungroup x", "(ungroup (+ a r) x)"),
+        ("return r ungroup x", "(return (ungroup r x))"),
+        ("(return) ungroup x", "(ungroup (return) x)"),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn a_brace_form_after_a_group_or_an_ungroup_applies_to_it() {
+    // §6.3, §7.4: a summary is a group and then a brace form.
+    for (source, tree) in [
+        (
+            "sp group items by { sno } { sno, total: sum(items, qty) }",
+            "({} (group sp items [sno]) sno (: total (call sum items qty)))",
+        ),
+        ("r ungroup x { a }", "({} (ungroup r x) a)"),
+        ("r ungroup x { a } { b }", "({} ({} (ungroup r x) a) b)"),
+        (
+            "r group x by { k } { k } where p",
+            "(where ({} (group r x [k]) k) p)",
+        ),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+    // In a head, the `{` after the clause opens the body (§6.1), and the
+    // braces after `by` are the clause's own.
+    for (source, tree) in [
+        (
+            "for t in sp group items by { sno } { t }",
+            "(for t (group sp items [sno]) (block t))",
+        ),
+        (
+            "for t in r ungroup x { t }",
+            "(for t (ungroup r x) (block t))",
+        ),
+        (
+            "for t in (sp group items by { sno } { sno }) { t }",
+            "(for t ({} (group sp items [sno]) sno) (block t))",
+        ),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn what_group_and_ungroup_are_missing_is_said_where_it_is_missing() {
+    for (source, code, at) in [
+        ("r group by { k }", "syntax.unexpected_token", "{"),
+        ("r group x { k }", "syntax.unexpected_token", "{"),
+        ("r group x by k", "syntax.unexpected_token", "k"),
+        ("r group x by { a + b }", "syntax.unexpected_token", "+"),
+        ("r group x by { k desc }", "syntax.unexpected_token", "desc"),
+        ("r group x by { k", "syntax.unexpected_end", ""),
+        ("r group", "syntax.unexpected_end", ""),
+        ("r ungroup", "syntax.unexpected_end", ""),
+        ("r ungroup 1", "syntax.unexpected_token", "1"),
+        ("r ungroup x.f", "syntax.unexpected_token", "."),
+        ("r ungroup x + 1", "syntax.unexpected_token", "+"),
+        ("r group x by { k } is y", "syntax.unexpected_token", "is"),
+        ("r ungroup x { a } - 1", "syntax.unexpected_token", "-"),
+    ] {
+        assert_eq!(refused(source), (code, at.into()), "{source}");
+    }
+    assert_eq!(
+        parse_expr("r group x { k }").unwrap_err().to_string(),
+        "expected `by`"
+    );
+}
+
+#[test]
+fn a_group_spans_to_its_brace_and_an_ungroup_to_its_name() {
+    for (source, base) in [
+        ("a + b group x by { k }", "a + b"),
+        ("a + b ungroup x", "a + b"),
+    ] {
+        let e = parse_expr(source).unwrap();
+        assert_eq!(e.span, Span::new(0, source.len()), "{source}");
+        let ExprKind::Clause(c) = e.into_kind() else {
+            panic!()
+        };
+        assert_eq!(c.base.span.text(source), Some(base), "{source}");
+    }
+}
+
+#[test]
+fn a_group_is_a_level_above_its_base() {
+    let n = MAX_DEPTH - 1;
+    let deep = |k: usize| format!("{}a{}", "(".repeat(k), ")".repeat(k));
+    let bound = |form: String| parse_expr(&form).map(|_| ()).map_err(|e| e.kind);
+    for form in ["X group x by { k }", "X ungroup x"] {
+        assert_eq!(bound(form.replace('X', &deep(n - 1))), Ok(()), "{form}");
+        assert_eq!(
+            bound(form.replace('X', &deep(n))),
+            Err(ParseErrorKind::TooDeep),
+            "{form}"
+        );
+    }
+}
+
+#[test]
+fn a_group_is_the_same_tree_only_with_the_same_names() {
+    let e = |s| parse_expr(s).unwrap();
+    let g = e("r group x by { a, b }");
+    assert!(g.same_tree(&e("(r) group x by { a, b, }")));
+    for other in [
+        "r group y by { a, b }",
+        "r group x by { a, c }",
+        "r group x by { a }",
+        "r group x by { b, a }",
+        "s group x by { a, b }",
+        "r ungroup x",
+        "r order by { a, b }",
+    ] {
+        assert!(!g.same_tree(&e(other)), "{other}");
+        assert!(!e(other).same_tree(&g), "{other}");
+    }
+    let u = e("r ungroup x");
+    assert!(u.same_tree(&e("(r) ungroup x")));
+    assert!(!u.same_tree(&e("r ungroup y")));
+    assert!(!u.same_tree(&e("s ungroup x")));
 }

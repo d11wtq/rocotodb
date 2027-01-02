@@ -146,7 +146,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::BraceForm(b) => {
             match word(&b.base, "tuple") {
                 Some(path) => quoted(out, &path.segments[0])?,
-                None if ends_in_clause_brace(&b.base) => write(out, &b.base)?,
+                None if takes_brace_form(&b.base) => write(out, &b.base)?,
                 None => base(out, &b.base)?,
             }
             out.write_char(' ')?;
@@ -272,12 +272,13 @@ fn base(out: &mut impl Write, e: &Expr) -> fmt::Result {
     operand_of(out, e, prec(e) < Prec::Postfix)
 }
 
-/// Whether `e` is a clause that ends in a `}` of its own, or a brace form
-/// on one, after which a brace form applies to the whole (§6.3).
-pub(super) fn ends_in_clause_brace(e: &Expr) -> bool {
+/// Whether `e` is a clause that ends in a name or a `}` of its own, or a
+/// brace form on one, after which a brace form applies to the whole
+/// (§6.3).
+pub(super) fn takes_brace_form(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Clause(c) => c.ends_in_brace(),
-        ExprKind::BraceForm(b) => ends_in_clause_brace(&b.base),
+        ExprKind::Clause(c) => c.takes_brace_form(),
+        ExprKind::BraceForm(b) => takes_brace_form(&b.base),
         _ => false,
     }
 }
@@ -387,7 +388,7 @@ pub(super) fn prec(e: &Expr) -> Prec {
         ExprKind::Binary { op, .. } => op.prec(),
         ExprKind::Is { .. } => Prec::Compare,
         // On a clause, it is as loose as the clause.
-        ExprKind::BraceForm(b) if ends_in_clause_brace(&b.base) => Prec::Clause,
+        ExprKind::BraceForm(b) if takes_brace_form(&b.base) => Prec::Clause,
         ExprKind::Field(_)
         | ExprKind::Call(_)
         | ExprKind::MethodCall(_)
