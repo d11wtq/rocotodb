@@ -20,8 +20,8 @@
 //!
 //! Everything after this crate sees the IR from `rocoto-ir`, never a
 //! token. So far the parser reads scripts of declarations (`let`,
-//! `const` and `type`, any of them `stored` and named by a path, with a
-//! relvar's keys and views),
+//! `const` and `type`, enums included, any of them `stored` and named by
+//! a path, with a relvar's keys and views),
 //! assignment and expressions
 //! ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form, blocks, `if`,
