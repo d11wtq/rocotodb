@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 The rocotodb authors
+
+# The front end's second crate: an AST, with names resolved and types
+# checked, to the typed IR. It reads rocoto-syntax's AST and speaks
+# rocoto-ir, and knows nothing of storage or execution (CLAUDE.md,
+# "Layers"). ARCHITECTURE.md, "Checking", describes it.
+
+[package]
+name = "rocoto-check"
+description = "Rocoto's checker: resolves names and checks types, turning an AST into typed IR."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rocoto-ir.workspace = true
+rocoto-syntax.workspace = true
+
+[lints]
+workspace = true

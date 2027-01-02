@@ -41,6 +41,7 @@ fjall = "3.1"
 tempfile = "3.27"
 # The workspace's own crates.
 rocoto-ir = { path = "crates/rocoto-ir" }
+rocoto-syntax = { path = "crates/rocoto-syntax" }
 
 [workspace.lints.rust]
 # Every public item has a doc comment (CLAUDE.md, "Every file").
