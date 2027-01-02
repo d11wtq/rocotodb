@@ -11,10 +11,10 @@ use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
-    ClosureParam, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading, HeadingEntry,
-    Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Rest,
-    Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind,
-    UnaryOp, While,
+    ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading,
+    HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Path, Pattern,
+    PatternKind, Rest, Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type,
+    TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -808,6 +808,19 @@ fn block(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Expr> 
         })
 }
 
+/// A statement at the top level of a script, which may be `stored`
+/// (§9), with expressions from `e`.
+fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
+    (stmt(e), any::<bool>()).prop_map(|(mut s, stored)| {
+        match &mut s.kind {
+            StmtKind::Let(l) => l.stored = stored,
+            StmtKind::Const(c) => c.stored = stored,
+            _ => {}
+        }
+        s
+    })
+}
+
 /// A statement, with expressions from `e`.
 fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
     let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
@@ -817,11 +830,27 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
         value,
     });
     prop_oneof![
-        (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Let(Let {
-            name: ident(n),
-            ty,
-            value
-        })),
+        // A `let` with no type has a value.
+        (name(), prop::option::of(ty()), prop::option::of(e.clone())).prop_map(|(n, ty, value)| {
+            let value = match (&ty, value) {
+                (None, None) => Some(node(ExprKind::Bool(true))),
+                (_, value) => value,
+            };
+            StmtKind::Let(Let {
+                stored: false,
+                name: ident(n),
+                ty,
+                value,
+            })
+        }),
+        (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
+            Const {
+                stored: false,
+                name: ident(n),
+                ty,
+                value
+            }
+        )),
         prop::collection::vec(assign, 1..3).prop_map(StmtKind::Assign),
         e.prop_map(StmtKind::Expr),
     ]
@@ -930,7 +959,7 @@ fn on_a_large_stack(f: impl FnOnce() + Send + 'static) {
 #[test]
 fn printing_then_parsing_a_script_gives_the_same_statements() {
     on_a_large_stack(|| {
-        proptest!(config(), |(stmts in prop::collection::vec(stmt(tree()), 0..4))| {
+        proptest!(config(), |(stmts in prop::collection::vec(top_stmt(tree()), 0..4))| {
             let text = print::script(&Script { stmts: stmts.clone() });
             let again = parse_script(&text).unwrap_or_else(|err| panic!("{text:?}: {err}"));
             prop_assert_eq!(stmts.len(), again.stmts.len(), "{:?}", text);

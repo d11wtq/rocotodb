@@ -5,9 +5,17 @@
 //!
 //! ```text
 //!   let x = e      a declaration, with a type if `: T` follows the name
+//!   let x: T       one with no value, which needs its type (§9)
+//!   const X = e    a constant, which needs its value (§9)
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
+//!
+//! `stored` before a declaration puts it in the catalog (§9). It is a
+//! contextual word (§2), so it is the prefix only before `let` or
+//! `const`, and a name anywhere else. A stored declaration is a
+//! statement only at the top level of a script: anything declared in a
+//! block or a body is local to it, and a stored object outlives them.
 //!
 //! Each statement ends with `;`, but for an expression statement that
 //! ends in a block, which needs none and ends at its `}`, as in Rust
@@ -25,7 +33,7 @@
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
-use crate::ast::{Assign, Block, ExprKind, Let, Prec, Script, Stmt, StmtKind};
+use crate::ast::{Assign, Block, Const, ExprKind, Let, Prec, Script, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
@@ -43,7 +51,7 @@ impl Parser<'_> {
     pub fn script(&mut self) -> Result<Script, ParseError> {
         let mut stmts = Vec::new();
         while self.peek(0)?.is_some() {
-            let parts = self.stmt()?;
+            let parts = self.stmt(true)?;
             stmts.push(parts.stmt);
             if self.eat(Punct::Semi)?.is_none() && !parts.block_like && self.peek(0)?.is_some() {
                 return Err(self.unexpected(Expected::SemiOrEnd)?);
@@ -69,7 +77,7 @@ impl Parser<'_> {
             if let Some(close) = self.eat(Punct::RBrace)? {
                 break (None, close);
             }
-            let parts = self.stmt()?;
+            let parts = self.stmt(false)?;
             depth = depth.max(parts.depth);
             if self.eat(Punct::Semi)?.is_some() {
                 stmts.push(parts.stmt);
@@ -92,32 +100,31 @@ impl Parser<'_> {
         Parsed::node(kind, open.span.to(close.span), &[depth], open.span)
     }
 
-    /// One statement, without its `;`.
-    fn stmt(&mut self) -> Result<Parts, ParseError> {
+    /// One statement, without its `;`, at the top level of a script if
+    /// `top`.
+    fn stmt(&mut self, top: bool) -> Result<Parts, ParseError> {
         let Some(first) = self.peek(0)? else {
             return Err(self.unexpected(Expected::Operand)?);
         };
-        if first.kind == TokenKind::Keyword(Keyword::Let) {
+        if self.is_word(first, "stored")
+            && let Some(next) = self.peek(1)?
+            && matches!(next.kind, TokenKind::Keyword(Keyword::Let | Keyword::Const))
+        {
+            if !top {
+                let kind = ParseErrorKind::NotAtTopLevel("stored");
+                return Err(ParseError {
+                    kind,
+                    span: first.span,
+                });
+            }
             self.bump();
-            let name = self.ident()?;
-            let ty = match self.eat(Punct::Colon)? {
-                Some(_) => Some(self.ty()?),
-                None => None,
-            };
-            self.expect(Punct::Eq)?;
-            let value = self.climb(Prec::Clause)?;
-            let span = first.span.to(value.outer);
-            let depth = value.depth.max(ty.as_ref().map_or(0, |t| t.depth));
-            let kind = StmtKind::Let(Let {
-                name,
-                ty: ty.map(|t| t.ty),
-                value: value.expr,
-            });
-            return Ok(Parts {
-                stmt: Stmt { kind, span },
-                depth,
-                block_like: false,
-            });
+            return self.declaration(first, next, true);
+        }
+        if matches!(
+            first.kind,
+            TokenKind::Keyword(Keyword::Let | Keyword::Const)
+        ) {
+            return self.declaration(first, first, false);
         }
         if let Some(block) = self.block_like()? {
             let stmt = Stmt {
@@ -143,6 +150,62 @@ impl Parser<'_> {
             });
         }
         self.assignments(e)
+    }
+
+    /// `let x: T = e`, `let x: T` or `const X: T = e`, from its first
+    /// word, `first`,
+    /// which is `stored` if `stored`, and its `let` or `const`, `word`.
+    fn declaration(
+        &mut self,
+        first: Token,
+        word: Token,
+        stored: bool,
+    ) -> Result<Parts, ParseError> {
+        self.bump();
+        let name = self.ident()?;
+        let ty = match self.eat(Punct::Colon)? {
+            Some(_) => Some(self.ty()?),
+            None => None,
+        };
+        let value = match self.eat(Punct::Eq)? {
+            Some(_) => Some(self.climb(Prec::Clause)?),
+            // Only a `let` with a type can leave out its value.
+            None if ty.is_some() && word.kind == TokenKind::Keyword(Keyword::Let) => None,
+            None => return Err(self.unexpected(Expected::Punct(Punct::Eq))?),
+        };
+        let mut end = name.span;
+        let mut depth = 0;
+        for (outer, d) in ty
+            .iter()
+            .map(|t| (t.outer, t.depth))
+            .chain(value.iter().map(|v| (v.outer, v.depth)))
+        {
+            end = outer;
+            depth = depth.max(d);
+        }
+        let span = first.span.to(end);
+        let ty = ty.map(|t| t.ty);
+        let kind = match value.map(|v| v.expr) {
+            Some(value) if word.kind == TokenKind::Keyword(Keyword::Const) => {
+                StmtKind::Const(Const {
+                    stored,
+                    name,
+                    ty,
+                    value,
+                })
+            }
+            value => StmtKind::Let(Let {
+                stored,
+                name,
+                ty,
+                value,
+            }),
+        };
+        Ok(Parts {
+            stmt: Stmt { kind, span },
+            depth,
+            block_like: false,
+        })
     }
 
     /// An expression that ends in a block, if one is next: a block, `if`,
