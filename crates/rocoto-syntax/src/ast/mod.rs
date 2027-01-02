@@ -44,7 +44,7 @@ pub use braces::{BraceForm, Entry, Spread, Tuple};
 pub use clause::{Arrow, Clause, ClauseKind, Group, Order, SortKey};
 pub use closure::{Closure, ClosureParam};
 pub use control::{Arm, Branch, For, If, Match, While};
-pub use decl::{TypeDecl, TypeParam};
+pub use decl::{NamedField, TypeBody, TypeDecl, TypeParam, Variant, VariantField, VariantFields};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
 pub use ident::Ident;
 pub use pattern::{FieldPattern, Fields, Pattern, PatternKind, Rest};
