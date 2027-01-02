@@ -10,10 +10,10 @@ use common::{same, sexp};
 use proptest::prelude::*;
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
-    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Entry, Expr, ExprKind, Field,
-    FieldPattern, Fields, For, Heading, HeadingEntry, Ident, If, Index, Let, Match, MethodCall,
-    Number, NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread, Spread, Stmt,
-    StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
+    Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Closure, ClosureParam, Entry, Expr,
+    ExprKind, Field, FieldPattern, Fields, For, Heading, HeadingEntry, Ident, If, Index, Let,
+    Match, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Rest, Script, ShapeSpread,
+    Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -249,6 +249,21 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("(break) - 1", "break - 1"),
         ("(continue).f", "(continue).f"),
         ("-(break)", "-break"),
+        // A closure's body reaches to the right, as a `return`'s value
+        // does, and its parameters are in no head.
+        ("(|x| x) + 1", "(|x| x) + 1"),
+        ("a + (|x| x)", "a + |x| x"),
+        ("(a * |x| x) + 1", "a * (|x| x) + 1"),
+        ("(|x| x)(1)", "(|x| x)(1)"),
+        ("(return) | a", "(return) | a"),
+        ("{ ...(|x| x) except { a } }", "{ ...|x| x except { a } }"),
+        ("|(a | b), c: (i32)| (d)", "|(a | b), c: i32| d"),
+        ("|| 0", "|| 0"),
+        (
+            "{ ...|x| (return) except { a } }",
+            "{ ...|x| (return) except { a } }",
+        ),
+        ("if |(w { a })| a { b }", "if |w { a }| a { b }"),
         // `except` is a word, which a bare `return` would take.
         (
             "{ ...(return) except { a } }",
@@ -619,6 +634,17 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
             inner
                 .clone()
                 .prop_map(|v| node(ExprKind::Return(Some(Box::new(v))))),
+            (
+                prop::collection::vec((pattern(), prop::option::of(ty())), 0..3),
+                inner.clone()
+            )
+                .prop_map(|(params, body)| node(ExprKind::Closure(Closure {
+                    params: params
+                        .into_iter()
+                        .map(|(pattern, ty)| ClosureParam { pattern, ty })
+                        .collect(),
+                    body: Box::new(body),
+                }))),
             (any::<prop::sample::Index>(), inner.clone(), inner.clone()).prop_map(
                 |(i, lhs, rhs)| node(ExprKind::Binary {
                     op: BinaryOp::ALL[i.index(BinaryOp::ALL.len())],

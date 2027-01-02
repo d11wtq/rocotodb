@@ -83,7 +83,9 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::While(w) => control::while_expr(out, w),
         ExprKind::Match(m) => control::match_expr(out, m),
         ExprKind::For(f) => control::for_expr(out, f),
-        ExprKind::Break | ExprKind::Continue | ExprKind::Return(_) => jump::jump(out, e),
+        ExprKind::Break | ExprKind::Continue | ExprKind::Return(_) | ExprKind::Closure(_) => {
+            jump::jump(out, e)
+        }
         ExprKind::Is { value, pattern: p } => {
             let next = jump::Follower {
                 continues: true,
@@ -340,7 +342,7 @@ pub(super) fn operand_needs_parentheses(op: UnaryOp, operand: &Expr) -> bool {
 
 /// Whether `e` is a form whose operand reaches as far right as it can.
 fn reaches(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Return(Some(_)))
+    matches!(e.kind, ExprKind::Return(Some(_)) | ExprKind::Closure(_))
 }
 
 pub(super) fn lhs_needs_parentheses(op: BinaryOp, lhs: &Expr) -> bool {
@@ -386,6 +388,6 @@ pub(super) fn prec(e: &Expr) -> Prec {
         // No postfix form may follow them (§6.3), so before one they are
         // in parentheses, as a prefix operator is.
         ExprKind::Break | ExprKind::Continue | ExprKind::Return(None) => Prec::Prefix,
-        ExprKind::Return(Some(_)) => Prec::Reach,
+        ExprKind::Return(Some(_)) | ExprKind::Closure(_) => Prec::Reach,
     }
 }

@@ -14,6 +14,7 @@
 //!   if a { b } else { c }   while a { b }          control flow (§6.1)
 //!   match a { p => b }                             a match (§6.2)
 //!   break   continue   return a                    jumps (§10)
+//!   |x| x * 2                                      a closure (§10)
 //!   for p in a { b }                               a loop (§3.8)
 //!   -a   not a                                     prefix operators
 //! ```
@@ -115,6 +116,10 @@ impl Parser<'_> {
                 self.bump();
                 self.return_expr(token)
             }
+            TokenKind::Punct(Punct::Pipe) => {
+                self.bump();
+                self.closure(token)
+            }
             _ => {
                 let atom = self.atom(token)?;
                 self.postfix(atom)
@@ -137,7 +142,7 @@ impl Parser<'_> {
             | TokenKind::Int(_)
             | TokenKind::Decimal
             | TokenKind::Float
-            | TokenKind::Punct(Punct::LParen | Punct::Minus)
+            | TokenKind::Punct(Punct::LParen | Punct::Minus | Punct::Pipe)
             | TokenKind::Keyword(
                 Keyword::Not
                 | Keyword::If

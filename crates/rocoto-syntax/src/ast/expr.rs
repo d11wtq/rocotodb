@@ -10,6 +10,7 @@
 use rocoto_ir::{Name, Span};
 
 use super::braces::{BraceForm, Entry, Tuple};
+use super::closure::Closure;
 use super::control::{For, If, Match, While};
 use super::pattern::Pattern;
 use super::postfix::{Call, Field, Index, MethodCall};
@@ -88,6 +89,8 @@ pub enum ExprKind {
     Continue,
     /// `return`, with the value to return, if one is written (§10).
     Return(Option<Box<Expr>>),
+    /// `|p, q: T| e` (§10).
+    Closure(Closure),
     /// `x is p`: whether `x` matches the pattern `p` (§6.2).
     Is {
         /// What is tested.
@@ -199,8 +202,9 @@ pub enum BinaryOp {
 /// level 12, come with those forms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Prec {
-    /// Level 13: `return`, and later closures, `commit` and `rollback`,
-    /// prefix forms whose operand reaches as far to the right as it can.
+    /// Level 13: `return` and closures, and later `commit` and
+    /// `rollback`, prefix forms whose operand reaches as far to the right
+    /// as it can.
     Reach,
     /// `or`.
     Or,
@@ -283,6 +287,8 @@ impl Expr {
             ExprKind::Match(m) => m.exprs().collect(),
             // A pattern is no expression: it is compared whole, below.
             ExprKind::Is { value, .. } => vec![value],
+            // The parameters are patterns and types, compared whole.
+            ExprKind::Closure(c) => vec![&c.body],
         }
     }
 
@@ -344,6 +350,16 @@ impl Expr {
             (ExprKind::Field(a), ExprKind::Field(b)) => a.field.name == b.field.name,
             (ExprKind::Is { pattern: a, .. }, ExprKind::Is { pattern: b, .. }) => a.same_tree(b),
             (ExprKind::For(a), ExprKind::For(b)) => a.pattern.same_tree(&b.pattern),
+            (ExprKind::Closure(a), ExprKind::Closure(b)) => {
+                a.params.len() == b.params.len()
+                    && a.params.iter().zip(&b.params).all(|(x, y)| {
+                        x.pattern.same_tree(&y.pattern)
+                            && match (&x.ty, &y.ty) {
+                                (Some(s), Some(t)) => s.same_tree(t),
+                                (s, t) => s.is_none() && t.is_none(),
+                            }
+                    })
+            }
             // The same patterns, and guards in the same arms: the guards
             // and bodies are the children, compared below. Every arm has
             // a child, so with the guards the same, a match with more
@@ -559,6 +575,8 @@ mod tests {
         assert_eq!(Prec::Prefix.tighter(), Prec::Postfix);
         assert_eq!(Prec::Postfix.tighter(), Prec::Atom);
         assert_eq!(Prec::Atom.tighter(), Prec::Atom);
+        // Level 13, the loosest, has no operators, only prefix forms.
+        assert_eq!(Prec::Reach.tighter(), Prec::Or);
     }
 
     #[test]

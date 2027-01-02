@@ -72,6 +72,18 @@ pub(crate) fn sexp(e: &Expr) -> String {
         ExprKind::Continue => "continue".into(),
         ExprKind::Return(None) => "(return)".into(),
         ExprKind::Return(Some(v)) => format!("(return {})", sexp(v)),
+        // `(|| (x: i32) {} body)`: each parameter, with its type if it
+        // has one.
+        ExprKind::Closure(c) => {
+            let mut out = "(||".to_owned();
+            for param in &c.params {
+                out += &match &param.ty {
+                    Some(t) => format!(" ({}: {})", pattern(&param.pattern), ty(t)),
+                    None => format!(" {}", pattern(&param.pattern)),
+                };
+            }
+            format!("{out} {})", sexp(&c.body))
+        }
         ExprKind::For(f) => format!(
             "(for {} {} {})",
             pattern(&f.pattern),

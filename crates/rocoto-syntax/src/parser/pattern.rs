@@ -80,7 +80,7 @@ impl Parser<'_> {
     /// One alternative: a pattern with no `|` outside parentheses. Every
     /// way a pattern nests passes through here, so the stack is checked
     /// here.
-    fn alt(&mut self) -> Result<ParsedPattern, ParseError> {
+    pub(super) fn alt(&mut self) -> Result<ParsedPattern, ParseError> {
         stack::guard(|| self.alt_body())
     }
 
