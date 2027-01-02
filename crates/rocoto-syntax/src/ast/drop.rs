@@ -8,7 +8,7 @@
 //! level. [`MAX_DEPTH`] bounds how deep that goes, but not how much
 //! stack each level takes, which depends on the build. So dropping
 //! follows the rule every other walk of a tree follows (see
-//! [`crate::stack`]): each level goes through [`stack::guard`].
+//! `rocoto_ir::stack`): each level goes through [`stack::guard`].
 //!
 //! Every way a tree nests passes through an [`Expr`], a [`Type`] or a
 //! [`Pattern`], so those three are enough. Each one's `drop` moves its
@@ -34,7 +34,7 @@
 use std::mem;
 
 use super::{Expr, ExprKind, Heading, Pattern, PatternKind, Type, TypeKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 impl Expr {
     /// What it is, taken out of it, since a type with `drop` can't be

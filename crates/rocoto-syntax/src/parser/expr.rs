@@ -34,7 +34,7 @@ use super::error::{ParseError, ParseErrorKind};
 use super::operand::Parsed;
 use crate::ast::{Assoc, BinaryOp, Expr, ExprKind, Prec};
 use crate::lexer::{Keyword, Punct, TokenKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 impl Parser<'_> {
     /// An expression, as far as it goes.

@@ -3,8 +3,9 @@
 
 //! Enough stack for any tree the language allows.
 //!
-//! [`MAX_DEPTH`] bounds how deep a tree may be, and so how deeply any
-//! pass recurses on it. That bound is the language's rule, the same in
+//! The parser bounds how deep a tree may be (`MAX_DEPTH`, §6.3), and so
+//! how deeply any pass recurses on it, and the IR bounds its own trees
+//! the same way. That bound is the language's rule, the same in
 //! every build. How much stack each level takes is not: it depends on
 //! the build (a debug build's frames are several times a release
 //! build's), and it grows as the grammar does. Measured in a debug build,
@@ -18,14 +19,13 @@
 //! then never overflows, on any thread and in any build, and one past it
 //! is `syntax.too_deep`, never a crash.
 //!
-//! The rule for code that walks a tree: every function that recurses on
-//! it goes through [`guard`], once per level. Here that is the parser's
-//! `climb` and `block`, the printer's `write` and [`Expr::same_tree`].
-//! Dropping a tree recurses too, and [`ast::drop`] guards it the same
-//! way.
-//!
-//! [`Expr::same_tree`]: crate::ast::Expr::same_tree
-//! [`ast::drop`]: crate::ast::drop
+//! The rule for code that walks a tree, in any crate: every function that
+//! recurses on it goes through [`guard`], once per level. In
+//! `rocoto-syntax` that is the parser's `climb` and `block`, the
+//! printer's `write` and `Expr::same_tree`, and in `rocoto-check` the
+//! resolving of types. Dropping a tree recurses too, and `ast::drop`
+//! guards it the same way. It lives here, in the crate every other one
+//! depends on, so that the IR's own trees can use it too.
 //!
 //! ```text
 //!   thread stack            heap
@@ -36,8 +36,6 @@
 //!   │ red zone  │  under RED_ZONE left: switch
 //!   └───────────┘
 //! ```
-//!
-//! [`MAX_DEPTH`]: crate::parser::MAX_DEPTH
 
 /// How much stack must be left to go on without switching: more than any
 /// one level of recursion takes, in any build.

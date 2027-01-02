@@ -149,7 +149,7 @@ impl Pattern {
     /// }
     /// ```
     pub fn same_tree(&self, other: &Pattern) -> bool {
-        crate::stack::guard(|| self.same_node(other))
+        rocoto_ir::stack::guard(|| self.same_node(other))
     }
 
     /// The body of [`Pattern::same_tree`], for one node and what is under

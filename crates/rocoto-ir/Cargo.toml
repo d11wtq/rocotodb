@@ -13,6 +13,7 @@ publish.workspace = true
 
 [dependencies]
 ethnum.workspace = true
+stacker.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

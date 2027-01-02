@@ -28,7 +28,7 @@ use super::first::begins_with;
 use super::name::{name, quoted};
 use super::{clause, control, jump, pattern, stmt, string};
 use crate::ast::{Assoc, BinaryOp, Entry, Expr, ExprKind, Path, Prec, UnaryOp};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// `e` as text.
 ///

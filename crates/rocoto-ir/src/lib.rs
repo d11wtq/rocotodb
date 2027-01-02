@@ -21,7 +21,8 @@
 //! So far it holds [`Span`], [`Name`], the built-in scalar types, the
 //! tuple and relation types built from headings, arrays, options and
 //! declared types with their definitions ([`types`]), and values of the
-//! scalars, tuples and relations ([`values`]). The IR itself comes next;
+//! scalars, tuples and relations ([`values`]), and the guard that every
+//! walk of a tree goes through ([`stack`]). The IR itself comes next;
 //! `ARCHITECTURE.md` describes the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the
@@ -31,6 +32,7 @@ pub mod qualified;
 pub mod relvar;
 pub mod size;
 pub mod span;
+pub mod stack;
 pub mod types;
 pub mod values;
 

@@ -36,7 +36,7 @@ use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
 use crate::ast::{Assign, Block, ExprKind, Prec, Script, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// A statement, how deep its deepest expression is, and whether it is an
 /// expression that begins with a block and ends at its `}`, so needs no

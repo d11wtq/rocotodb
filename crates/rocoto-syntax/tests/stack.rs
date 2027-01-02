@@ -3,7 +3,7 @@
 
 //! The deepest trees the language allows parse, print and drop on any
 //! thread, however small its stack: the stack grows when it runs low
-//! (`rocoto_syntax::stack`). A failure here is a crash, not a panic, so
+//! (`rocoto_ir::stack`). A failure here is a crash, not a panic, so
 //! these run in a thread of their own, with a small stack.
 
 use rocoto_syntax::parser::MAX_DEPTH;
