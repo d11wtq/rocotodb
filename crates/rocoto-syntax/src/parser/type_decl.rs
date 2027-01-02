@@ -140,6 +140,14 @@ impl Parser<'_> {
                 self.bump();
                 let (fields, depth, close) = self.list(Punct::RBrace, |p| {
                     let name = p.ident()?;
+                    // A name is never empty, so this is one of digits only.
+                    if name.name.as_str().bytes().all(|b| b.is_ascii_digit()) {
+                        let kind = ParseErrorKind::DigitFieldName;
+                        return Err(ParseError {
+                            kind,
+                            span: name.span,
+                        });
+                    }
                     p.expect(Punct::Colon)?;
                     let (field, depth) = p.variant_field()?;
                     Ok((NamedField { name, field }, depth))

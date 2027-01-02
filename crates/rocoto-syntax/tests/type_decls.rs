@@ -292,6 +292,12 @@ fn an_enum_is_its_variants() {
             "type enum = enum { enum(enum) }",
             "(type enum (enum (enum() enum)))",
         ),
+        // Digits and more are a name like any other.
+        (
+            "type t = enum { a { `0x`: i32, x0: i32 } }",
+            "(type t (enum (a{} 0x: i32, x0: i32)))",
+        ),
+        ("type t = tuple { e: enum }", "(type t (tuple e: enum))"),
         (
             "type t = enum { a } where self != t::a",
             "(type t (enum a) (where (!= self t::a)))",
@@ -323,13 +329,45 @@ fn what_an_enum_is_missing_is_said_where_it_is_missing() {
             "syntax.unexpected_token",
             "where",
         ),
-        ("let x: enum { a } = 1", "syntax.unexpected_token", "{"),
+        // An enum is declared, and named where it is used.
+        ("let x: enum { a } = 1", "syntax.unexpected_token", "enum"),
+        ("type t = enum { a } []", "syntax.unexpected_token", "["),
+        (
+            "type t = tuple { e: enum { a } }",
+            "syntax.unexpected_token",
+            "enum",
+        ),
+        (
+            "type t = option<enum { a }>",
+            "syntax.unexpected_token",
+            "enum",
+        ),
+        // A named field is not named by digits, which is a positional one.
+        (
+            "type t = enum { a { `0`: i32 } }",
+            "syntax.unexpected_token",
+            "`0`",
+        ),
+        (
+            "type t = enum { a { x: i32, `12`: i32 } }",
+            "syntax.unexpected_token",
+            "`12`",
+        ),
     ] {
         assert_eq!(refused_script(source), (code, at.into()), "{source}");
     }
     for (source, message) in [
         ("type t = enum { a() }", "expected a type"),
         ("type t = enum { a {} }", "expected a name"),
+        (
+            "let x: enum { a } = 1",
+            "an enum is declared as a type, as in `type t = enum { a, b }`, \
+             and named where it is used",
+        ),
+        (
+            "type t = enum { a { `0`: i32 } }",
+            "a field named by digits is a positional one: write `v(T)`, not `` v { `0`: T } ``",
+        ),
     ] {
         assert_eq!(
             parse_script(source).unwrap_err().to_string(),
