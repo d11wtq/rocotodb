@@ -205,7 +205,14 @@ fn what_is_refused_says_why_where() {
             "app::P",
             "a constant as a type argument can't be checked yet",
         ),
-        // A name that is a type is no constant.
+        // A name that is a type is no constant, and nor is one with
+        // arguments, known or not.
+        (
+            "decimal<12, Missing<i32>>",
+            "type.arguments",
+            "decimal<12, Missing<i32>>",
+            "`decimal` takes a precision and a scale, as in `decimal<12, 2>`",
+        ),
         (
             "decimal<12, qty>",
             "type.arguments",
