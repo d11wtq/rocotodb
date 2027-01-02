@@ -12,9 +12,10 @@ use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Arrow, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
     ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Group, Heading,
-    HeadingEntry, Ident, If, Index, Key, Let, Match, MethodCall, Number, NumberKind, Order, Path,
-    Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart,
-    Tuple, Type, TypeArg, TypeDecl, TypeKind, TypeParam, UnaryOp, While,
+    HeadingEntry, Ident, If, Index, Key, Let, Match, MethodCall, NamedField, Number, NumberKind,
+    Order, Path, Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind,
+    Str, StrPart, Tuple, Type, TypeArg, TypeBody, TypeDecl, TypeKind, TypeParam, UnaryOp, Variant,
+    VariantField, VariantFields, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -604,7 +605,7 @@ fn name() -> impl Strategy<Value = Name> + Clone {
             &[
                 "order", "by", "desc", "asc", "offset", "limit", "group", "ungroup", "rename",
                 "traverse", "virtual", "key", "foreign", "in", "type", "derives", "default",
-                "shape", "stored"
+                "shape", "stored", "enum"
             ][..]
         )
         .prop_map(str::to_owned),
@@ -1014,6 +1015,33 @@ fn declared() -> impl Strategy<Value = Path> {
     prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments })
 }
 
+/// A base type, or an enum's variants (§3.2), with `where`s from `e`.
+fn type_body(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = TypeBody> {
+    let field =
+        (ty(), prop::option::of(e)).prop_map(|(ty, restriction)| VariantField { ty, restriction });
+    let fields = prop_oneof![
+        Just(VariantFields::Unit),
+        prop::collection::vec(field.clone(), 1..3).prop_map(VariantFields::Positional),
+        prop::collection::vec((name(), field), 1..3).prop_map(|fields| VariantFields::Named(
+            fields
+                .into_iter()
+                .map(|(n, field)| NamedField {
+                    name: ident(n),
+                    field
+                })
+                .collect()
+        )),
+    ];
+    let variant = (name(), fields).prop_map(|(n, fields)| Variant {
+        name: ident(n),
+        fields,
+    });
+    prop_oneof![
+        ty().prop_map(TypeBody::Type),
+        prop::collection::vec(variant, 0..3).prop_map(TypeBody::Enum),
+    ]
+}
+
 /// A type parameter, with any bounds (§3.5).
 fn type_param() -> impl Strategy<Value = TypeParam> {
     (name(), prop::collection::vec(declared(), 0..3)).prop_map(|(n, bounds)| TypeParam {
@@ -1092,7 +1120,11 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
             }
         )),
         (
-            (declared(), prop::collection::vec(type_param(), 0..3), ty()),
+            (
+                declared(),
+                prop::collection::vec(type_param(), 0..3),
+                type_body(e.clone())
+            ),
             (
                 prop::option::of(e.clone()),
                 prop::collection::vec(declared(), 0..3),
