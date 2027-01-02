@@ -102,7 +102,7 @@ fn what_is_refused_says_why_where() {
             "type.not_yet",
             "self >= 0",
         ),
-        ("let x = 1", "type.not_yet", "let x = 1"),
+        ("const X = 1", "type.not_yet", "const X = 1"),
     ] {
         let (_, errors) = check(source);
         assert_eq!(errors.last(), Some(&(code, at.to_owned())), "{source}");

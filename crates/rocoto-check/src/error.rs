@@ -4,7 +4,7 @@
 //! What the checker refuses, with a code and the span it is about.
 //!
 //! Every error has a code (§14.3): `name.*` for a name that means
-//! nothing, `type.*` for a type that is wrong. The code is the contract,
+//! nothing, `type.*` for a type that is wrong, `key.*` for a key. The code is the contract,
 //! and the message, for people, can change. Each error points at the
 //! text it is about, as the parser's do.
 //!
@@ -17,6 +17,7 @@
 use std::fmt;
 
 use rocoto_ir::Span;
+use rocoto_ir::relvar::RelvarDefErrorKind;
 use rocoto_ir::types::{DecimalTypeError, HeadingError, TimePrecisionError};
 
 /// Something the checker refuses, and where.
@@ -66,6 +67,46 @@ pub enum CheckErrorKind {
         /// The type's name.
         name: String,
     },
+    /// No relvar has this name.
+    UnknownRelvar {
+        /// The name, as written.
+        name: String,
+    },
+    /// A relvar is declared twice.
+    DuplicateRelvar {
+        /// Its name.
+        name: String,
+    },
+    /// A key that can't be one (§9).
+    Key(RelvarDefErrorKind),
+    /// A relvar with no key declared, whose whole heading, the default
+    /// key, holds a relation.
+    NeedsKey {
+        /// An attribute that holds one.
+        name: rocoto_ir::Name,
+    },
+    /// A name in a namespace, as `app::s`, on an object that isn't stored.
+    NotStored,
+    /// Keys on a variable that isn't a relation.
+    KeysNotRelation,
+    /// A foreign key whose attributes are not a key of its target.
+    ForeignNotKey {
+        /// The attributes.
+        key: String,
+        /// The target.
+        target: String,
+    },
+    /// A foreign key attribute whose type differs in the target.
+    ForeignType {
+        /// The attribute.
+        name: rocoto_ir::Name,
+        /// Its type here.
+        here: String,
+        /// Its type in the target.
+        there: String,
+        /// The target.
+        target: String,
+    },
     /// Shortcut: something the language has, but the checker doesn't
     /// yet, as a function type or a shape spread. It says what.
     NotYet(&'static str),
@@ -97,6 +138,21 @@ impl CheckError {
             }
             CheckErrorKind::Heading(HeadingError::TooDeep { .. }) => "type.too_deep",
             CheckErrorKind::Heading(HeadingError::TooLarge { .. }) => "type.too_large",
+            CheckErrorKind::UnknownRelvar { .. } => "name.unknown",
+            CheckErrorKind::DuplicateRelvar { .. } => "name.duplicate",
+            CheckErrorKind::Key(k) => match k {
+                RelvarDefErrorKind::UnknownAttribute { .. } => "key.unknown_attribute",
+                RelvarDefErrorKind::DuplicateAttribute { .. } => "key.duplicate_attribute",
+                RelvarDefErrorKind::RelationInKey { .. } => "key.relation",
+                RelvarDefErrorKind::DuplicateKey => "key.duplicate",
+                RelvarDefErrorKind::Reducible { .. } => "key.reducible",
+                RelvarDefErrorKind::TooMany => "key.too_many",
+            },
+            CheckErrorKind::NeedsKey { .. } => "key.needed",
+            CheckErrorKind::KeysNotRelation => "key.not_relation",
+            CheckErrorKind::NotStored => "name.not_stored",
+            CheckErrorKind::ForeignNotKey { .. } => "key.foreign_not_key",
+            CheckErrorKind::ForeignType { .. } => "key.foreign_type",
             CheckErrorKind::NotYet(_) => "type.not_yet",
         }
     }
@@ -121,6 +177,30 @@ impl fmt::Display for CheckError {
             CheckErrorKind::Decimal(e) => e.fmt(f),
             CheckErrorKind::TimePrecision(e) => e.fmt(f),
             CheckErrorKind::Heading(e) => e.fmt(f),
+            CheckErrorKind::UnknownRelvar { name } => write!(f, "no relvar is named `{name}`"),
+            CheckErrorKind::DuplicateRelvar { name } => {
+                write!(f, "a relvar named `{name}` is already declared")
+            }
+            CheckErrorKind::Key(k) => k.fmt(f),
+            CheckErrorKind::NeedsKey { name } => write!(
+                f,
+                "`{name}` holds a relation, so the whole heading can't be the key; \
+                 declare one, as in `key {{ id }}`"
+            ),
+            CheckErrorKind::KeysNotRelation => f.write_str("only a relation has keys"),
+            CheckErrorKind::NotStored => f.write_str(
+                "only a stored object is in a namespace; write `stored` before it, \
+                 or a name without `::`",
+            ),
+            CheckErrorKind::ForeignNotKey { key, target } => {
+                write!(f, "`{key}` is not a key of `{target}`")
+            }
+            CheckErrorKind::ForeignType {
+                name,
+                here,
+                there,
+                target,
+            } => write!(f, "`{name}` is `{here}` here, but `{there}` in `{target}`"),
             CheckErrorKind::NotYet(what) => write!(f, "{what} can't be checked yet"),
         }
     }

@@ -58,6 +58,7 @@ pub fn check_type_decl(
         // A parsed path always has a name in it.
         return Err(at(decl.name_span)(CheckErrorKind::NotYet("an empty name")));
     };
+    crate::relvar::not_stored_in_namespace(decl.stored, &decl.name, decl.name_span)?;
     if catalog.ty(&name).is_some() {
         let kind = CheckErrorKind::DuplicateType {
             name: name.to_string(),
