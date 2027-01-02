@@ -13,6 +13,7 @@
 //!   syntax.chained_operator     `a < b < c`, `1..2..3`: these do not chain (§6.3)
 //!   syntax.too_deep             nested past MAX_DEPTH (§6.3)
 //!   syntax.invalid_assignment   `t.a := 1`: only a name or path (§10)
+//!   syntax.not_at_top_level     `{ stored let x = 1; }`: only in a script (§9)
 //!   syntax.pattern_interpolation  `"#{a}"` in a pattern, whose value must be known (§6.2)
 //! ```
 //!
@@ -80,6 +81,10 @@ pub enum ParseErrorKind {
     TooDeep,
     /// `:=` after something that is no name or path, as in `t.a := 1`.
     InvalidAssignment,
+    /// A statement that changes the catalog, such as a `stored`
+    /// declaration, in a block or a body rather than at the top level of
+    /// a script (§9). It holds the word that begins the statement.
+    NotAtTopLevel(&'static str),
     /// `#{…}` in a pattern's string, whose value must be known (§6.2).
     PatternInterpolation,
     /// A `{` where a head needs an operand, as in `if { a } = b { … }`.
@@ -158,6 +163,7 @@ impl ParseError {
             ParseErrorKind::Chained { .. } | ParseErrorKind::ChainedIs => "syntax.chained_operator",
             ParseErrorKind::TooDeep => "syntax.too_deep",
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
+            ParseErrorKind::NotAtTopLevel(_) => "syntax.not_at_top_level",
             ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
         }
     }
@@ -232,6 +238,11 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
             }
+            ParseErrorKind::NotAtTopLevel(word) => write!(
+                f,
+                "a `{word}` statement goes only at the top level of a script, \
+                 not in a block or a body"
+            ),
             ParseErrorKind::PatternInterpolation => f.write_str(
                 "a string in a pattern cannot interpolate, since its value must be known",
             ),

@@ -24,7 +24,9 @@ use super::expr::{operand_of, path, write};
 use super::first::leading;
 use super::name::name;
 use super::{scoped, ty};
-use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind};
+use rocoto_ir::Name;
+
+use crate::ast::{Block, Expr, ExprKind, Script, Stmt, StmtKind, Type};
 
 /// `script` as text, a statement to a line.
 ///
@@ -87,16 +89,22 @@ fn write_block(out: &mut impl Write, b: &Block, tuple_if_bare: bool) -> fmt::Res
 /// Writes the statement `s`, without its `;`.
 fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
     match &s.kind {
-        StmtKind::Let(l) => {
-            out.write_str("let ")?;
-            name(out, &l.name.name)?;
-            if let Some(t) = &l.ty {
-                out.write_str(": ")?;
-                ty::write(out, t)?;
-            }
-            out.write_str(" = ")?;
-            write(out, &l.value)
-        }
+        StmtKind::Let(l) => declaration(
+            out,
+            l.stored,
+            "let ",
+            &l.name.name,
+            l.ty.as_ref(),
+            l.value.as_ref(),
+        ),
+        StmtKind::Const(c) => declaration(
+            out,
+            c.stored,
+            "const ",
+            &c.name.name,
+            c.ty.as_ref(),
+            Some(&c.value),
+        ),
         StmtKind::Assign(assigns) => {
             for (i, a) in assigns.iter().enumerate() {
                 if i > 0 {
@@ -109,6 +117,44 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
             Ok(())
         }
         StmtKind::Expr(e) => statement_expr(out, e),
+    }
+}
+
+/// Writes `stored let x: T = value`, or with `const`, with no `= value`
+/// if there is none.
+///
+/// ```
+/// use rocoto_syntax::{parse_script, print};
+///
+/// let s = parse_script("stored const MAX:i32=100;let n=MAX;stored let ids:sequence<i64>").unwrap();
+/// assert_eq!(
+///     print::script(&s),
+///     "stored const MAX: i32 = 100;\nlet n = MAX;\nstored let ids: sequence<i64>;\n"
+/// );
+/// ```
+fn declaration(
+    out: &mut impl Write,
+    stored: bool,
+    word: &str,
+    x: &Name,
+    t: Option<&Type>,
+    value: Option<&Expr>,
+) -> fmt::Result {
+    if stored {
+        out.write_str("stored ")?;
+    }
+    out.write_str(word)?;
+    name(out, x)?;
+    if let Some(t) = t {
+        out.write_str(": ")?;
+        ty::write(out, t)?;
+    }
+    match value {
+        Some(value) => {
+            out.write_str(" = ")?;
+            write(out, value)
+        }
+        None => Ok(()),
     }
 }
 

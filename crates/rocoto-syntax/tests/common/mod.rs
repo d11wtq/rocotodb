@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Pattern, PatternKind, Stmt,
-    StmtKind, StrPart, Type, TypeArg, TypeKind,
+    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Pattern, PatternKind,
+    Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -189,16 +189,32 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
     }
 }
 
+/// `(let x v)`, `(const X: T v)`, `(stored let x v)` or `(let x: T)`.
+fn declaration(
+    stored: bool,
+    word: &str,
+    name: &Ident,
+    t: Option<&Type>,
+    value: Option<&Expr>,
+) -> String {
+    let stored = if stored { "stored " } else { "" };
+    let mut out = format!("({stored}{word} {}", name.name.as_str());
+    if let Some(t) = t {
+        out += &format!(": {}", ty(t));
+    }
+    if let Some(v) = value {
+        out += &format!(" {}", sexp(v));
+    }
+    out + ")"
+}
+
 /// A statement as an S-expression: `(let x v)`, `(:= a v b w)`, or
 /// `(; e)` for an expression.
 pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
-        StmtKind::Let(l) => {
-            let name = l.name.name.as_str();
-            match &l.ty {
-                Some(t) => format!("(let {name}: {} {})", ty(t), sexp(&l.value)),
-                None => format!("(let {name} {})", sexp(&l.value)),
-            }
+        StmtKind::Let(l) => declaration(l.stored, "let", &l.name, l.ty.as_ref(), l.value.as_ref()),
+        StmtKind::Const(c) => {
+            declaration(c.stored, "const", &c.name, c.ty.as_ref(), Some(&c.value))
         }
         StmtKind::Assign(assigns) => {
             let mut out = "(:=".to_owned();

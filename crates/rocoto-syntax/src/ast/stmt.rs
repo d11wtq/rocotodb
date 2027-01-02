@@ -6,6 +6,8 @@
 //! ```text
 //!   let total = 0;                    Let { total, 0 }
 //!   let n: i64 = 0;                   Let { n, i64, 0 }
+//!   stored let ids: sequence<i64>;    Let { stored, ids, sequence<i64> }
+//!   stored const MAX: i32 = 100;      Const { stored, MAX, i32, 100 }
 //!   total := total + 1;               Assign [total := total + 1]
 //!   a := b, b := a;                   Assign [a := b, b := a]
 //!   f(x);                             Expr
@@ -35,6 +37,8 @@ pub struct Stmt {
 pub enum StmtKind {
     /// `let name = value`.
     Let(Let),
+    /// `const NAME = value`, which nothing can assign to (§9).
+    Const(Const),
     /// `a := x`, or `a := x, b := y`: every value is found first, then
     /// all are assigned (§8).
     Assign(Vec<Assign>),
@@ -45,9 +49,26 @@ pub enum StmtKind {
 /// `let name = value`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Let {
+    /// Whether it was written `stored`: in the catalog, and durable (§9).
+    pub stored: bool,
     /// The name declared.
     pub name: Ident,
     /// Its type, if written: `let n: i32 = 0`.
+    pub ty: Option<Type>,
+    /// Its value, if written. Only a `let` with a type can leave it out,
+    /// as a relvar that starts empty or a sequence does (§9).
+    pub value: Option<Expr>,
+}
+
+/// `const NAME = value`: a value fixed when it is declared (§9).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Const {
+    /// Whether it was written `stored`: in the catalog, where `alter`
+    /// changes it (§9.1).
+    pub stored: bool,
+    /// The name declared.
+    pub name: Ident,
+    /// Its type, if written: `const MAX: i32 = 100`.
     pub ty: Option<Type>,
     /// Its value.
     pub value: Expr,
@@ -87,14 +108,16 @@ impl Stmt {
     /// The expressions directly in this statement, in order.
     pub fn exprs(&self) -> Vec<&Expr> {
         match &self.kind {
-            StmtKind::Let(l) => vec![&l.value],
+            StmtKind::Let(l) => l.value.iter().collect(),
+            StmtKind::Const(c) => vec![&c.value],
             StmtKind::Assign(assigns) => assigns.iter().map(|a| &a.value).collect(),
             StmtKind::Expr(e) => vec![e],
         }
     }
 
     /// Whether `self` and `other` are the same, but for their expressions
-    /// and where each was written.
+    /// and where each was written. A `let` with a value is not the same
+    /// as one without.
     ///
     /// ```
     /// use rocoto_syntax::parse_script;
@@ -111,16 +134,20 @@ impl Stmt {
     /// assert!(typed("let a: i32 = 1").same_shape(&typed("let a: (i32) = 2")));
     /// assert!(!typed("let a: i32 = 1").same_shape(&typed("let a: i64 = 1")));
     /// assert!(!typed("let a: i32 = 1").same_shape(&s[0]) && !s[0].same_shape(&typed("let a: i32 = 1")));
+    /// // `stored`, or `const` for `let`.
+    /// assert!(!typed("stored let a = 1").same_shape(&s[0]) && !s[0].same_shape(&typed("stored let a = 1")));
+    /// assert!(!typed("const a = 1").same_shape(&s[0]) && !s[0].same_shape(&typed("const a = 1")));
     /// ```
     pub fn same_shape(&self, other: &Stmt) -> bool {
         match (&self.kind, &other.kind) {
             (StmtKind::Let(a), StmtKind::Let(b)) => {
-                a.name.name == b.name.name
-                    && match (&a.ty, &b.ty) {
-                        (Some(s), Some(t)) => s.same_tree(t),
-                        (None, None) => true,
-                        _ => false,
-                    }
+                a.stored == b.stored
+                    && a.name.name == b.name.name
+                    && same_type(&a.ty, &b.ty)
+                    && a.value.is_some() == b.value.is_some()
+            }
+            (StmtKind::Const(a), StmtKind::Const(b)) => {
+                a.stored == b.stored && a.name.name == b.name.name && same_type(&a.ty, &b.ty)
             }
             (StmtKind::Assign(a), StmtKind::Assign(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target)
@@ -128,5 +155,14 @@ impl Stmt {
             (StmtKind::Expr(_), StmtKind::Expr(_)) => true,
             _ => false,
         }
+    }
+}
+
+/// Whether two declarations' types, if written, are the same.
+fn same_type(a: &Option<Type>, b: &Option<Type>) -> bool {
+    match (a, b) {
+        (Some(s), Some(t)) => s.same_tree(t),
+        (None, None) => true,
+        _ => false,
     }
 }
