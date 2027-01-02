@@ -165,7 +165,7 @@ impl Parser<'_> {
 
     /// A name, or a path of names such as `app::users` (§12.1), which
     /// must be next, and where it was written.
-    fn declared_name(&mut self) -> Result<(Path, Span), ParseError> {
+    pub(super) fn declared_name(&mut self) -> Result<(Path, Span), ParseError> {
         match self.peek(0)? {
             Some(t) if matches!(t.kind, TokenKind::Ident | TokenKind::QuotedName) => {
                 self.name_path(t)

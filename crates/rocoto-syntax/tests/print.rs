@@ -14,7 +14,7 @@ use rocoto_syntax::ast::{
     ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Group, Heading,
     HeadingEntry, Ident, If, Index, Key, Let, Match, MethodCall, Number, NumberKind, Order, Path,
     Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart,
-    Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
+    Tuple, Type, TypeArg, TypeDecl, TypeKind, TypeParam, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -579,7 +579,7 @@ fn name() -> impl Strategy<Value = Name> + Clone {
         prop::sample::select(
             &[
                 "order", "by", "desc", "asc", "offset", "limit", "group", "ungroup", "virtual",
-                "key", "foreign", "in"
+                "key", "foreign", "in", "type", "derives", "default", "shape", "stored"
             ][..]
         )
         .prop_map(str::to_owned),
@@ -963,6 +963,7 @@ fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stm
         match &mut s.kind {
             StmtKind::Let(l) => l.stored = stored,
             StmtKind::Const(c) => c.stored = stored,
+            StmtKind::Type(t) => t.stored = stored,
             _ => {}
         }
         s
@@ -972,6 +973,14 @@ fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stm
 /// A declared name: a name, or a path in a namespace (§12.1).
 fn declared() -> impl Strategy<Value = Path> {
     prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments })
+}
+
+/// A type parameter, with any bounds (§3.5).
+fn type_param() -> impl Strategy<Value = TypeParam> {
+    (name(), prop::collection::vec(declared(), 0..3)).prop_map(|(n, bounds)| TypeParam {
+        name: ident(n),
+        bounds,
+    })
 }
 
 /// A key, or a foreign key (§9).
@@ -1030,6 +1039,26 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
                 value
             }
         )),
+        (
+            (declared(), prop::collection::vec(type_param(), 0..3), ty()),
+            (
+                prop::option::of(e.clone()),
+                prop::collection::vec(declared(), 0..3),
+                prop::option::of(e.clone())
+            ),
+        )
+            .prop_map(|((name, params, base), (restriction, derives, default))| {
+                StmtKind::Type(TypeDecl {
+                    stored: false,
+                    name,
+                    name_span: Span::empty(0),
+                    params,
+                    base,
+                    restriction,
+                    derives,
+                    default,
+                })
+            }),
         prop::collection::vec(assign, 1..3).prop_map(StmtKind::Assign),
         e.prop_map(StmtKind::Expr),
     ]

@@ -254,6 +254,37 @@ pub(crate) fn stmt(s: &Stmt) -> String {
         StmtKind::Const(c) => {
             declaration(c.stored, "const", &c.name, c.ty.as_ref(), Some(&c.value))
         }
+        // `(type pair<T: ordered> base (where e) (derives p) (default d))`.
+        StmtKind::Type(t) => {
+            let stored = if t.stored { "stored " } else { "" };
+            let mut out = format!("({stored}type {}", path(&t.name));
+            let params: Vec<_> = t
+                .params
+                .iter()
+                .map(|p| {
+                    let bounds: Vec<_> = p.bounds.iter().map(path).collect();
+                    match bounds.is_empty() {
+                        true => p.name.name.as_str().to_owned(),
+                        false => format!("{}: {}", p.name.name.as_str(), bounds.join(" + ")),
+                    }
+                })
+                .collect();
+            if !params.is_empty() {
+                out += &format!("<{}>", params.join(", "));
+            }
+            out += &format!(" {}", ty(&t.base));
+            if let Some(e) = &t.restriction {
+                out += &format!(" (where {})", sexp(e));
+            }
+            if !t.derives.is_empty() {
+                let derives: Vec<_> = t.derives.iter().map(path).collect();
+                out += &format!(" (derives {})", derives.join(" "));
+            }
+            if let Some(e) = &t.default {
+                out += &format!(" (default {})", sexp(e));
+            }
+            out + ")"
+        }
         StmtKind::Assign(assigns) => {
             let mut out = "(:=".to_owned();
             for a in assigns {

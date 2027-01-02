@@ -23,7 +23,7 @@
 
 use rocoto_ir::Span;
 
-use super::{Expr, Ident, Path, Type};
+use super::{Expr, Ident, Path, Type, TypeDecl};
 
 /// A statement, and where it was written, without its `;`.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +41,8 @@ pub enum StmtKind {
     Let(Let),
     /// `const NAME = value`, which nothing can assign to (§9).
     Const(Const),
+    /// `type name = base`, a user-defined type (§3.2).
+    Type(TypeDecl),
     /// `a := x`, or `a := x, b := y`: every value is found first, then
     /// all are assigned (§8).
     Assign(Vec<Assign>),
@@ -132,6 +134,7 @@ impl Stmt {
         match &self.kind {
             StmtKind::Let(l) => l.value.iter().collect(),
             StmtKind::Const(c) => vec![&c.value],
+            StmtKind::Type(t) => t.exprs(),
             StmtKind::Assign(assigns) => assigns.iter().map(|a| &a.value).collect(),
             StmtKind::Expr(e) => vec![e],
         }
@@ -174,6 +177,7 @@ impl Stmt {
             (StmtKind::Const(a), StmtKind::Const(b)) => {
                 a.stored == b.stored && a.name == b.name && same_type(&a.ty, &b.ty)
             }
+            (StmtKind::Type(a), StmtKind::Type(b)) => a.same_shape(b),
             (StmtKind::Assign(a), StmtKind::Assign(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target)
             }

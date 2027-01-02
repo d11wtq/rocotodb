@@ -81,7 +81,7 @@ impl Parser<'_> {
 
     /// The `>` that closes a type's arguments, if it is next. A `>=` is
     /// split, and its `=` left to read next.
-    fn close_angle(&mut self) -> Result<Option<Span>, ParseError> {
+    pub(super) fn close_angle(&mut self) -> Result<Option<Span>, ParseError> {
         let Some(t) = self.peek(0)? else {
             return Ok(None);
         };

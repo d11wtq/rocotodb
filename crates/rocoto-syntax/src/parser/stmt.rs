@@ -6,13 +6,14 @@
 //! ```text
 //!   let x = e      a declaration, with a type if `: T` follows the name
 //!   const X = e    a constant (§9), read by [`super::decl`] as `let` is
+//!   type t = T     a type (§3.2), read by [`super::type_decl`]
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
 //!
 //! `stored` before a declaration puts it in the catalog (§9). It is a
-//! contextual word (§2), so it is the prefix only before `let` or
-//! `const`, and a name anywhere else. A stored declaration is a
+//! contextual word (§2), so it is the prefix only before `let`, `const`
+//! or `type`, and a name anywhere else. A stored declaration is a
 //! statement only at the top level of a script: anything declared in a
 //! block or a body is local to it, and a stored object outlives them.
 //!
@@ -107,7 +108,8 @@ impl Parser<'_> {
         };
         if self.is_word(first, "stored")
             && let Some(next) = self.peek(1)?
-            && matches!(next.kind, TokenKind::Keyword(Keyword::Let | Keyword::Const))
+            && (matches!(next.kind, TokenKind::Keyword(Keyword::Let | Keyword::Const))
+                || self.is_word(next, "type"))
         {
             if !top {
                 let kind = ParseErrorKind::NotAtTopLevel("stored");
@@ -117,7 +119,13 @@ impl Parser<'_> {
                 });
             }
             self.bump();
+            if self.is_word(next, "type") {
+                return self.type_decl(first, true);
+            }
             return self.declaration(first, next, true);
+        }
+        if self.is_word(first, "type") && self.type_decl_ahead()? {
+            return self.type_decl(first, false);
         }
         if matches!(
             first.kind,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Writing declarations (§9), as [`crate::parser::decl`] reads them.
+//! Writing declarations (§9), as [`crate::parser::decl`] and
+//! [`crate::parser::type_decl`] read them.
 //!
 //! ```text
 //!   tree                                  text
@@ -18,12 +19,13 @@
 
 use std::fmt::{self, Write};
 
-use super::expr::{QuoteFirst, path, word, write};
+use super::clause;
+use super::expr::{QuoteFirst, operand_of, path, word, write};
 use super::first::begins_with;
 use super::jump::{self, Follower};
 use super::name::name;
 use super::ty;
-use crate::ast::{Const, Key, Let};
+use crate::ast::{Const, Key, Let, TypeDecl};
 
 /// Writes `l`.
 ///
@@ -92,6 +94,68 @@ pub fn const_decl(out: &mut impl Write, c: &Const) -> fmt::Result {
     }
     out.write_str(" = ")?;
     write(out, &c.value)
+}
+
+/// Writes `t`.
+///
+/// ```
+/// use rocoto_syntax::{parse_script, print};
+///
+/// let s = parse_script("stored type qty=i32 where self>=0 derives{ordered,numeric,}default qty(0)").unwrap();
+/// assert_eq!(
+///     print::script(&s),
+///     "stored type qty = i32 where self >= 0 derives { ordered, numeric } default qty(0);\n"
+/// );
+/// let s = parse_script("type bag<T:ordered+numeric,S:shape,>=relation{v:T,...S}").unwrap();
+/// assert_eq!(
+///     print::script(&s),
+///     "type bag<T: ordered + numeric, S: shape> = relation { v: T, ...S };\n"
+/// );
+/// ```
+pub fn type_decl(out: &mut impl Write, t: &TypeDecl) -> fmt::Result {
+    if t.stored {
+        out.write_str("stored ")?;
+    }
+    out.write_str("type ")?;
+    path(out, &t.name)?;
+    if !t.params.is_empty() {
+        for (i, p) in t.params.iter().enumerate() {
+            out.write_str(if i == 0 { "<" } else { ", " })?;
+            name(out, &p.name.name)?;
+            for (j, bound) in p.bounds.iter().enumerate() {
+                out.write_str(if j == 0 { ": " } else { " + " })?;
+                path(out, bound)?;
+            }
+        }
+        out.write_char('>')?;
+    }
+    out.write_str(" = ")?;
+    ty::write(out, &t.base)?;
+    if let Some(e) = &t.restriction {
+        out.write_str(" where ")?;
+        // A bare `return` would take `derives` or `default` as its value.
+        let next = Follower {
+            continues: false,
+            begins: !t.derives.is_empty() || t.default.is_some(),
+            limit: false,
+        };
+        match clause::operand_needs_parentheses(e) {
+            true => operand_of(out, e, true)?,
+            false => jump::followed(e, next, || write(out, e))?,
+        }
+    }
+    for (i, p) in t.derives.iter().enumerate() {
+        out.write_str(if i == 0 { " derives { " } else { ", " })?;
+        path(out, p)?;
+    }
+    if !t.derives.is_empty() {
+        out.write_str(" }")?;
+    }
+    if let Some(e) = &t.default {
+        out.write_str(" default ")?;
+        write(out, e)?;
+    }
+    Ok(())
 }
 
 /// Writes ` key { a }` and ` foreign key { a } in r` for each of `keys`.
