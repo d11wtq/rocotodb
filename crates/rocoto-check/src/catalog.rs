@@ -32,6 +32,7 @@
 
 use std::collections::BTreeMap;
 
+use rocoto_ir::relvar::RelvarDef;
 use rocoto_ir::types::TypeDef;
 use rocoto_ir::{Name, QualifiedName};
 
@@ -41,6 +42,7 @@ use crate::types::TypeScope;
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     types: BTreeMap<QualifiedName, Declared>,
+    relvars: BTreeMap<QualifiedName, RelvarDef>,
 }
 
 /// A declared type: its definition, and the depth and size a walk that
@@ -64,6 +66,17 @@ impl Catalog {
     /// The type declared as `name`, if any.
     pub fn ty(&self, name: &QualifiedName) -> Option<&Declared> {
         self.types.get(name)
+    }
+
+    /// The relvar declared as `name`, if any. Types and relvars each
+    /// have their own names, so this can share a type's.
+    pub fn relvar(&self, name: &QualifiedName) -> Option<&RelvarDef> {
+        self.relvars.get(name)
+    }
+
+    /// Adds `def`, under its name, which must be new.
+    pub(crate) fn add_relvar(&mut self, def: RelvarDef) {
+        self.relvars.insert(def.name().clone(), def);
     }
 
     /// Adds `declared`, under its definition's name, which must be new.

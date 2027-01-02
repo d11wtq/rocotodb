@@ -93,7 +93,8 @@ And in `rocoto-check`, types as written resolved to IR types: the
 built-in scalars with their arguments, headings, arrays, options, and
 declared types by name, with each refusal's code and span. And a
 script's type declarations, base types and enums, checked in order into
-an in-memory catalog that bounds what following their names costs.
+an in-memory catalog that bounds what following their names costs;
+and relvar declarations, their keys and foreign keys, into it too.
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -628,8 +629,13 @@ it is.
   `CheckErrorKind::NotYet`, `type.not_yet`): function types, shape
   spreads, type arguments to a declared type, and a constant as a type
   argument. Each is refused with what it is. So are type parameters, a
-  `where`, a `default` and `derives` on a type declaration, and every
-  statement but a type declaration.
+  `where`, a `default` and `derives` on a type declaration; a relvar's
+  initial value (the relvar is still added), a view, and a `let` of `_`,
+  of no type or of a type that isn't a relation; and every statement but
+  a type or relvar declaration.
+- **Stored objects may name ones that aren't** (§9): the catalog doesn't
+  yet record which are stored, so a stored relvar's types and foreign
+  keys aren't checked to be stored.
 - **One in-memory catalog** (`rocoto_check::Catalog`): stored
   declarations and a script's own go in one, and a name is its path as
   written, with no namespaces or `use` (§12.1).
