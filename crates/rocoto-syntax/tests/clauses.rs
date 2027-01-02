@@ -3,7 +3,8 @@
 
 //! The clauses (§6.3, level 12), which apply to everything before them:
 //! so far `r where p` (§7.1), `r order by { k } offset m limit n`
-//! (§7.6), and `r group x by { k }` and `r ungroup x` (§7.4).
+//! (§7.6), `r group x by { k }` and `r ungroup x` (§7.4),
+//! `r rename { a -> b }` (§7.3) and `r traverse { a -> b }` (§7.8).
 
 mod common;
 
@@ -532,4 +533,140 @@ fn a_group_is_the_same_tree_only_with_the_same_names() {
     assert!(u.same_tree(&e("(r) ungroup x")));
     assert!(!u.same_tree(&e("r ungroup y")));
     assert!(!u.same_tree(&e("s ungroup x")));
+}
+
+#[test]
+fn rename_and_traverse_take_arrows_between_names() {
+    for (source, tree) in [
+        ("r rename { old -> new }", "(rename r [old -> new])"),
+        (
+            "r rename { a -> b, c -> d, }",
+            "(rename r [a -> b, c -> d])",
+        ),
+        ("r rename {}", "(rename r [])"),
+        // §2: a quoted name gives a title.
+        (
+            "readings rename { temp -> `Temp (°C)` }",
+            "(rename readings [temp -> Temp (°C)])",
+        ),
+        (
+            "mm traverse { major -> minor }",
+            "(traverse mm major -> minor)",
+        ),
+        (
+            "rename rename { rename -> traverse } traverse { a -> b }",
+            "(traverse (rename rename [rename -> traverse]) a -> b)",
+        ),
+        (
+            "r where p rename { a -> b } order by { b }",
+            "(order (rename (where r p) [a -> b]) [b])",
+        ),
+        (
+            "return r traverse { a -> b }",
+            "(return (traverse r a -> b))",
+        ),
+        // §6.3: each ends in a `}` of its own.
+        ("r rename { a -> b } { b }", "({} (rename r [a -> b]) b)"),
+        (
+            "r traverse { a -> b } { a } where p",
+            "(where ({} (traverse r a -> b) a) p)",
+        ),
+        // §6.1: in a head, the braces are the clause's own.
+        (
+            "for t in r rename { a -> b } { t }",
+            "(for t (rename r [a -> b]) (block t))",
+        ),
+        (
+            "if r traverse { a -> b } { c }",
+            "(if (traverse r a -> b) (block c))",
+        ),
+    ] {
+        assert_eq!(parsed(source), tree, "{source}");
+    }
+}
+
+#[test]
+fn what_rename_and_traverse_are_missing_is_said_where_it_is_missing() {
+    for (source, code, at) in [
+        ("r rename a -> b", "syntax.unexpected_token", "a"),
+        ("r rename { a }", "syntax.unexpected_token", "}"),
+        ("r rename { a b }", "syntax.unexpected_token", "b"),
+        ("r rename { a -> }", "syntax.unexpected_token", "}"),
+        ("r rename { a -> b.c }", "syntax.unexpected_token", "."),
+        ("r rename { a -> b", "syntax.unexpected_end", ""),
+        ("r rename { a => b }", "syntax.unexpected_token", "=>"),
+        // One edge, no more and no fewer.
+        ("r traverse {}", "syntax.unexpected_token", "}"),
+        ("r traverse { a -> b, }", "syntax.unexpected_token", ","),
+        (
+            "r traverse { a -> b, c -> d }",
+            "syntax.unexpected_token",
+            ",",
+        ),
+        ("r traverse", "syntax.unexpected_end", ""),
+        ("r rename { a -> b } + 1", "syntax.unexpected_token", "+"),
+        (
+            "r traverse { a -> b } is x",
+            "syntax.unexpected_token",
+            "is",
+        ),
+    ] {
+        assert_eq!(refused(source), (code, at.into()), "{source}");
+    }
+}
+
+#[test]
+fn a_rename_spans_to_its_brace() {
+    for source in ["a + b rename { x -> y }", "a + b traverse { x -> y }"] {
+        let e = parse_expr(source).unwrap();
+        assert_eq!(e.span, Span::new(0, source.len()), "{source}");
+        let ExprKind::Clause(c) = e.into_kind() else {
+            panic!()
+        };
+        assert_eq!(c.base.span.text(source), Some("a + b"), "{source}");
+    }
+}
+
+#[test]
+fn a_rename_is_a_level_above_its_base() {
+    let n = MAX_DEPTH - 1;
+    let deep = |k: usize| format!("{}a{}", "(".repeat(k), ")".repeat(k));
+    let bound = |form: String| parse_expr(&form).map(|_| ()).map_err(|e| e.kind);
+    for form in ["X rename { a -> b }", "X traverse { a -> b }"] {
+        assert_eq!(bound(form.replace('X', &deep(n - 1))), Ok(()), "{form}");
+        assert_eq!(
+            bound(form.replace('X', &deep(n))),
+            Err(ParseErrorKind::TooDeep),
+            "{form}"
+        );
+    }
+}
+
+#[test]
+fn a_rename_is_the_same_tree_only_with_the_same_arrows() {
+    let e = |s| parse_expr(s).unwrap();
+    let r = e("r rename { a -> b, c -> d }");
+    assert!(r.same_tree(&e("(r) rename { a -> b, c -> d, }")));
+    for other in [
+        "r rename { a -> b }",
+        "r rename { a -> b, c -> e }",
+        "r rename { a -> b, e -> d }",
+        "r rename { c -> d, a -> b }",
+        "s rename { a -> b, c -> d }",
+        "r traverse { a -> b }",
+    ] {
+        assert!(!r.same_tree(&e(other)), "{other}");
+        assert!(!e(other).same_tree(&r), "{other}");
+    }
+    let t = e("r traverse { a -> b }");
+    assert!(t.same_tree(&e("(r) traverse { a -> b }")));
+    for other in [
+        "r traverse { b -> a }",
+        "r traverse { a -> c }",
+        "r traverse { c -> b }",
+        "s traverse { a -> b }",
+        "r rename { a -> b }",
+    ] {
+        assert!(!t.same_tree(&e(other)), "{other}");
+    }
 }

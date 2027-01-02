@@ -26,6 +26,8 @@ fn deepest() -> Vec<String> {
         format!("a{}", " order by { k }".repeat(n)),
         format!("a{}", " group g by { k }".repeat(n)),
         format!("a{}", " ungroup g".repeat(n)),
+        format!("a{}", " rename { a -> b }".repeat(n)),
+        format!("a{}", " traverse { a -> b }".repeat(n)),
         // Each `limit (` is two levels.
         format!(
             "{}a{}",
