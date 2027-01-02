@@ -59,7 +59,8 @@ runs, so a request that fails with one has changed nothing.
 
 Built so far: the Cargo workspace, and in `rocoto-ir`:
 
-- source spans and names;
+- source spans and names, and the qualified names, such as `app::users`,
+  of what the catalog holds;
 - the scalar types of §3.1, with decimal arithmetic's result types and
   the time types' precisions, and a value type for each;
 - array and option types (§3.3, §3.5);

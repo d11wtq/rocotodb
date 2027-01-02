@@ -16,7 +16,7 @@
 //!   ├── Relation(Heading)      relation { sno: str, qty: i32 }
 //!   ├── Array(Element)         i32[]
 //!   ├── Option(Element)        option<str>, written str?
-//!   └── Named(TypeName)        qty, app::weapon: a declared type
+//!   └── Named(QualifiedName)        qty, app::weapon: a declared type
 //! ```
 //!
 //! An attribute can have any type, a relation included, so types nest,
@@ -34,7 +34,8 @@
 
 use std::fmt;
 
-use crate::types::{Element, Heading, ScalarType, TypeName};
+use crate::qualified::QualifiedName;
+use crate::types::{Element, Heading, ScalarType};
 
 /// The type of any value the IR can describe so far.
 ///
@@ -58,7 +59,7 @@ pub enum Type {
     /// `option<T>`, written `T?`: a value, or `none` (§3.5).
     Option(Element),
     /// A declared type, by its name (§3.2).
-    Named(TypeName),
+    Named(QualifiedName),
 }
 
 /// Prints the type as it is written in Rocoto.
@@ -147,7 +148,7 @@ mod tests {
             "i32[]?"
         );
         assert_eq!(Type::Option(e(Type::Option(e(i)))).to_string(), "i32??");
-        let qty = Type::Named(TypeName::new(["app".into(), "qty".into()]).unwrap());
+        let qty = Type::Named(QualifiedName::new(["app".into(), "qty".into()]).unwrap());
         assert_eq!(qty.to_string(), "app::qty");
         assert_eq!((qty.depth(), qty.size()), (0, 2));
         let a = Type::Array(e(qty));

@@ -41,75 +41,15 @@
 //! IR; and type parameters (§3.5).
 
 use std::fmt;
-use std::sync::Arc;
 
 use crate::name::Name;
+use crate::qualified::QualifiedName;
 use crate::types::{Heading, MAX_TYPE_SIZE, Type};
-
-/// A declared type's name: its path, as `qty` or `app::qty`, resolved.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TypeName {
-    path: Arc<[Name]>,
-}
-
-impl TypeName {
-    /// The name made of `path`, or `None` if it is empty.
-    ///
-    /// ```
-    /// use rocoto_ir::types::TypeName;
-    ///
-    /// let n = TypeName::new(["app".into(), "qty".into()]).unwrap();
-    /// assert_eq!(n.to_string(), "app::qty");
-    /// assert!(TypeName::new([]).is_none());
-    /// ```
-    pub fn new(path: impl IntoIterator<Item = Name>) -> Option<Self> {
-        let path: Arc<[Name]> = path.into_iter().collect();
-        (!path.is_empty()).then_some(TypeName { path })
-    }
-
-    /// Its names, from the outermost namespace in.
-    pub fn path(&self) -> &[Name] {
-        &self.path
-    }
-
-    /// The work a walk over it does: its names' sizes.
-    pub fn size(&self) -> u64 {
-        self.path
-            .iter()
-            .fold(0u64, |sum, n| sum.saturating_add(n.size()))
-    }
-}
-
-impl From<Name> for TypeName {
-    fn from(name: Name) -> Self {
-        TypeName {
-            path: Arc::new([name]),
-        }
-    }
-}
-
-impl From<&str> for TypeName {
-    fn from(name: &str) -> Self {
-        Name::from(name).into()
-    }
-}
-
-impl fmt::Display for TypeName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, name) in self.path.iter().enumerate() {
-            if i > 0 {
-                f.write_str("::")?;
-            }
-            name.fmt(f)?;
-        }
-        Ok(())
-    }
-}
 
 /// A declared type: its name and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeDef {
-    name: TypeName,
+    name: QualifiedName,
     body: TypeBody,
     size: u64,
 }
@@ -175,7 +115,7 @@ impl TypeDef {
     /// let arrow = TypeDef::new("arrow".into(), TypeBody::Enum(vec![unit("flint"), unit("steel")]));
     /// assert_eq!(arrow.unwrap().to_string(), "type arrow = enum { flint, steel }");
     /// ```
-    pub fn new(name: TypeName, body: TypeBody) -> Result<Self, TypeDefError> {
+    pub fn new(name: QualifiedName, body: TypeBody) -> Result<Self, TypeDefError> {
         let mut size = 1u64.saturating_add(name.size());
         match &body {
             TypeBody::Base(ty) => size = size.saturating_add(ty.size()),
@@ -209,7 +149,7 @@ impl TypeDef {
     }
 
     /// Its name.
-    pub fn name(&self) -> &TypeName {
+    pub fn name(&self) -> &QualifiedName {
         &self.name
     }
 
@@ -301,7 +241,7 @@ mod tests {
         assert_eq!(qty.to_string(), "type qty = i32");
         let arrow = Type::Named("arrow".into());
         let weapon = TypeDef::new(
-            TypeName::new(["app".into(), "weapon".into()]).unwrap(),
+            QualifiedName::new(["app".into(), "weapon".into()]).unwrap(),
             TypeBody::Enum(vec![
                 variant(
                     "crossbow",
@@ -426,10 +366,10 @@ mod tests {
 
     #[test]
     fn a_name_is_its_path() {
-        let n = TypeName::new(["a".into(), "b".into()]).unwrap();
+        let n = QualifiedName::new(["a".into(), "b".into()]).unwrap();
         assert_eq!(n.path(), &[Name::from("a"), Name::from("b")]);
         assert_eq!(n.size(), 2);
-        assert_eq!(TypeName::from("qty").to_string(), "qty");
-        assert!(TypeName::new([]).is_none());
+        assert_eq!(QualifiedName::from("qty").to_string(), "qty");
+        assert!(QualifiedName::new([]).is_none());
     }
 }

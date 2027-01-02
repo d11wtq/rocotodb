@@ -24,9 +24,10 @@
 
 use std::collections::HashSet;
 
+use rocoto_ir::QualifiedName;
 use rocoto_ir::types::{
     Heading, HeadingError, MAX_TYPE_DEPTH, MAX_TYPE_SIZE, Type, TypeBody, TypeDef, TypeDefError,
-    TypeName, Variant, VariantFields,
+    Variant, VariantFields,
 };
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{self, TypeDecl};
@@ -48,9 +49,12 @@ use crate::types::{TypeScope, resolve_type};
 /// let def = &catalog.ty(&name).unwrap().def;
 /// assert_eq!(def.to_string(), "type arrow = enum { flint, steel(u8) }");
 /// ```
-pub fn check_type_decl(decl: &TypeDecl, catalog: &mut Catalog) -> Result<TypeName, CheckError> {
+pub fn check_type_decl(
+    decl: &TypeDecl,
+    catalog: &mut Catalog,
+) -> Result<QualifiedName, CheckError> {
     let at = |span: Span| move |kind| CheckError { kind, span };
-    let Some(name) = TypeName::new(decl.name.segments.iter().cloned()) else {
+    let Some(name) = QualifiedName::new(decl.name.segments.iter().cloned()) else {
         // A parsed path always has a name in it.
         return Err(at(decl.name_span)(CheckErrorKind::NotYet("an empty name")));
     };
@@ -119,11 +123,11 @@ pub fn check_type_decl(decl: &TypeDecl, catalog: &mut Catalog) -> Result<TypeNam
 /// name itself.
 struct Within<'a> {
     catalog: &'a Catalog,
-    name: &'a TypeName,
+    name: &'a QualifiedName,
 }
 
 impl TypeScope for Within<'_> {
-    fn declared(&self, path: &[Name]) -> Option<TypeName> {
+    fn declared(&self, path: &[Name]) -> Option<QualifiedName> {
         match self.name.path() == path {
             true => Some(self.name.clone()),
             false => self.catalog.declared(path),
@@ -179,7 +183,7 @@ fn enum_variants(variants: &[ast::Variant], scope: &Within) -> Result<Vec<Varian
 }
 
 /// Whether `ty` holds `name` anywhere.
-fn mentions(ty: &Type, name: &TypeName) -> bool {
+fn mentions(ty: &Type, name: &QualifiedName) -> bool {
     match ty {
         Type::Scalar(_) => false,
         Type::Named(n) => n == name,
@@ -192,7 +196,7 @@ fn mentions(ty: &Type, name: &TypeName) -> bool {
 /// catalog's entries say, but for `name`'s own, which count as names.
 /// An enum is a level, as a union of its variants, and so are a
 /// variant's fields, positional or named, as a struct of them.
-fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &TypeName) -> (u32, u64) {
+fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
     let ty = |t: &Type| expanded(t, catalog, name);
     match body {
         TypeBody::Base(t) => ty(t),
@@ -221,7 +225,7 @@ fn expanded_body(body: &TypeBody, catalog: &Catalog, name: &TypeName) -> (u32, u
 /// than what it names, and costs the name too: else a chain of aliases,
 /// `type q1 = q0; type q2 = q1; …`, would nest without limit at no cost.
 /// `t` is within the IR's depth limit, so this recurses at most that far.
-fn expanded(t: &Type, catalog: &Catalog, name: &TypeName) -> (u32, u64) {
+fn expanded(t: &Type, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
     match t {
         Type::Scalar(_) => (0, 1),
         Type::Named(n) if n == name => (0, n.size()),
@@ -238,7 +242,7 @@ fn expanded(t: &Type, catalog: &Catalog, name: &TypeName) -> (u32, u64) {
 
 /// A heading's depth and size, following names: 1 deeper than its
 /// deepest attribute, and 1 plus each attribute's name and type.
-fn heading(h: &Heading, catalog: &Catalog, name: &TypeName) -> (u32, u64) {
+fn heading(h: &Heading, catalog: &Catalog, name: &QualifiedName) -> (u32, u64) {
     let (d, s) = h
         .iter()
         .map(|a| {
