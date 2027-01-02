@@ -73,7 +73,8 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 - relvar definitions: a heading, its keys as sets of names, with the
   whole heading when none is declared, and its foreign keys (§9);
 - the stack guard that every walk of a tree goes through, in any crate
-  (`rocoto_ir::stack`, below).
+  (`rocoto_ir::stack`, below);
+- the first scalar expressions of the IR, each node typed (below).
 
 And in `rocoto-storage`, the order-preserving key encoding of every
 keyable value, with its strict decoder, the stored encoding of the rest,
@@ -250,7 +251,15 @@ text. It has three parts:
 - **Relational expressions:** the operators of §7 over relvars,
   literals and views, with headings sorted.
 - **Scalar expressions:** the operators and calls of §6, each call to
-  one resolved function.
+  one resolved function. An operator on built-in types is held as the
+  operator, since its operands' types say which meaning it has, and one
+  a protocol's `impl` gives is a call to that function. Every node
+  carries its type, which the checker worked out. The IR checks only
+  what holds of every tree: its depth, at most 256 as the parser's
+  (`rocoto_ir::expr::MAX_EXPR_DEPTH`), and a tuple's heading. Cloning,
+  comparing and dropping a tree go through the stack guard at each
+  level. So far: literals, variables, constants, relvars, unary and
+  binary operators, fields and tuples (`rocoto_ir::expr`).
 - **Statements:** the bodies of functions and procedures (§10),
   assignments and updates (§8), transaction blocks (§11.1).
 

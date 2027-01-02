@@ -22,11 +22,14 @@
 //! tuple and relation types built from headings, arrays, options and
 //! declared types with their definitions ([`types`]), and values of the
 //! scalars, tuples and relations ([`values`]), and the guard that every
-//! walk of a tree goes through ([`stack`]). The IR itself comes next;
-//! `ARCHITECTURE.md` describes the plan.
+//! walk of a tree goes through ([`stack`]). Of the IR itself, it holds
+//! the first scalar expressions ([`expr`]): literals, names, the
+//! built-in operators, fields and tuples. `ARCHITECTURE.md` describes
+//! the rest of the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most crates need are re-exported here too.
+pub mod expr;
 pub mod name;
 pub mod qualified;
 pub mod relvar;
