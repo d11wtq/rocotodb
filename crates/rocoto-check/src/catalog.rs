@@ -22,8 +22,9 @@
 //! names, and an enum and a variant's fields a level each. The checker
 //! refuses one past the IR's limits
 //! (`MAX_TYPE_DEPTH`, `MAX_TYPE_SIZE`), as it would the same type written
-//! out. A name in an enum that leads back to the enum counts as a name:
-//! a value of it is finite, and bounded by the value limits.
+//! out. No name leads back to the type that holds it: version 1 has no
+//! recursive types (§3.5), so the checker refuses one as `type.cycle`,
+//! in an enum as anywhere else, and following names always ends.
 //!
 //! Shortcut: stored declarations and the script's own go in one catalog,
 //! and a name is its path as written, with no namespaces or `use` yet
