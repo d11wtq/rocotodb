@@ -14,14 +14,21 @@
 //! ```
 //!
 //! So far it turns types as written into IR types ([`types`]), against
-//! a [`TypeScope`] that says which names are declared types. Checking
-//! declarations, and expressions, come next; ARCHITECTURE.md,
-//! "Checking", describes the plan.
+//! a [`TypeScope`] that says which names are declared types, and checks
+//! a script's type declarations, in order, into a [`Catalog`]
+//! ([`type_decl`], [`script`]). Other declarations, and expressions,
+//! come next; ARCHITECTURE.md, "Checking", describes the plan.
 
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most callers need are re-exported here too.
+pub mod catalog;
 pub mod error;
+pub mod script;
+pub mod type_decl;
 pub mod types;
 
+pub use catalog::{Catalog, Declared};
 pub use error::{CheckError, CheckErrorKind};
+pub use script::check_script;
+pub use type_decl::check_type_decl;
 pub use types::{TypeScope, resolve_type};
