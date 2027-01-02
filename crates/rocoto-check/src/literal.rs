@@ -52,7 +52,7 @@ pub(crate) fn number(n: &Number, expected: Option<&Type>, span: Span) -> Result<
             .ok_or_else(|| out_of_range(format!("`{d}`")))?
             .into(),
         (NumberKind::Int(_), Some(ScalarType::Float(f))) => {
-            let exact = whole(n).and_then(|v| exact_float(v, f));
+            let exact = exact_float(n, f);
             exact.ok_or_else(|| out_of_range(format!("`{f}`")))?.into()
         }
         (NumberKind::Int(_), _) => int(n, IntType::I64)
@@ -117,14 +117,37 @@ fn int(n: &Number, t: IntType) -> Option<IntValue> {
     IntValue::new(t, i128::try_from(whole(n)?).ok()?)
 }
 
-/// The integer `v` as a float of type `f`, if that holds it exactly.
-fn exact_float(v: I256, f: FloatType) -> Option<FloatValue> {
-    let v = i128::try_from(v).ok()?;
+/// The integer literal `n` as a float of type `f`, if that holds it
+/// exactly. The float nearest it is exact when its digits, all of them,
+/// as `{:.0}` prints them, are the literal's.
+fn exact_float(n: &Number, f: FloatType) -> Option<FloatValue> {
+    let NumberKind::Int(radix) = n.kind else {
+        return None;
+    };
+    // The magnitude's decimal digits. Past an I256, only a decimal
+    // literal has them at hand; no float holds such a number in another
+    // radix that fits 76 digits of any type a literal can take anyway.
+    let magnitude = match whole(n) {
+        Some(v) => v.unsigned_abs().to_string(),
+        None if radix.base() == 10 => {
+            let d = digits(n);
+            let d = d.trim_start_matches('0');
+            if d.is_empty() { "0" } else { d }.to_owned()
+        }
+        None => return None,
+    };
+    let text = format!("{}{magnitude}", if n.negative { "-" } else { "" });
     match f {
-        // A cast from a float to an integer saturates, so the round trip
-        // gives `v` back only when the float is exactly `v`.
-        FloatType::F32 => ((v as f32) as i128 == v).then(|| FloatValue::f32(v as f32).ok())?,
-        FloatType::F64 => ((v as f64) as i128 == v).then(|| FloatValue::f64(v as f64).ok())?,
+        FloatType::F32 => {
+            let x: f32 = text.parse().ok()?;
+            (x.is_finite() && format!("{:.0}", x.abs()) == magnitude)
+                .then(|| FloatValue::f32(x).ok())?
+        }
+        FloatType::F64 => {
+            let x: f64 = text.parse().ok()?;
+            (x.is_finite() && format!("{:.0}", x.abs()) == magnitude)
+                .then(|| FloatValue::f64(x).ok())?
+        }
     }
 }
 
