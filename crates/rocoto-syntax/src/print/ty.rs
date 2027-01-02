@@ -103,6 +103,7 @@ fn write_node(out: &mut impl Write, t: &Type) -> fmt::Result {
             suffixed(out, t)?;
             out.write_char('?')
         }
+        TypeKind::Inferred => out.write_char('_'),
     }
 }
 

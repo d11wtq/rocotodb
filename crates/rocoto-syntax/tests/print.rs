@@ -1035,6 +1035,17 @@ fn key() -> impl Strategy<Value = Key> {
         })
 }
 
+/// A `let`'s type: `_`, or one written out.
+fn declared_type() -> impl Strategy<Value = Type> {
+    prop_oneof![
+        1 => Just(Type {
+            kind: TypeKind::Inferred,
+            span: Span::empty(0),
+        }),
+        3 => ty(),
+    ]
+}
+
 /// A statement, with expressions from `e`.
 fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
     let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
@@ -1044,21 +1055,23 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
         value,
     });
     prop_oneof![
-        // A `let` with no type has a value, and so does a view.
+        // Keys follow a type, `_` or one written out. Only a `let` whose
+        // type is written out can have no value, and a view has one.
         (
             (
                 declared(),
-                prop::option::of(ty()),
+                prop::option::of(declared_type()),
                 prop::option::of(e.clone())
             ),
             (any::<bool>(), prop::collection::vec(key(), 0..3)),
         )
             .prop_map(|((n, ty, value), (view, keys))| {
-                let value = match (&ty, value) {
-                    (None, None) => Some(node(ExprKind::Bool(true))),
-                    (_, None) if view => Some(node(ExprKind::Bool(true))),
-                    (_, value) => value,
+                let written = ty.as_ref().is_some_and(|t| t.kind != TypeKind::Inferred);
+                let value = match value {
+                    None if view || !written => Some(node(ExprKind::Bool(true))),
+                    value => value,
                 };
+                let keys = if ty.is_some() { keys } else { Vec::new() };
                 StmtKind::Let(Let {
                     stored: false,
                     name: n,

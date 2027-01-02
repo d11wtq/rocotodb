@@ -11,6 +11,7 @@
 //!   fn(i32, str) -> bool              Fn (§3.3)
 //!   i32[]                             Array
 //!   str?                              Optional: `option<str>` (§3.5)
+//!   _                                 Inferred: a `let`'s whole type (§9)
 //! ```
 //!
 //! Which names are types, shapes or constants is the checker's to work
@@ -56,6 +57,10 @@ pub enum TypeKind {
     Array(Box<Type>),
     /// `T?`.
     Optional(Box<Type>),
+    /// `_`: a type for the checker to infer from the value. It is only
+    /// ever a `let`'s whole type, so far, written so that keys have a
+    /// type to follow, as in `let r: _ key { k } = …` (§9).
+    Inferred,
 }
 
 /// One argument in a type's `<…>`.
@@ -120,6 +125,7 @@ impl Type {
                 .collect(),
             TypeKind::Fn { params, result } => params.iter().chain(result.as_deref()).collect(),
             TypeKind::Array(t) | TypeKind::Optional(t) => vec![t],
+            TypeKind::Inferred => Vec::new(),
         }
     }
 
@@ -206,6 +212,7 @@ impl Type {
             }
             (TypeKind::Array(a), TypeKind::Array(b))
             | (TypeKind::Optional(a), TypeKind::Optional(b)) => a.same_tree(b),
+            (TypeKind::Inferred, TypeKind::Inferred) => true,
             _ => false,
         }
     }

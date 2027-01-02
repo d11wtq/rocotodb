@@ -239,21 +239,16 @@ pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
         StmtKind::Let(l) => {
             let stored = if l.stored { "stored " } else { "" };
-            let mut out = format!("({stored}let {}", path(&l.name));
+            let view = if l.view { "virtual " } else { "" };
+            let mut out = format!("({stored}{view}let {}", path(&l.name));
             if let Some(t) = &l.ty {
                 out += &format!(": {}", ty(t));
             }
-            let keys = l.keys.iter().map(key).collect::<Vec<_>>().join(" ");
-            if !l.view && !keys.is_empty() {
-                out += &format!(" {keys}");
+            for k in &l.keys {
+                out += &format!(" {}", key(k));
             }
-            match (&l.value, l.view) {
-                (Some(v), true) => out += &format!(" (virtual {})", sexp(v)),
-                (Some(v), false) => out += &format!(" {}", sexp(v)),
-                (None, _) => {}
-            }
-            if l.view && !keys.is_empty() {
-                out += &format!(" {keys}");
+            if let Some(v) = &l.value {
+                out += &format!(" {}", sexp(v));
             }
             out + ")"
         }
@@ -377,6 +372,7 @@ pub(crate) fn ty(t: &Type) -> String {
             out + ")"
         }
         TypeKind::Array(t) => format!("([] {})", ty(t)),
+        TypeKind::Inferred => "_".to_owned(),
         TypeKind::Optional(t) => format!("(? {})", ty(t)),
     }
 }
