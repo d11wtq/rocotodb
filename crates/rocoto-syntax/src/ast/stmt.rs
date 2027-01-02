@@ -7,6 +7,8 @@
 //!   let total = 0;                    Let { total, 0 }
 //!   let n: i64 = 0;                   Let { n, i64, 0 }
 //!   stored let ids: sequence<i64>;    Let { stored, ids, sequence<i64> }
+//!   let r: R key { a } = [];          Let { r, R, keys [{ a }], [] }
+//!   let v = virtual r key { a };      Let { v, view, r, keys [{ a }] }
 //!   stored const MAX: i32 = 100;      Const { stored, MAX, i32, 100 }
 //!   total := total + 1;               Assign [total := total + 1]
 //!   a := b, b := a;                   Assign [a := b, b := a]
@@ -58,6 +60,21 @@ pub struct Let {
     /// Its value, if written. Only a `let` with a type can leave it out,
     /// as a relvar that starts empty or a sequence does (§9).
     pub value: Option<Expr>,
+    /// Whether it is a view, `let v = virtual e`: a named expression,
+    /// evaluated each time it is read (§9). A view has a value.
+    pub view: bool,
+    /// Its keys and foreign keys, in order: after the type, or after a
+    /// view's expression.
+    pub keys: Vec<Key>,
+}
+
+/// `key { a, b }`, or `foreign key { a } in r` (§9).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Key {
+    /// The attributes, which are names.
+    pub names: Vec<Ident>,
+    /// For a foreign key, the relvar its values must be found in.
+    pub foreign: Option<Path>,
 }
 
 /// `const NAME = value`: a value fixed when it is declared (§9).
@@ -145,6 +162,9 @@ impl Stmt {
                     && a.name.name == b.name.name
                     && same_type(&a.ty, &b.ty)
                     && a.value.is_some() == b.value.is_some()
+                    && a.view == b.view
+                    && a.keys.len() == b.keys.len()
+                    && a.keys.iter().zip(&b.keys).all(|(x, y)| x.same(y))
             }
             (StmtKind::Const(a), StmtKind::Const(b)) => {
                 a.stored == b.stored && a.name.name == b.name.name && same_type(&a.ty, &b.ty)
@@ -164,5 +184,18 @@ fn same_type(a: &Option<Type>, b: &Option<Type>) -> bool {
         (Some(s), Some(t)) => s.same_tree(t),
         (None, None) => true,
         _ => false,
+    }
+}
+
+impl Key {
+    /// Whether `other` has the same names and target.
+    fn same(&self, other: &Key) -> bool {
+        self.foreign == other.foreign
+            && self.names.len() == other.names.len()
+            && self
+                .names
+                .iter()
+                .zip(&other.names)
+                .all(|(a, b)| a.name == b.name)
     }
 }

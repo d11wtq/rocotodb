@@ -222,7 +222,11 @@ fn spread(out: &mut impl Write, value: &Expr, next: jump::Follower) -> fmt::Resu
         }
         // The text's first word is that `except`, so the printer writes
         // it first, and alone.
-        let mut quoting = QuoteFirst { out, first: true };
+        let mut quoting = QuoteFirst {
+            out,
+            word: "except",
+            first: true,
+        };
         write(&mut quoting, value)
     })
 }
@@ -236,25 +240,26 @@ fn begins_with_except_brace(e: &Expr) -> bool {
     )
 }
 
-/// A writer that quotes the word `except` if it is the first thing
-/// written. It writes through `dyn`, so that a spread inside a spread
-/// needs no new type.
-struct QuoteFirst<'w> {
-    out: &'w mut dyn Write,
-    first: bool,
+/// A writer that quotes `word`, such as `except`, if it is the first
+/// thing written. It writes through `dyn`, so that a spread inside a
+/// spread needs no new type.
+pub(super) struct QuoteFirst<'w> {
+    pub(super) out: &'w mut dyn Write,
+    pub(super) word: &'static str,
+    pub(super) first: bool,
 }
 
 impl Write for QuoteFirst<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        if std::mem::take(&mut self.first) && s == "except" {
-            return self.out.write_str("`except`");
+        if std::mem::take(&mut self.first) && s == self.word {
+            return write!(self.out, "`{s}`");
         }
         self.out.write_str(s)
     }
 }
 
 /// `e`, if it is the one bare name `text`.
-fn word<'e>(e: &'e Expr, text: &str) -> Option<&'e Path> {
+pub(super) fn word<'e>(e: &'e Expr, text: &str) -> Option<&'e Path> {
     match &e.kind {
         ExprKind::Path(p) if p.segments.len() == 1 && p.segments[0].as_str() == text => Some(p),
         _ => None,

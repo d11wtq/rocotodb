@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Pattern, PatternKind, Stmt,
-    StmtKind, StrPart, Type, TypeArg, TypeKind,
+    ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Key, Pattern, PatternKind,
+    Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -176,6 +176,22 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
     }
 }
 
+/// `(key a b)`, or `(foreign key a b in r)`.
+fn key(k: &Key) -> String {
+    let mut out = match k.foreign {
+        Some(_) => "(foreign key".to_owned(),
+        None => "(key".to_owned(),
+    };
+    for n in &k.names {
+        out += &format!(" {}", n.name.as_str());
+    }
+    if let Some(r) = &k.foreign {
+        let r: Vec<_> = r.segments.iter().map(|n| n.as_str()).collect();
+        out += &format!(" in {}", r.join("::"));
+    }
+    out + ")"
+}
+
 /// `(let x v)`, `(const X: T v)`, `(stored let x v)` or `(let x: T)`.
 fn declaration(
     stored: bool,
@@ -199,7 +215,26 @@ fn declaration(
 /// `(; e)` for an expression.
 pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
-        StmtKind::Let(l) => declaration(l.stored, "let", &l.name, l.ty.as_ref(), l.value.as_ref()),
+        StmtKind::Let(l) => {
+            let stored = if l.stored { "stored " } else { "" };
+            let mut out = format!("({stored}let {}", l.name.name.as_str());
+            if let Some(t) = &l.ty {
+                out += &format!(": {}", ty(t));
+            }
+            let keys = l.keys.iter().map(key).collect::<Vec<_>>().join(" ");
+            if !l.view && !keys.is_empty() {
+                out += &format!(" {keys}");
+            }
+            match (&l.value, l.view) {
+                (Some(v), true) => out += &format!(" (virtual {})", sexp(v)),
+                (Some(v), false) => out += &format!(" {}", sexp(v)),
+                (None, _) => {}
+            }
+            if l.view && !keys.is_empty() {
+                out += &format!(" {keys}");
+            }
+            out + ")"
+        }
         StmtKind::Const(c) => {
             declaration(c.stored, "const", &c.name, c.ty.as_ref(), Some(&c.value))
         }

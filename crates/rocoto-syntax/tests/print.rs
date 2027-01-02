@@ -12,7 +12,7 @@ use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
     ClosureParam, Const, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading,
-    HeadingEntry, Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Order, Path,
+    HeadingEntry, Ident, If, Index, Key, Let, Match, MethodCall, Number, NumberKind, Order, Path,
     Pattern, PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart,
     Tuple, Type, TypeArg, TypeKind, UnaryOp, While,
 };
@@ -551,9 +551,13 @@ fn name() -> impl Strategy<Value = Name> + Clone {
         "[a-z_][a-z0-9_]{0,3}[?!]?",
         Just("where".to_owned()),
         Just("join".to_owned()),
-        // The words of `order by`, which are contextual (§2).
-        prop::sample::select(&["order", "by", "desc", "asc", "offset", "limit"][..])
-            .prop_map(str::to_owned),
+        // Contextual words (§2): of `order by`, and of declarations.
+        prop::sample::select(
+            &[
+                "order", "by", "desc", "asc", "offset", "limit", "virtual", "key", "foreign", "in"
+            ][..]
+        )
+        .prop_map(str::to_owned),
         Just("_".to_owned()),
         Just("where?".to_owned()),
         Just("except".to_owned()),
@@ -927,6 +931,19 @@ fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stm
     })
 }
 
+/// A key, or a foreign key (§9).
+fn key() -> impl Strategy<Value = Key> {
+    let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
+    (
+        prop::collection::vec(name(), 0..3),
+        prop::option::of(target),
+    )
+        .prop_map(|(names, foreign)| Key {
+            names: names.into_iter().map(ident).collect(),
+            foreign,
+        })
+}
+
 /// A statement, with expressions from `e`.
 fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
     let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
@@ -936,19 +953,26 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
         value,
     });
     prop_oneof![
-        // A `let` with no type has a value.
-        (name(), prop::option::of(ty()), prop::option::of(e.clone())).prop_map(|(n, ty, value)| {
-            let value = match (&ty, value) {
-                (None, None) => Some(node(ExprKind::Bool(true))),
-                (_, value) => value,
-            };
-            StmtKind::Let(Let {
-                stored: false,
-                name: ident(n),
-                ty,
-                value,
-            })
-        }),
+        // A `let` with no type has a value, and so does a view.
+        (
+            (name(), prop::option::of(ty()), prop::option::of(e.clone())),
+            (any::<bool>(), prop::collection::vec(key(), 0..3)),
+        )
+            .prop_map(|((n, ty, value), (view, keys))| {
+                let value = match (&ty, value) {
+                    (None, None) => Some(node(ExprKind::Bool(true))),
+                    (_, None) if view => Some(node(ExprKind::Bool(true))),
+                    (_, value) => value,
+                };
+                StmtKind::Let(Let {
+                    stored: false,
+                    name: ident(n),
+                    ty,
+                    value,
+                    view,
+                    keys,
+                })
+            }),
         (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
             Const {
                 stored: false,

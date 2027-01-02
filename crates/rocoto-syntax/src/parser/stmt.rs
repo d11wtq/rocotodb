@@ -5,8 +5,7 @@
 //!
 //! ```text
 //!   let x = e      a declaration, with a type if `: T` follows the name
-//!   let x: T       one with no value, which needs its type (§9)
-//!   const X = e    a constant, which needs its value (§9)
+//!   const X = e    a constant (§9), read by [`super::decl`] as `let` is
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
@@ -33,17 +32,17 @@
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
-use crate::ast::{Assign, Block, Const, ExprKind, Let, Prec, Script, Stmt, StmtKind};
+use crate::ast::{Assign, Block, ExprKind, Prec, Script, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
 /// A statement, how deep its deepest expression is, and whether it is an
 /// expression that begins with a block and ends at its `}`, so needs no
 /// `;`.
-struct Parts {
-    stmt: Stmt,
-    depth: usize,
-    block_like: bool,
+pub(super) struct Parts {
+    pub(super) stmt: Stmt,
+    pub(super) depth: usize,
+    pub(super) block_like: bool,
 }
 
 impl Parser<'_> {
@@ -150,62 +149,6 @@ impl Parser<'_> {
             });
         }
         self.assignments(e)
-    }
-
-    /// `let x: T = e`, `let x: T` or `const X: T = e`, from its first
-    /// word, `first`,
-    /// which is `stored` if `stored`, and its `let` or `const`, `word`.
-    fn declaration(
-        &mut self,
-        first: Token,
-        word: Token,
-        stored: bool,
-    ) -> Result<Parts, ParseError> {
-        self.bump();
-        let name = self.ident()?;
-        let ty = match self.eat(Punct::Colon)? {
-            Some(_) => Some(self.ty()?),
-            None => None,
-        };
-        let value = match self.eat(Punct::Eq)? {
-            Some(_) => Some(self.climb(Prec::Clause)?),
-            // Only a `let` with a type can leave out its value.
-            None if ty.is_some() && word.kind == TokenKind::Keyword(Keyword::Let) => None,
-            None => return Err(self.unexpected(Expected::Punct(Punct::Eq))?),
-        };
-        let mut end = name.span;
-        let mut depth = 0;
-        for (outer, d) in ty
-            .iter()
-            .map(|t| (t.outer, t.depth))
-            .chain(value.iter().map(|v| (v.outer, v.depth)))
-        {
-            end = outer;
-            depth = depth.max(d);
-        }
-        let span = first.span.to(end);
-        let ty = ty.map(|t| t.ty);
-        let kind = match value.map(|v| v.expr) {
-            Some(value) if word.kind == TokenKind::Keyword(Keyword::Const) => {
-                StmtKind::Const(Const {
-                    stored,
-                    name,
-                    ty,
-                    value,
-                })
-            }
-            value => StmtKind::Let(Let {
-                stored,
-                name,
-                ty,
-                value,
-            }),
-        };
-        Ok(Parts {
-            stmt: Stmt { kind, span },
-            depth,
-            block_like: false,
-        })
     }
 
     /// An expression that ends in a block, if one is next: a block, `if`,

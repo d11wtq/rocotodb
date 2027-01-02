@@ -47,6 +47,6 @@ pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, 
 pub use ident::Ident;
 pub use pattern::{FieldPattern, Fields, Pattern, PatternKind, Rest};
 pub use postfix::{Call, Field, Index, MethodCall};
-pub use stmt::{Assign, Block, Const, Let, Script, Stmt, StmtKind};
+pub use stmt::{Assign, Block, Const, Key, Let, Script, Stmt, StmtKind};
 pub use string::{Str, StrPart};
 pub use ty::{Heading, HeadingEntry, ShapeSpread, Type, TypeArg, TypeKind};
