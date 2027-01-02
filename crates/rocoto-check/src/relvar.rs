@@ -178,8 +178,8 @@ fn foreign_key(
 }
 
 /// The heading of `ty` if it is a relation, written out or through the
-/// declared types it names. No base type leads back to itself (the
-/// checker refuses one as `type.cycle`), so this ends.
+/// declared types it names. No type leads back to itself (the checker
+/// refuses one as `type.cycle`), so this ends.
 fn relation_heading<'a>(mut ty: &'a Type, catalog: &'a Catalog) -> Option<Heading> {
     loop {
         match ty {
@@ -243,9 +243,11 @@ fn holds_relation(ty: &Type, catalog: &Catalog) -> bool {
             Type::Relation(_) => true,
             Type::Tuple(h) => h.iter().any(|a| walk(&a.ty, catalog, seen)),
             Type::Array(e) | Type::Option(e) => walk(e.ty(), catalog, seen),
-            // Each declared type once: an enum can name itself. The
-            // catalog bounds how deeply names lead, so this recursion is
-            // bounded too.
+            // Each declared type once: a type can name another several
+            // times, so a chain of them would be walked exponentially
+            // often. A seen type held no relation, or the walk would
+            // have stopped. The catalog bounds how deeply names lead,
+            // so this recursion is bounded too.
             Type::Named(n) => {
                 let Some(d) = catalog.ty(n).filter(|_| seen.insert(n)) else {
                     return false;
