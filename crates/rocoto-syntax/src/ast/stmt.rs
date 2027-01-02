@@ -80,6 +80,8 @@ pub struct Key {
     pub names: Vec<Ident>,
     /// For a foreign key, the relvar its values must be found in.
     pub foreign: Option<Path>,
+    /// Where it was written, from `key` or `foreign` to its last token.
+    pub span: Span,
 }
 
 /// `const NAME = value`: a value fixed when it is declared (§9).
@@ -197,7 +199,8 @@ fn same_type(a: &Option<Type>, b: &Option<Type>) -> bool {
 }
 
 impl Key {
-    /// Whether `other` has the same names and target.
+    /// Whether `other` has the same names and target, wherever each was
+    /// written.
     fn same(&self, other: &Key) -> bool {
         self.foreign == other.foreign
             && self.names.len() == other.names.len()
