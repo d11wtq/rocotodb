@@ -3,9 +3,10 @@
 
 //! What the checker refuses, with a code and the span it is about.
 //!
-//! Every error has a code (§14.3): `name.*` for a name that means
-//! nothing, `type.*` for a type that is wrong, `key.*` for a key. The code is the contract,
-//! and the message, for people, can change. Each error points at the
+//! Every error has a code (§14.3), whose first part is its category:
+//! `name.*` for a name that means nothing, and `type.*` for anything
+//! else that is wrong, a key included. The code is the contract, and the
+//! message, for people, can change. Each error points at the
 //! text it is about, as the parser's do.
 //!
 //! ```text
@@ -158,18 +159,18 @@ impl CheckError {
             CheckErrorKind::UnknownRelvar { .. } => "name.unknown",
             CheckErrorKind::DuplicateRelvar { .. } => "name.duplicate",
             CheckErrorKind::Key(k) => match k {
-                RelvarDefErrorKind::UnknownAttribute { .. } => "key.unknown_attribute",
-                RelvarDefErrorKind::DuplicateAttribute { .. } => "key.duplicate_attribute",
-                RelvarDefErrorKind::RelationInKey { .. } => "key.relation",
-                RelvarDefErrorKind::DuplicateKey => "key.duplicate",
-                RelvarDefErrorKind::Reducible { .. } => "key.reducible",
-                RelvarDefErrorKind::TooMany => "key.too_many",
+                RelvarDefErrorKind::UnknownAttribute { .. } => "type.key_unknown_attribute",
+                RelvarDefErrorKind::DuplicateAttribute { .. } => "type.key_duplicate_attribute",
+                RelvarDefErrorKind::RelationInKey { .. } => "type.key_relation",
+                RelvarDefErrorKind::DuplicateKey => "type.key_duplicate",
+                RelvarDefErrorKind::Reducible { .. } => "type.key_reducible",
+                RelvarDefErrorKind::TooMany => "type.key_too_many",
             },
-            CheckErrorKind::NeedsKey { .. } => "key.needed",
-            CheckErrorKind::KeysNotRelation => "key.not_relation",
+            CheckErrorKind::NeedsKey { .. } => "type.key_needed",
+            CheckErrorKind::KeysNotRelation => "type.key_not_relation",
             CheckErrorKind::NotStored => "name.not_stored",
-            CheckErrorKind::ForeignNotUnique { .. } => "key.foreign_not_unique",
-            CheckErrorKind::ForeignType { .. } => "key.foreign_type",
+            CheckErrorKind::ForeignNotUnique { .. } => "type.foreign_key_not_unique",
+            CheckErrorKind::ForeignType { .. } => "type.foreign_key_type",
             CheckErrorKind::Mismatch { .. } => "type.mismatch",
             CheckErrorKind::LiteralRange { .. } => "type.literal_range",
             CheckErrorKind::NotYet(_) => "type.not_yet",
