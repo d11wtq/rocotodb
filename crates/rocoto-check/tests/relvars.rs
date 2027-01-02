@@ -82,16 +82,16 @@ fn a_relvar_is_added_with_its_keys() {
 fn what_is_refused_says_why_where() {
     let sp = |keys: &str| format!("{S} let sp: relation {{ sno: i32, pno: i32, qty: str }} {keys}");
     for (source, code, at) in [
-        (sp("key { sno, nope }"), "key.unknown_attribute", "nope"),
-        (sp("key { sno, pno, sno }"), "key.duplicate_attribute", "sno"),
-        (sp("key { sno } key { sno }"), "key.duplicate", "key { sno }"),
-        (sp("key { sno } key { pno, sno }"), "key.reducible", "key { pno, sno }"),
+        (sp("key { sno, nope }"), "type.key_unknown_attribute", "nope"),
+        (sp("key { sno, pno, sno }"), "type.key_duplicate_attribute", "sno"),
+        (sp("key { sno } key { sno }"), "type.key_duplicate", "key { sno }"),
+        (sp("key { sno } key { pno, sno }"), "type.key_reducible", "key { pno, sno }"),
         (sp("key { sno } foreign key { sno } in nope"), "name.unknown", "foreign key { sno } in nope"),
-        (sp("key { sno } foreign key { pno } in s"), "key.foreign_not_unique", "foreign key { pno } in s"),
-        (sp("key { pno } foreign key { qty } in s"), "key.foreign_not_unique", "foreign key { qty } in s"),
+        (sp("key { sno } foreign key { pno } in s"), "type.foreign_key_not_unique", "foreign key { pno } in s"),
+        (sp("key { pno } foreign key { qty } in s"), "type.foreign_key_not_unique", "foreign key { qty } in s"),
         (
             format!("{S} let sp: relation {{ sno: str }} foreign key {{ sno }} in s"),
-            "key.foreign_type",
+            "type.foreign_key_type",
             "sno",
         ),
         // The target must have been declared already, or be the relvar itself.
@@ -102,37 +102,37 @@ fn what_is_refused_says_why_where() {
         ),
         (
             "let r: relation { a: i32, t: relation { x: i32 } } key { a, t }".into(),
-            "key.relation",
+            "type.key_relation",
             "t",
         ),
         // A declared type that holds a relation, as the catalog says.
         (
             "type bag = enum { one(relation { x: i32 }) }; let r: relation { a: i32, b: bag } key { b }"
                 .into(),
-            "key.relation",
+            "type.key_relation",
             "b",
         ),
         (
             "type bag = enum { none, some { r: relation { x: i32 } } }; \
              let r: relation { a: i32, b: bag[] } key { b }"
                 .into(),
-            "key.relation",
+            "type.key_relation",
             "b",
         ),
         // With no key declared, the whole heading is one, and can't hold a
         // relation either.
         (
             "let r: relation { a: i32, t: relation { x: i32 }[] }".into(),
-            "key.needed",
+            "type.key_needed",
             "relation { a: i32, t: relation { x: i32 }[] }",
         ),
         (
             "type t = tuple { r: relation { x: i32 } }; let r: relation { a: t }".into(),
-            "key.needed",
+            "type.key_needed",
             "relation { a: t }",
         ),
         (format!("{S} {S}"), "name.duplicate", "s"),
-        ("let n: i32 key { n } = 1".into(), "key.not_relation", "key { n }"),
+        ("let n: i32 key { n } = 1".into(), "type.key_not_relation", "key { n }"),
         ("let n: i32 = 1".into(), "type.not_yet", "i32"),
         ("let r: relation { a: nope }".into(), "name.unknown", "nope"),
         ("let x = 1".into(), "type.not_yet", "x"),
@@ -165,7 +165,10 @@ fn a_type_named_twice_is_followed_for_a_relation() {
         "type rs = relation { x: i32 }; type p = tuple { a: rs, b: rs }; \
          type e = enum { none, some(p) }; let r: relation { t: e }",
     );
-    assert_eq!(errors, [("key.needed", "relation { t: e }".to_owned())]);
+    assert_eq!(
+        errors,
+        [("type.key_needed", "relation { t: e }".to_owned())]
+    );
 }
 
 #[test]
@@ -200,7 +203,7 @@ fn a_name_given_twice_in_a_key_is_refused_at_the_second() {
     let source = "let r: relation { a: i32, b: i32 } key { a, b, a }";
     let script = parse_script(source).unwrap();
     let errors = check_script(&script, &mut Catalog::new());
-    assert_eq!(errors[0].code(), "key.duplicate_attribute");
+    assert_eq!(errors[0].code(), "type.key_duplicate_attribute");
     assert_eq!(errors[0].span.start() as usize, source.rfind('a').unwrap());
 }
 
@@ -222,12 +225,12 @@ fn a_relvar_can_name_itself_or_a_declared_relation_type_and_namespaces_need_stor
     for (source, code, at) in [
         (
             "let r: relation { a: i32, b: i32 } key { a } foreign key { b } in r",
-            "key.foreign_not_unique",
+            "type.foreign_key_not_unique",
             "foreign key { b } in r",
         ),
         (
             "type e = enum { a }; let r: e key { a }",
-            "key.not_relation",
+            "type.key_not_relation",
             "key { a }",
         ),
         // Only a stored object is in a namespace (§12.1).
