@@ -4,16 +4,24 @@
 //! Type declarations (§3.2, §3.5).
 //!
 //! ```text
-//!   type   = "type" path [params] "=" type ["where" expr]
+//!   type   = "type" path [params] "=" body ["where" expr]
 //!            ["derives" "{" [path {"," path} [","]] "}"] ["default" expr]
 //!   params = "<" [param {"," param} [","]] ">"
 //!   param  = name [":" path {"+" path}]
+//!   body   = type | "enum" "{" [variant {"," variant} [","]] "}"
+//!   variant = name [ "(" field {"," field} [","] ")"
+//!                  | "{" name ":" field {"," name ":" field} [","] "}" ]
+//!   field  = type ["where" expr]
 //! ```
 //!
 //! ```text
 //!   stored type qty = i32 where self >= 0 derives { ordered, numeric } default qty(0);
 //!   type pair<T> = tuple { left: T, right: T };
 //!   type bag<T: ordered + numeric, S: shape> = relation { v: T, ...S };
+//!   stored type distance = enum {
+//!     kilometres(i32 where self >= 0),
+//!     metres(f64 where self >= 0.0 and self < 1000.0),
+//!   } default distance::kilometres(0);
 //! ```
 //!
 //! `type`, `derives`, `default` and `shape` are contextual words (§2). At
@@ -23,11 +31,22 @@
 //! no clause goes on that way. The `where` takes any
 //! expression but a clause, as a `where` clause's predicate does, so
 //! `derives` and `default` after it begin the next part.
+//!
+//! `enum` is a contextual word too: it begins the variants when `{`
+//! follows it, and is a type's name otherwise. A variant with parentheses
+//! or braces has at least one field; with none it is written bare, as
+//! `flint`. A field's `where`, like the type's, takes no clause, so it
+//! ends at the `,` or the bracket after it.
+
+use rocoto_ir::Span;
 
 use super::Parser;
-use super::error::{Expected, ParseError};
+use super::error::{Expected, ParseError, ParseErrorKind};
 use super::stmt::Parts;
-use crate::ast::{Path, Prec, Stmt, StmtKind, TypeDecl, TypeParam};
+use crate::ast::{
+    NamedField, Path, Prec, Stmt, StmtKind, TypeBody, TypeDecl, TypeParam, Variant, VariantField,
+    VariantFields,
+};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 
 impl Parser<'_> {
@@ -41,8 +60,7 @@ impl Parser<'_> {
             None => Vec::new(),
         };
         self.expect(Punct::Eq)?;
-        let base = self.ty()?;
-        let (mut end, mut depth) = (base.outer, base.depth);
+        let (base, mut end, mut depth) = self.type_body()?;
         let restriction = match self.peek(0)? {
             Some(t) if t.kind == TokenKind::Keyword(Keyword::Where) => {
                 self.bump();
@@ -76,7 +94,7 @@ impl Parser<'_> {
             name,
             name_span,
             params,
-            base: base.ty,
+            base,
             restriction,
             derives,
             default,
@@ -89,6 +107,73 @@ impl Parser<'_> {
             depth,
             block_like: false,
         })
+    }
+
+    /// A base type, or `enum { … }`, and where it ends and how deep it is.
+    fn type_body(&mut self) -> Result<(TypeBody, Span, usize), ParseError> {
+        if let Some(t) = self.peek(0)?
+            && self.is_word(t, "enum")
+            && self.peek(1)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::LBrace))
+        {
+            self.bump();
+            self.bump();
+            let (variants, depth, close) = self.list(Punct::RBrace, Parser::variant)?;
+            return Ok((TypeBody::Enum(variants), close, depth));
+        }
+        let t = self.ty()?;
+        Ok((TypeBody::Type(t.ty), t.outer, t.depth))
+    }
+
+    /// One variant of an enum, and how deep its fields are.
+    fn variant(&mut self) -> Result<(Variant, usize), ParseError> {
+        let name = self.ident()?;
+        let (fields, depth) = match self.peek(0)?.map(|t| t.kind) {
+            Some(TokenKind::Punct(Punct::LParen)) => {
+                self.bump();
+                let (fields, depth, close) = self.list(Punct::RParen, Parser::variant_field)?;
+                if fields.is_empty() {
+                    return Err(none_at(close, Expected::Type));
+                }
+                (VariantFields::Positional(fields), depth)
+            }
+            Some(TokenKind::Punct(Punct::LBrace)) => {
+                self.bump();
+                let (fields, depth, close) = self.list(Punct::RBrace, |p| {
+                    let name = p.ident()?;
+                    p.expect(Punct::Colon)?;
+                    let (field, depth) = p.variant_field()?;
+                    Ok((NamedField { name, field }, depth))
+                })?;
+                if fields.is_empty() {
+                    return Err(none_at(close, Expected::Name));
+                }
+                (VariantFields::Named(fields), depth)
+            }
+            _ => (VariantFields::Unit, 0),
+        };
+        Ok((Variant { name, fields }, depth))
+    }
+
+    /// A field's type, and its `where` if it has one.
+    fn variant_field(&mut self) -> Result<(VariantField, usize), ParseError> {
+        let ty = self.ty()?;
+        let mut depth = ty.depth;
+        let restriction = match self.peek(0)? {
+            Some(t) if t.kind == TokenKind::Keyword(Keyword::Where) => {
+                self.bump();
+                let e = self.climb(Prec::Or)?;
+                depth = depth.max(e.depth);
+                Some(e.expr)
+            }
+            _ => None,
+        };
+        Ok((
+            VariantField {
+                ty: ty.ty,
+                restriction,
+            },
+            depth,
+        ))
     }
 
     /// Whether a type declaration begins at the `type` that is next: a
@@ -145,4 +230,11 @@ impl Parser<'_> {
             }
         }
     }
+}
+
+/// The error for brackets with nothing in them, at `close`, where
+/// `expected` was.
+fn none_at(close: Span, expected: Expected) -> ParseError {
+    let kind = ParseErrorKind::UnexpectedToken { expected };
+    ParseError { kind, span: close }
 }

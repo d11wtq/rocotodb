@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Type declarations (§3.2, §3.5): a base type, with a `where`,
-//! `derives` and a `default`, and type parameters. Enums come next.
+//! Type declarations (§3.2, §3.5): a base type or an enum, with a
+//! `where`, `derives` and a `default`, and type parameters.
 
 mod common;
 
@@ -246,4 +246,160 @@ fn a_type_is_the_same_shape_only_with_the_same_parts() {
         assert!(!t.same_shape(&one(other)), "{other}");
         assert!(!one(other).same_shape(&t), "{other}");
     }
+}
+
+#[test]
+fn an_enum_is_its_variants() {
+    for (source, stmts) in [
+        (
+            "stored type arrow = enum { flint, steel }",
+            "(stored type arrow (enum flint steel))",
+        ),
+        (
+            "stored type weapon = enum { crossbow(arrow), \
+             rifle { caliber: f32 where caliber > 0.0, auto: bool }, }",
+            "(stored type weapon (enum (crossbow() arrow) \
+             (rifle{} caliber: f32 (where (> caliber 0.0)), auto: bool)))",
+        ),
+        (
+            "stored type distance = enum { kilometres(i32 where self >= 0), \
+             metres(f64 where self >= 0.0 and self < 1000.0), } default distance::kilometres(0)",
+            "(stored type distance (enum (kilometres() i32 (where (>= self 0))) \
+             (metres() f64 (where (and (>= self 0.0) (< self 1000.0))))) \
+             (default (call distance::kilometres 0)))",
+        ),
+        (
+            "type extent<T> = enum { point(T), between { from: T, to: T } }",
+            "(type extent<T> (enum (point() T) (between{} from: T, to: T)))",
+        ),
+        (
+            "stored type priority = enum { low, medium, high } derives { discrete }",
+            "(stored type priority (enum low medium high) (derives discrete))",
+        ),
+        (
+            "type bool2 = enum { `false`, `true` }",
+            "(type bool2 (enum false true))",
+        ),
+        ("type never = enum {}", "(type never (enum))"),
+        (
+            "type pair = enum { p(i32, i32,) }",
+            "(type pair (enum (p() i32 i32)))",
+        ),
+        // `enum` is a contextual word (§2): a type's name, but before `{`.
+        ("type e = enum", "(type e enum)"),
+        ("type e = enum<i32>", "(type e (enum<> i32))"),
+        (
+            "type enum = enum { enum(enum) }",
+            "(type enum (enum (enum() enum)))",
+        ),
+        (
+            "type t = enum { a } where self != t::a",
+            "(type t (enum a) (where (!= self t::a)))",
+        ),
+    ] {
+        assert_eq!(script(source), stmts, "{source}");
+    }
+}
+
+#[test]
+fn what_an_enum_is_missing_is_said_where_it_is_missing() {
+    for (source, code, at) in [
+        ("type t = enum {", "syntax.unexpected_end", ""),
+        ("type t = enum { a b }", "syntax.unexpected_token", "b"),
+        // Brackets have at least one field in them.
+        ("type t = enum { a() }", "syntax.unexpected_token", ")"),
+        ("type t = enum { a {} }", "syntax.unexpected_token", "}"),
+        ("type t = enum { a(1) }", "syntax.unexpected_token", "1"),
+        ("type t = enum { a { x } }", "syntax.unexpected_token", "}"),
+        ("type t = enum { a { x: } }", "syntax.unexpected_token", "}"),
+        (
+            "type t = enum { a(i32 where) }",
+            "syntax.unexpected_token",
+            ")",
+        ),
+        // A field's `where` takes no clause.
+        (
+            "type t = enum { a(i32 where p where q) }",
+            "syntax.unexpected_token",
+            "where",
+        ),
+        ("let x: enum { a } = 1", "syntax.unexpected_token", "{"),
+    ] {
+        assert_eq!(refused_script(source), (code, at.into()), "{source}");
+    }
+    for (source, message) in [
+        ("type t = enum { a() }", "expected a type"),
+        ("type t = enum { a {} }", "expected a name"),
+    ] {
+        assert_eq!(
+            parse_script(source).unwrap_err().to_string(),
+            message,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn printing_an_enum_gives_it_back() {
+    for (source, text) in [
+        (
+            "type t=enum{a,b(i32,),c{x:i32,}}",
+            "type t = enum { a, b(i32), c { x: i32 } }",
+        ),
+        ("type t = enum { }", "type t = enum {}"),
+        (
+            "type t = enum { a(i32 where (p where q)) }",
+            "type t = enum { a(i32 where (p where q)) }",
+        ),
+        (
+            "type t = enum { a { x: i32 where (return) } }",
+            "type t = enum { a { x: i32 where return } }",
+        ),
+    ] {
+        let s = parse_script(source).unwrap();
+        assert_eq!(print::script(&s), format!("{text};\n"), "{source}");
+    }
+}
+
+#[test]
+fn an_enum_is_the_same_shape_only_with_the_same_variants() {
+    fn one(source: &str) -> Stmt {
+        parse_script(source).unwrap().stmts.remove(0)
+    }
+    let t = one("type t = enum { a, b(i32 where p), c { x: i32 } }");
+    assert!(t.same_shape(&one("type t = enum { a, b(i32 where q), c { x: i32, }, }")));
+    for other in [
+        "type t = enum { a, b(i32 where p) }",
+        "type t = enum { z, b(i32 where p), c { x: i32 } }",
+        "type t = enum { a(i32), b(i32 where p), c { x: i32 } }",
+        "type t = enum { a, b(i64 where p), c { x: i32 } }",
+        "type t = enum { a, b(i32), c { x: i32 } }",
+        "type t = enum { a, b(i32 where p, i32), c { x: i32 } }",
+        "type t = enum { a, b(i32 where p), c { y: i32 } }",
+        "type t = enum { a, b(i32 where p), c { x: i32, y: i32 } }",
+        "type t = enum { a, b(i32 where p), c { x: i64 } }",
+        "type t = enum { a, b(i32 where p), c { x: i32 where p } }",
+        "type t = enum { a, b(i32 where p), c(i32) }",
+        "type t = enum { a, b { x: i32 where p }, c { x: i32 } }",
+        "type t = i32",
+    ] {
+        assert!(!t.same_shape(&one(other)), "{other}");
+        assert!(!one(other).same_shape(&t), "{other}");
+    }
+}
+
+#[test]
+fn a_fields_where_is_among_the_exprs_in_order() {
+    let source = "type t = enum { a(i32 where p), b { x: i32 where q } } where r default d";
+    let s = parse_script(source).unwrap();
+    let texts: Vec<_> = s.stmts[0]
+        .exprs()
+        .iter()
+        .map(|e| e.span.text(source).unwrap())
+        .collect();
+    assert_eq!(texts, ["p", "q", "r", "d"]);
+    assert_eq!(s.stmts[0].span.text(source), Some(source));
+    let source = "type t = enum { a }";
+    let s = parse_script(source).unwrap();
+    assert_eq!(s.stmts[0].span.text(source), Some(source));
 }

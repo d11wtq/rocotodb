@@ -25,7 +25,7 @@ use super::first::begins_with;
 use super::jump::{self, Follower};
 use super::name::name;
 use super::ty;
-use crate::ast::{Const, Key, Let, TypeDecl};
+use crate::ast::{Const, Key, Let, TypeBody, TypeDecl, Variant, VariantFields};
 
 /// Writes `l`.
 ///
@@ -130,7 +130,17 @@ pub fn type_decl(out: &mut impl Write, t: &TypeDecl) -> fmt::Result {
         out.write_char('>')?;
     }
     out.write_str(" = ")?;
-    ty::write(out, &t.base)?;
+    match &t.base {
+        TypeBody::Type(base) => ty::write(out, base)?,
+        TypeBody::Enum(variants) => {
+            out.write_str("enum {")?;
+            for (i, v) in variants.iter().enumerate() {
+                out.write_str(if i == 0 { " " } else { ", " })?;
+                variant(out, v)?;
+            }
+            out.write_str(if variants.is_empty() { "}" } else { " }" })?;
+        }
+    }
     if let Some(e) = &t.restriction {
         out.write_str(" where ")?;
         // A bare `return` would take `derives` or `default` as its value.
@@ -156,6 +166,46 @@ pub fn type_decl(out: &mut impl Write, t: &TypeDecl) -> fmt::Result {
         write(out, e)?;
     }
     Ok(())
+}
+
+/// Writes `v`: `flint`, `crossbow(arrow)` or `rifle { caliber: f32 }`.
+///
+/// ```
+/// use rocoto_syntax::{parse_script, print};
+///
+/// let s = parse_script("type w=enum{flint,bow(arrow,),rifle{caliber:f32 where caliber>0.0}}").unwrap();
+/// assert_eq!(
+///     print::script(&s),
+///     "type w = enum { flint, bow(arrow), rifle { caliber: f32 where caliber > 0.0 } };\n"
+/// );
+/// ```
+fn variant(out: &mut impl Write, v: &Variant) -> fmt::Result {
+    name(out, &v.name.name)?;
+    let (open, close) = match &v.fields {
+        VariantFields::Unit => return Ok(()),
+        VariantFields::Positional(_) => ("(", ")"),
+        VariantFields::Named(_) => (" { ", " }"),
+    };
+    out.write_str(open)?;
+    let names: Vec<_> = match &v.fields {
+        VariantFields::Named(fields) => fields.iter().map(|f| Some(&f.name)).collect(),
+        _ => vec![None; v.fields().len()],
+    };
+    for (i, (field, n)) in v.fields().into_iter().zip(names).enumerate() {
+        if i > 0 {
+            out.write_str(", ")?;
+        }
+        if let Some(n) = n {
+            name(out, &n.name)?;
+            out.write_str(": ")?;
+        }
+        ty::write(out, &field.ty)?;
+        if let Some(e) = &field.restriction {
+            out.write_str(" where ")?;
+            clause::operand(out, e)?;
+        }
+    }
+    out.write_str(close)
 }
 
 /// Writes ` key { a }` and ` foreign key { a } in r` for each of `keys`.

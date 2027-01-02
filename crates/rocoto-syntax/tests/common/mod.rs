@@ -7,7 +7,7 @@
 
 use rocoto_syntax::ast::{
     ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Key, Path, Pattern, PatternKind, Stmt,
-    StmtKind, StrPart, Type, TypeArg, TypeKind,
+    StmtKind, StrPart, Type, TypeArg, TypeBody, TypeKind, Variant, VariantField, VariantFields,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -199,6 +199,29 @@ fn key(k: &Key) -> String {
     out + ")"
 }
 
+/// A variant as an S-expression, as in `(enum …)`.
+fn variant(v: &Variant) -> String {
+    let field = |f: &VariantField| match &f.restriction {
+        Some(e) => format!("{} (where {})", ty(&f.ty), sexp(e)),
+        None => ty(&f.ty),
+    };
+    let name = v.name.name.as_str();
+    match &v.fields {
+        VariantFields::Unit => name.to_owned(),
+        VariantFields::Positional(fields) => {
+            let fields: Vec<_> = fields.iter().map(field).collect();
+            format!("({name}() {})", fields.join(" "))
+        }
+        VariantFields::Named(fields) => {
+            let fields: Vec<_> = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name.name.as_str(), field(&f.field)))
+                .collect();
+            format!("({name}{{}} {})", fields.join(", "))
+        }
+    }
+}
+
 /// A path's names, joined by `::`.
 fn path(p: &Path) -> String {
     p.segments
@@ -272,7 +295,17 @@ pub(crate) fn stmt(s: &Stmt) -> String {
             if !params.is_empty() {
                 out += &format!("<{}>", params.join(", "));
             }
-            out += &format!(" {}", ty(&t.base));
+            match &t.base {
+                TypeBody::Type(base) => out += &format!(" {}", ty(base)),
+                // `(enum flint (bow() arrow) (rifle{} caliber: f32 (where e)))`.
+                TypeBody::Enum(variants) => {
+                    out += " (enum";
+                    for v in variants {
+                        out += &format!(" {}", variant(v));
+                    }
+                    out += ")";
+                }
+            }
             if let Some(e) = &t.restriction {
                 out += &format!(" (where {})", sexp(e));
             }
