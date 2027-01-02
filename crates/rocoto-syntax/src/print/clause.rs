@@ -22,7 +22,7 @@ use std::fmt::{self, Write};
 use super::expr::{operand_of, prec, reaches, write};
 use super::jump::{self, Follower};
 use super::name::name;
-use crate::ast::{Clause, ClauseKind, Expr, Order, Prec};
+use crate::ast::{Clause, ClauseKind, Expr, Group, Order, Prec};
 
 /// Writes the clause `c`.
 ///
@@ -34,10 +34,10 @@ use crate::ast::{Clause, ClauseKind, Expr, Order, Prec};
 /// ```
 pub fn clause(out: &mut impl Write, c: &Clause) -> fmt::Result {
     // A `return`'s value would take the clause, and a bare `return` would
-    // take `order` as its value, since a word can begin a name.
+    // take a contextual word, such as `order`, as its value (§2).
     let next = Follower {
         continues: true,
-        begins: matches!(c.kind, ClauseKind::Order(_)),
+        begins: !matches!(c.kind, ClauseKind::Where(_)),
         limit: false,
     };
     match base_needs_parentheses(&c.base) {
@@ -50,7 +50,31 @@ pub fn clause(out: &mut impl Write, c: &Clause) -> fmt::Result {
             operand(out, p)
         }
         ClauseKind::Order(o) => order(out, o),
+        ClauseKind::Group(g) => group(out, g),
+        ClauseKind::Ungroup(x) => {
+            out.write_str(" ungroup ")?;
+            name(out, &x.name)
+        }
     }
+}
+
+/// Writes `group x by { … }`.
+///
+/// ```
+/// use rocoto_syntax::{parse_expr, print};
+///
+/// let e = parse_expr("sp group items by{sno,}").unwrap();
+/// assert_eq!(print::expr(&e), "sp group items by { sno }");
+/// ```
+fn group(out: &mut impl Write, g: &Group) -> fmt::Result {
+    out.write_str(" group ")?;
+    name(out, &g.name.name)?;
+    out.write_str(" by {")?;
+    for (i, key) in g.keys.iter().enumerate() {
+        out.write_str(if i == 0 { " " } else { ", " })?;
+        name(out, &key.name)?;
+    }
+    out.write_str(if g.keys.is_empty() { "}" } else { " }" })
 }
 
 /// Writes `order by { … }` and its counts.

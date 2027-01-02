@@ -305,6 +305,9 @@ fn tree() -> impl Strategy<Value = String> {
             }),
             inner
                 .clone()
+                .prop_map(|a| format!("(({a}) group g by {{ k }} ungroup g)")),
+            inner
+                .clone()
                 .prop_map(|a| format!("(|x, {{ y, ... }}: tuple {{}}| ({a}))")),
             prop_oneof![Just("(break)"), Just("(continue)"), Just("(return)")]
                 .prop_map(str::to_owned),

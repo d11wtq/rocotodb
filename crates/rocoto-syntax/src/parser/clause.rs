@@ -9,13 +9,15 @@
 //!   order = expr "order" "by" "{" [key {"," key} [","]] "}"
 //!           ["offset" expr] ["limit" expr], each count with no clause
 //!   key   = name ["asc" | "desc"]
+//!   group = expr "group" name "by" "{" [name {"," name} [","]] "}"
+//!   ungroup = expr "ungroup" name
 //! ```
 //!
-//! `order`, `by`, `offset`, `limit`, `asc` and `desc` are contextual
-//! words (§2): a name, such as a sort key, can be any of them, so
-//! `order by { desc desc }` sorts `desc` the other way. A quoted name is
-//! never the word, as its text has its backticks. The braces after
-//! `by` are the clause's own, so they open no body in a head (§6.1).
+//! The words but `where` are contextual (§2): a name, such as a sort key,
+//! can be any of them, so `order by { desc desc }` sorts `desc` the other
+//! way. A quoted name is never the word, as its text has its backticks.
+//! The braces after `by` are the clause's own, so they open no body in a
+//! head (§6.1).
 //!
 //! A clause applies to everything before it, so `a join b where p` is
 //! `(a join b) where p`. Its own operands take any expression but a
@@ -28,7 +30,7 @@ use rocoto_ir::Span;
 use super::Parser;
 use super::error::ParseError;
 use super::operand::Parsed;
-use crate::ast::{Clause, ClauseKind, ExprKind, Order, Prec, SortKey};
+use crate::ast::{Clause, ClauseKind, ExprKind, Group, Order, Prec, SortKey};
 use crate::lexer::Punct;
 
 use super::error::Expected;
@@ -51,10 +53,7 @@ impl Parser<'_> {
     /// `base order by { … } offset m limit n`, from after its `order`, at
     /// `at`.
     pub(super) fn order_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
-        match self.peek(0)? {
-            Some(word) if self.is_word(word, "by") => self.bump(),
-            _ => return Err(self.unexpected(Expected::By)?),
-        }
+        self.by()?;
         self.expect(Punct::LBrace)?;
         self.deeper(at)?;
         let (keys, _, close) = self.list(Punct::RBrace, |p| Ok((p.sort_key()?, 0)))?;
@@ -80,6 +79,42 @@ impl Parser<'_> {
             }),
         });
         Parsed::node(kind, span, &depths, at)
+    }
+
+    /// `base group x by { … }`, from after its `group`, at `at`.
+    pub(super) fn group_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        let name = self.ident()?;
+        self.by()?;
+        self.expect(Punct::LBrace)?;
+        let (keys, _, close) = self.list(Punct::RBrace, |p| Ok((p.ident()?, 0)))?;
+        let span = base.outer.to(close);
+        let kind = ExprKind::Clause(Clause {
+            base: Box::new(base.expr),
+            kind: ClauseKind::Group(Group { name, keys }),
+        });
+        Parsed::node(kind, span, &[base.depth], at)
+    }
+
+    /// `base ungroup x`, from after its `ungroup`, at `at`.
+    pub(super) fn ungroup_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        let name = self.ident()?;
+        let span = base.outer.to(name.span);
+        let kind = ExprKind::Clause(Clause {
+            base: Box::new(base.expr),
+            kind: ClauseKind::Ungroup(name),
+        });
+        Parsed::node(kind, span, &[base.depth], at)
+    }
+
+    /// The word `by`, which must be next.
+    fn by(&mut self) -> Result<(), ParseError> {
+        match self.peek(0)? {
+            Some(word) if self.is_word(word, "by") => {
+                self.bump();
+                Ok(())
+            }
+            _ => Err(self.unexpected(Expected::By)?),
+        }
     }
 
     /// A sort key: a name, then perhaps `asc` or `desc`.

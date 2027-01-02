@@ -40,7 +40,7 @@ pub mod string;
 pub mod ty;
 
 pub use braces::{BraceForm, Entry, Spread, Tuple};
-pub use clause::{Clause, ClauseKind, Order, SortKey};
+pub use clause::{Clause, ClauseKind, Group, Order, SortKey};
 pub use closure::{Closure, ClosureParam};
 pub use control::{Arm, Branch, For, If, Match, While};
 pub use expr::{Assoc, BinaryOp, Expr, ExprKind, Number, NumberKind, Path, Prec, UnaryOp};
