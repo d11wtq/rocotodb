@@ -8,7 +8,7 @@
 //!   let n: i64 = 0;                   Let { n, i64, 0 }
 //!   stored let ids: sequence<i64>;    Let { stored, ids, sequence<i64> }
 //!   let r: R key { a } = [];          Let { r, R, keys [{ a }], [] }
-//!   let v = virtual r key { a };      Let { v, view, r, keys [{ a }] }
+//!   virtual let v: _ key { a } = r;   Let { view, v, _, keys [{ a }], r }
 //!   stored const MAX: i32 = 100;      Const { stored, MAX, i32, 100 }
 //!   total := total + 1;               Assign [total := total + 1]
 //!   a := b, b := a;                   Assign [a := b, b := a]
@@ -62,14 +62,14 @@ pub struct Let {
     pub name_span: Span,
     /// Its type, if written: `let n: i32 = 0`.
     pub ty: Option<Type>,
-    /// Its value, if written. Only a `let` with a type can leave it out,
-    /// as a relvar that starts empty or a sequence does (§9).
+    /// Its value, if written. Only a `let` with a type written out, not
+    /// `_`, can leave it out, as a relvar that starts empty or a
+    /// sequence does, and a view never does (§9).
     pub value: Option<Expr>,
-    /// Whether it is a view, `let v = virtual e`: a named expression,
+    /// Whether it is a view, `virtual let v = e`: a named expression,
     /// evaluated each time it is read (§9). A view has a value.
     pub view: bool,
-    /// Its keys and foreign keys, in order: after the type, or after a
-    /// view's expression.
+    /// Its keys and foreign keys, in order, after its type.
     pub keys: Vec<Key>,
 }
 
