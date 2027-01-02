@@ -62,6 +62,7 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 - source spans and names;
 - the scalar types of §3.1, with decimal arithmetic's result types and
   the time types' precisions, and a value type for each;
+- array and option types (§3.3, §3.5);
 - headings, sorted by name, and the tuple and relation types made from
   them, with their values: a tuple as its heading and a row of values in
   the heading's order, and a relation as its heading and a sorted set of
@@ -594,5 +595,9 @@ Authentication comes before the server listens on anything but loopback
 
 ## Shortcuts
 
-None yet. Each one taken goes here, with a `Shortcut:` comment in the
-code where it is.
+Each one taken goes here, with a `Shortcut:` comment in the code where
+it is.
+
+- **Arrays and options can't be stored yet** (`rocoto-storage`,
+  `DecodeError::NotYet`). The IR has their types but no values of them,
+  so there is nothing yet to encode. They come with their values.

@@ -117,6 +117,7 @@ pub fn decode(ty: &Type, input: &mut &[u8]) -> Result<Value, DecodeError> {
         Type::Scalar(t) => decode_scalar(*t, input).map(Value::Scalar),
         Type::Tuple(heading) => decode_tuple(heading, input).map(Value::Tuple),
         Type::Relation(_) => Err(DecodeError::NotKeyable { ty: ty.clone() }),
+        Type::Array(_) | Type::Option(_) => Err(DecodeError::NotYet { ty: ty.clone() }),
     }
 }
 
@@ -207,8 +208,25 @@ pub(crate) fn invalid(ty: &Type) -> DecodeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rocoto_ir::types::{Heading, IntType};
+    use crate::encoding::stored::decode_stored;
+    use rocoto_ir::types::{Element, Heading, IntType};
     use rocoto_ir::values::{IntValue, Relation};
+
+    #[test]
+    fn arrays_and_options_have_none_yet() {
+        let i = Element::new(IntType::I32.into()).unwrap();
+        for ty in [Type::Array(i.clone()), Type::Option(i)] {
+            assert_eq!(
+                decode_all(&ty, &[]),
+                Err(DecodeError::NotYet { ty: ty.clone() })
+            );
+            let mut input = &[][..];
+            assert_eq!(
+                decode_stored(&ty, &mut input),
+                Err(DecodeError::NotYet { ty })
+            );
+        }
+    }
 
     #[test]
     fn relations_have_no_key_encoding() {

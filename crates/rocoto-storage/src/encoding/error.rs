@@ -62,6 +62,12 @@ pub enum DecodeError {
         /// Its type.
         ty: Type,
     },
+    /// Shortcut: values of this type have no encoding yet: an array or
+    /// an option, whose values the IR can't hold yet.
+    NotYet {
+        /// Its type.
+        ty: Type,
+    },
     /// The key is longer than any key that can be stored, so no write
     /// made it.
     TooLong {
@@ -87,6 +93,9 @@ impl fmt::Display for DecodeError {
             DecodeError::NotKeyable { ty } => {
                 write!(f, "a value of type `{ty}` cannot be part of a key")
             }
+            DecodeError::NotYet { ty } => {
+                write!(f, "values of type `{ty}` cannot be stored yet")
+            }
             DecodeError::TooLong { len, max } => {
                 write!(
                     f,
@@ -102,12 +111,12 @@ impl std::error::Error for DecodeError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rocoto_ir::types::{Heading, ScalarType};
+    use rocoto_ir::types::{Element, Heading, ScalarType};
 
     #[test]
     fn every_error_says_what_went_wrong() {
         let rel = Type::Relation(Heading::empty());
-        let cases: [(String, &str); 8] = [
+        let cases: [(String, &str); 9] = [
             (
                 EncodeError::NotKeyable { ty: rel.clone() }.to_string(),
                 "a value of type `relation {}` cannot be part of a key",
@@ -138,6 +147,13 @@ mod tests {
             (
                 DecodeError::NotKeyable { ty: rel }.to_string(),
                 "a value of type `relation {}` cannot be part of a key",
+            ),
+            (
+                DecodeError::NotYet {
+                    ty: Type::Array(Element::new(ScalarType::Str.into()).unwrap()),
+                }
+                .to_string(),
+                "values of type `str[]` cannot be stored yet",
             ),
             (
                 DecodeError::TooLong { len: 9, max: 8 }.to_string(),

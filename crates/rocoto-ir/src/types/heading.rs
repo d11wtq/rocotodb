@@ -46,9 +46,11 @@
 //! a short name) and its type's size, where a scalar
 //! type's is 1. `Heading::new` refuses one larger than [`MAX_TYPE_SIZE`].
 //!
-//! Every way to make a nested type goes through `Heading::new`, so both
-//! limits hold however a type is built: from a script, from the catalog,
-//! or in a test.
+//! Arrays and options nest too, and [`crate::types::Element::new`]
+//! enforces the same two limits for them. Every way to make a nested
+//! type goes through one of the two constructors, so both limits hold
+//! however a type is built: from a script, from the catalog, or in a
+//! test.
 
 use std::fmt;
 use std::sync::Arc;
@@ -65,8 +67,8 @@ pub struct Attribute {
     pub ty: Type,
 }
 
-/// The deepest a type may nest: how many tuple and relation types may sit
-/// one inside another. Real schemas nest a few levels; this leaves room for
+/// The deepest a type may nest: how many tuple, relation, array and
+/// option types may sit one inside another. Real schemas nest a few levels; this leaves room for
 /// generated ones while keeping recursion far from the stack's limit.
 pub const MAX_TYPE_DEPTH: u32 = 64;
 
@@ -236,7 +238,7 @@ impl fmt::Display for HeadingError {
             }
             HeadingError::TooDeep { depth } => write!(
                 f,
-                "a type nests {depth} tuples or relations deep, \
+                "a type nests {depth} levels deep, in tuples, relations, arrays and options, \
                  more than the {MAX_TYPE_DEPTH} allowed"
             ),
             HeadingError::TooLarge { size } => write!(
@@ -315,7 +317,7 @@ mod tests {
         assert_eq!(err, HeadingError::TooDeep { depth: 65 });
         assert_eq!(
             err.to_string(),
-            "a type nests 65 tuples or relations deep, more than the 64 allowed"
+            "a type nests 65 levels deep, in tuples, relations, arrays and options, more than the 64 allowed"
         );
     }
 
