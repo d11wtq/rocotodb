@@ -88,6 +88,7 @@ fn stmt(out: &mut impl Write, s: &Stmt) -> fmt::Result {
     match &s.kind {
         StmtKind::Let(l) => decl::let_decl(out, l),
         StmtKind::Const(c) => decl::const_decl(out, c),
+        StmtKind::Type(t) => decl::type_decl(out, t),
         StmtKind::Assign(assigns) => {
             for (i, a) in assigns.iter().enumerate() {
                 if i > 0 {

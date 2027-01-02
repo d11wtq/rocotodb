@@ -6,13 +6,15 @@
 //! ```text
 //!   let x = e      a declaration, with a type if `: T` follows the name
 //!   const X = e    a constant (§9), read by [`super::decl`] as `let` is
+//!   type t = T     a type (§3.2), read by [`super::type_decl`]
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
 //!
 //! `stored` before a declaration puts it in the catalog (§9), and
 //! `virtual` before a `let` makes it a view. They are contextual words
-//! (§2), so each is a prefix only there, and a name anywhere else. A stored declaration is a
+//! (§2), so each is a prefix only there: `stored` before `let`, `const`
+//! or `type`, and `virtual` before `let`. A stored declaration is a
 //! statement only at the top level of a script: anything declared in a
 //! block or a body is local to it, and a stored object outlives them.
 //!
@@ -105,18 +107,29 @@ impl Parser<'_> {
         let Some(first) = self.peek(0)? else {
             return Err(self.unexpected(Expected::Operand)?);
         };
-        if let Some((stored, view, word)) = self.declaration_ahead(first)? {
-            if stored && !top {
-                let kind = ParseErrorKind::NotAtTopLevel("stored");
-                return Err(ParseError {
-                    kind,
-                    span: first.span,
-                });
-            }
+        let next = self.peek(1)?;
+        let stored_type =
+            self.is_word(first, "stored") && next.is_some_and(|t| self.is_word(t, "type"));
+        let declaration = self.declaration_ahead(first)?;
+        if (stored_type || declaration.is_some_and(|(stored, ..)| stored)) && !top {
+            let kind = ParseErrorKind::NotAtTopLevel("stored");
+            return Err(ParseError {
+                kind,
+                span: first.span,
+            });
+        }
+        if stored_type {
+            self.bump();
+            return self.type_decl(first, true);
+        }
+        if let Some((stored, view, word)) = declaration {
             for _ in 0..usize::from(stored) + usize::from(view) {
                 self.bump();
             }
             return self.declaration(first, word, stored, view);
+        }
+        if self.is_word(first, "type") && self.type_decl_ahead()? {
+            return self.type_decl(first, false);
         }
         if let Some(block) = self.block_like()? {
             let stmt = Stmt {

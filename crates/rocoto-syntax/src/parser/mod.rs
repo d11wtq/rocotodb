@@ -45,6 +45,7 @@ pub mod stmt;
 pub mod string;
 pub mod tuple;
 pub mod ty;
+pub mod type_decl;
 
 use std::collections::VecDeque;
 

@@ -78,7 +78,7 @@ buffer writes, read through their buffer by key or by scan, and commit
 with a check for write conflicts, and savepoints inside them.
 
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
-for scripts of declarations (`let` and `const`, either of them `stored` and named by a path, with a relvar's keys and views), assignment and expressions: names, numbers,
+for scripts of declarations (`let`, `const` and `type`, any of them `stored` and named by a path, with a relvar's keys and views), assignment and expressions: names, numbers,
 strings, operators, fields, calls, indexing, tuples, the brace form,
 blocks, `if`, `while`, `match`, `for`, `break`, `continue`, `return`, closures, `x is p`, and the clauses `where`, `rename`, `group … by`, `ungroup`, `order by … offset … limit` and `traverse`; for types, as in `let n: option<i32> = …`; and for patterns, as
 in `s @ shipped | pending`. Each has a fuzz target.
