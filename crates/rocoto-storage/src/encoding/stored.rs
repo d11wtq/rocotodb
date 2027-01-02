@@ -73,7 +73,9 @@ pub fn decode_stored(ty: &Type, input: &mut &[u8]) -> Result<Value, DecodeError>
             }
             Ok(Value::Relation(relation))
         }
-        Type::Array(_) | Type::Option(_) => Err(DecodeError::NotYet { ty: ty.clone() }),
+        Type::Array(_) | Type::Option(_) | Type::Named(_) => {
+            Err(DecodeError::NotYet { ty: ty.clone() })
+        }
     }
 }
 

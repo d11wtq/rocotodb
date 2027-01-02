@@ -117,7 +117,9 @@ pub fn decode(ty: &Type, input: &mut &[u8]) -> Result<Value, DecodeError> {
         Type::Scalar(t) => decode_scalar(*t, input).map(Value::Scalar),
         Type::Tuple(heading) => decode_tuple(heading, input).map(Value::Tuple),
         Type::Relation(_) => Err(DecodeError::NotKeyable { ty: ty.clone() }),
-        Type::Array(_) | Type::Option(_) => Err(DecodeError::NotYet { ty: ty.clone() }),
+        Type::Array(_) | Type::Option(_) | Type::Named(_) => {
+            Err(DecodeError::NotYet { ty: ty.clone() })
+        }
     }
 }
 
@@ -213,9 +215,13 @@ mod tests {
     use rocoto_ir::values::{IntValue, Relation};
 
     #[test]
-    fn arrays_and_options_have_none_yet() {
+    fn arrays_options_and_declared_types_have_none_yet() {
         let i = Element::new(IntType::I32.into()).unwrap();
-        for ty in [Type::Array(i.clone()), Type::Option(i)] {
+        for ty in [
+            Type::Array(i.clone()),
+            Type::Option(i),
+            Type::Named("qty".into()),
+        ] {
             assert_eq!(
                 decode_all(&ty, &[]),
                 Err(DecodeError::NotYet { ty: ty.clone() })
