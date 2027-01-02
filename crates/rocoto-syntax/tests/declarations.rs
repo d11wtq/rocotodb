@@ -433,3 +433,20 @@ fn a_declared_name_can_be_a_path_in_a_namespace() {
     assert!(!one("let a::b = 1").same_shape(&one("let b = 1")));
     assert!(!one("const a::b = 1").same_shape(&one("const b = 1")));
 }
+
+#[test]
+fn each_key_says_where_it_was_written() {
+    let source = "let sp: relation { s: i32, p: i32 } key { s, p } foreign key { s } in app::s = r";
+    let s = parse_script(source).unwrap();
+    let StmtKind::Let(l) = &s.stmts[0].kind else {
+        panic!()
+    };
+    let spans: Vec<_> = l.keys.iter().map(|k| k.span.text(source)).collect();
+    assert_eq!(
+        spans,
+        [Some("key { s, p }"), Some("foreign key { s } in app::s")]
+    );
+    // A key's span is not part of its shape.
+    let one = |source: &str| parse_script(source).unwrap().stmts.remove(0);
+    assert!(one("let r: _ key {a} = x").same_shape(&one("let r: _ key { a } = x")));
+}
