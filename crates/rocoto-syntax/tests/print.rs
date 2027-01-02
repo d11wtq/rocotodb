@@ -12,9 +12,9 @@ use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{
     Arm, Assign, BinaryOp, Block, BraceForm, Branch, Call, Clause, ClauseKind, Closure,
     ClosureParam, Entry, Expr, ExprKind, Field, FieldPattern, Fields, For, Heading, HeadingEntry,
-    Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Path, Pattern, PatternKind, Rest,
-    Script, ShapeSpread, Spread, Stmt, StmtKind, Str, StrPart, Tuple, Type, TypeArg, TypeKind,
-    UnaryOp, While,
+    Ident, If, Index, Let, Match, MethodCall, Number, NumberKind, Order, Path, Pattern,
+    PatternKind, Rest, Script, ShapeSpread, SortKey, Spread, Stmt, StmtKind, Str, StrPart, Tuple,
+    Type, TypeArg, TypeKind, UnaryOp, While,
 };
 use rocoto_syntax::lexer::{Punct, Radix, TokenKind};
 use rocoto_syntax::parser::MAX_DEPTH;
@@ -89,6 +89,12 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("{ (({ a; }) + b) * c }", "{ ({ a; } + b) * c }"),
         ("{ ({ ({ a; }) + b; }) - c }", "{ ({ ({ a; }) + b; }) - c }"),
         ("{ ({ a; }).f }", "{ ({ a; }).f }"),
+        // A statement that begins with a block, then a clause.
+        ("{ ({ a; }) where p }", "{ ({ a; }) where p }"),
+        (
+            "{ (({ a; }) order by { k }) { b } }",
+            "{ ({ a; }) order by { k } { b } }",
+        ),
         ("-((-1).abs())", "--1.abs()"),
         ("-((a + 1).abs())", "-(a + 1).abs()"),
         ("-((1.a)())", "-(1.a)()"),
@@ -289,6 +295,81 @@ fn parentheses_are_written_only_where_the_tree_needs_them() {
         ("f((r where p))", "f(r where p)"),
         ("if (r where p) { a }", "if r where p { a }"),
         ("if r where (t { a }) { b }", "if r where (t { a }) { b }"),
+        // A bare `return` would take `order` or `limit` as its value.
+        ("(return) order by { k }", "(return) order by { k }"),
+        (
+            "(r where (return)) order by { k }",
+            "r where (return) order by { k }",
+        ),
+        (
+            "r order by { k } offset (return) limit 1",
+            "r order by { k } offset (return) limit 1",
+        ),
+        (
+            "r order by { k } offset (a + (return)) limit 1",
+            "r order by { k } offset a + (return) limit 1",
+        ),
+        (
+            "r order by { k } offset (return)",
+            "r order by { k } offset return",
+        ),
+        ("(return r) order by { k }", "(return r) order by { k }"),
+        (
+            "r order by { k } limit (return a)",
+            "r order by { k } limit return a",
+        ),
+        (
+            "(r order by { k } limit (return a)) where b",
+            "r order by { k } limit (return a) where b",
+        ),
+        (
+            "(r order by { k } offset (a where b))",
+            "r order by { k } offset (a where b)",
+        ),
+        ("(r order by { k }) where b", "r order by { k } where b"),
+        ("(r order by { k }) + 1", "(r order by { k }) + 1"),
+        (
+            "for t in (r order by { k }) { t }",
+            "for t in r order by { k } { t }",
+        ),
+        ("r order by { a asc, b desc, }", "r order by { a, b desc }"),
+        ("r order by { }", "r order by {}"),
+        (
+            "r order by {} offset (return (a order by {})) limit n",
+            "r order by {} offset return (a order by {}) limit n",
+        ),
+        (
+            "r order by {} offset (return (a order by {} offset m)) limit n",
+            "r order by {} offset return (a order by {} offset m) limit n",
+        ),
+        (
+            "r order by {} offset (return (a order by {} limit m)) limit n",
+            "r order by {} offset return a order by {} limit m limit n",
+        ),
+        (
+            "(return (x order by { k })) > y",
+            "(return x order by { k }) > y",
+        ),
+        // A brace form applies to a clause that ends in its own `}`.
+        ("(r order by { k }) { a }", "r order by { k } { a }"),
+        (
+            "((r order by { k }) { a }) { b }",
+            "r order by { k } { a } { b }",
+        ),
+        ("((r order by { k }) { a }).f", "(r order by { k } { a }).f"),
+        (
+            "x + ((r order by { k }) { a })",
+            "x + (r order by { k } { a })",
+        ),
+        (
+            "((r order by { k } limit n) { a })",
+            "(r order by { k } limit n) { a }",
+        ),
+        ("((r where p) { a })", "(r where p) { a }"),
+        (
+            "for t in ((r order by { k }) { a }) { t }",
+            "for t in (r order by { k } { a }) { t }",
+        ),
         (
             "{ ...|x| (return) except { a } }",
             "{ ...|x| (return) except { a } }",
@@ -470,6 +551,9 @@ fn name() -> impl Strategy<Value = Name> + Clone {
         "[a-z_][a-z0-9_]{0,3}[?!]?",
         Just("where".to_owned()),
         Just("join".to_owned()),
+        // The words of `order by`, which are contextual (§2).
+        prop::sample::select(&["order", "by", "desc", "asc", "offset", "limit"][..])
+            .prop_map(str::to_owned),
         Just("_".to_owned()),
         Just("where?".to_owned()),
         Just("except".to_owned()),
@@ -668,6 +752,28 @@ fn tree() -> impl Strategy<Value = Expr> + Clone {
                 base: Box::new(base),
                 kind: ClauseKind::Where(Box::new(p)),
             }))),
+            (
+                inner.clone(),
+                prop::collection::vec((name(), prop::bool::ANY), 0..3),
+                prop::option::of(inner.clone()),
+                prop::option::of(inner.clone()),
+            )
+                .prop_map(|(base, keys, offset, limit)| node(ExprKind::Clause(
+                    Clause {
+                        base: Box::new(base),
+                        kind: ClauseKind::Order(Order {
+                            keys: keys
+                                .into_iter()
+                                .map(|(name, descending)| SortKey {
+                                    name: ident(name),
+                                    descending,
+                                })
+                                .collect(),
+                            offset: offset.map(Box::new),
+                            limit: limit.map(Box::new),
+                        }),
+                    }
+                ))),
             (
                 prop::collection::vec((pattern(), prop::option::of(ty())), 0..3),
                 inner.clone()

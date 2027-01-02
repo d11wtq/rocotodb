@@ -23,7 +23,7 @@
 //! expressions ([`parse_script`]): names, numbers, strings, operators,
 //! fields, calls, indexing, tuples, the brace form, blocks, `if`,
 //! `while`, `match`, `for`, `break`, `continue`, `return`, closures,
-//! `x is p` and the `where` clause.
+//! `x is p`, and the clauses `where` and `order by … offset … limit`.
 //! It reads
 //! types too ([`parse_type`]), as in `let n: option<i32> = …`, and
 //! patterns ([`parse_pattern`]), as in `s @ shipped | pending`. The

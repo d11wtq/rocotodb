@@ -6,7 +6,16 @@
 //!
 //! ```text
 //!   where = expr "where" expr, the predicate with no clause in it
+//!   order = expr "order" "by" "{" [key {"," key} [","]] "}"
+//!           ["offset" expr] ["limit" expr], each count with no clause
+//!   key   = name ["asc" | "desc"]
 //! ```
+//!
+//! `order`, `by`, `offset`, `limit`, `asc` and `desc` are contextual
+//! words (§2): a name, such as a sort key, can be any of them, so
+//! `order by { desc desc }` sorts `desc` the other way. A quoted name is
+//! never the word, as its text has its backticks. The braces after
+//! `by` are the clause's own, so they open no body in a head (§6.1).
 //!
 //! A clause applies to everything before it, so `a join b where p` is
 //! `(a join b) where p`. Its own operands take any expression but a
@@ -19,7 +28,10 @@ use rocoto_ir::Span;
 use super::Parser;
 use super::error::ParseError;
 use super::operand::Parsed;
-use crate::ast::{Clause, ClauseKind, ExprKind, Prec};
+use crate::ast::{Clause, ClauseKind, ExprKind, Order, Prec, SortKey};
+use crate::lexer::Punct;
+
+use super::error::Expected;
 
 impl Parser<'_> {
     /// `base where p`, from after its `where`, at `at`.
@@ -34,5 +46,68 @@ impl Parser<'_> {
             kind: ClauseKind::Where(Box::new(predicate.expr)),
         });
         Parsed::node(kind, span, &depths, at)
+    }
+
+    /// `base order by { … } offset m limit n`, from after its `order`, at
+    /// `at`.
+    pub(super) fn order_clause(&mut self, base: Parsed, at: Span) -> Result<Parsed, ParseError> {
+        match self.peek(0)? {
+            Some(word) if self.is_word(word, "by") => self.bump(),
+            _ => return Err(self.unexpected(Expected::By)?),
+        }
+        self.expect(Punct::LBrace)?;
+        self.deeper(at)?;
+        let (keys, _, close) = self.list(Punct::RBrace, |p| Ok((p.sort_key()?, 0)))?;
+        let offset = self.count("offset")?;
+        let limit = self.count("limit")?;
+        self.shallower();
+        let end = limit
+            .as_ref()
+            .or(offset.as_ref())
+            .map_or(close, |c| c.outer);
+        let span = base.outer.to(end);
+        let depths = [
+            base.depth,
+            offset.as_ref().map_or(0, |c| c.depth),
+            limit.as_ref().map_or(0, |c| c.depth),
+        ];
+        let kind = ExprKind::Clause(Clause {
+            base: Box::new(base.expr),
+            kind: ClauseKind::Order(Order {
+                keys,
+                offset: offset.map(|c| Box::new(c.expr)),
+                limit: limit.map(|c| Box::new(c.expr)),
+            }),
+        });
+        Parsed::node(kind, span, &depths, at)
+    }
+
+    /// A sort key: a name, then perhaps `asc` or `desc`.
+    fn sort_key(&mut self) -> Result<SortKey, ParseError> {
+        let name = self.ident()?;
+        let descending = match self.peek(0)? {
+            Some(w) if self.is_word(w, "desc") => {
+                self.bump();
+                true
+            }
+            Some(w) if self.is_word(w, "asc") => {
+                self.bump();
+                false
+            }
+            _ => false,
+        };
+        Ok(SortKey { name, descending })
+    }
+
+    /// `word n`, if `word` is next: an `offset` or a `limit`, whose count
+    /// takes no clause.
+    fn count(&mut self, word: &str) -> Result<Option<Parsed>, ParseError> {
+        match self.peek(0)? {
+            Some(w) if self.is_word(w, word) => {
+                self.bump();
+                Ok(Some(self.climb(Prec::Or)?))
+            }
+            _ => Ok(None),
+        }
     }
 }

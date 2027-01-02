@@ -300,6 +300,9 @@ fn tree() -> impl Strategy<Value = String> {
                 .prop_map(|(i, b)| format!("for {{ a, ... }} in ({i}) {{ ({b}); }}")),
             inner.clone().prop_map(|a| format!("(return ({a}))")),
             (inner.clone(), inner.clone()).prop_map(|(a, p)| format!("(({a}) where ({p}))")),
+            (inner.clone(), inner.clone(), inner.clone()).prop_map(|(a, m, n)| {
+                format!("(({a}) order by {{ k desc, j }} offset ({m}) limit ({n}))")
+            }),
             inner
                 .clone()
                 .prop_map(|a| format!("(|x, {{ y, ... }}: tuple {{}}| ({a}))")),
