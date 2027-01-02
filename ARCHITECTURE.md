@@ -183,12 +183,12 @@ A declared type is only a name in another type, so these limits bound a
 type as written, not as it would be with every name replaced by its
 definition. Nothing in the IR makes that replacement: a walk over a type
 stops at a name, and one that follows names to their definitions goes
-through the catalog. Replacing names could not be bounded in general
-anyway, since an enum can hold itself. So the checker, which adds
-definitions to the catalog, bounds what following them can cost: a
-definition's depth and size counting those of the definitions it names,
-each once for every time it appears, with a name that leads back to
-itself counted as a name. The same two limits apply to that.
+through the catalog. So the checker, which adds definitions to the
+catalog, bounds what following them can cost: a definition's depth and
+size counting those of the definitions it names, each once for every
+time it appears. The same two limits apply to that. Following names
+always ends, since version 1 has no recursive types (§3.5): a type
+cannot name itself, directly or through other types.
 
 Depth does not bound the work, though. Headings, tuples and relations
 share their parts through `Arc`s, so a value whose two attributes hold
