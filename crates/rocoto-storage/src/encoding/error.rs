@@ -62,8 +62,8 @@ pub enum DecodeError {
         /// Its type.
         ty: Type,
     },
-    /// Shortcut: values of this type have no encoding yet: an array or
-    /// an option, whose values the IR can't hold yet.
+    /// Shortcut: values of this type have no encoding yet: an array, an
+    /// option or a declared type, whose values the IR can't hold yet.
     NotYet {
         /// Its type.
         ty: Type,
@@ -111,7 +111,7 @@ impl std::error::Error for DecodeError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rocoto_ir::types::{Element, Heading, ScalarType};
+    use rocoto_ir::types::{Heading, ScalarType};
 
     #[test]
     fn every_error_says_what_went_wrong() {
@@ -150,10 +150,10 @@ mod tests {
             ),
             (
                 DecodeError::NotYet {
-                    ty: Type::Array(Element::new(ScalarType::Str.into()).unwrap()),
+                    ty: Type::Named("qty".into()),
                 }
                 .to_string(),
-                "values of type `str[]` cannot be stored yet",
+                "values of type `qty` cannot be stored yet",
             ),
             (
                 DecodeError::TooLong { len: 9, max: 8 }.to_string(),

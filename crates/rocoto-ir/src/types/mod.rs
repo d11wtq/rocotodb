@@ -40,6 +40,7 @@
 use std::fmt;
 
 pub mod decimal;
+pub mod def;
 pub mod element;
 pub mod float;
 pub mod heading;
@@ -48,6 +49,7 @@ pub mod time;
 pub mod ty;
 
 pub use decimal::{DecimalType, DecimalTypeError, MAX_DECIMAL_PRECISION};
+pub use def::{TypeBody, TypeDef, TypeDefError, TypeName, Variant, VariantFields};
 pub use element::Element;
 pub use float::FloatType;
 pub use heading::{Attribute, Heading, HeadingError, MAX_TYPE_DEPTH, MAX_TYPE_SIZE};

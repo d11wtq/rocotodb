@@ -63,6 +63,8 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
 - the scalar types of §3.1, with decimal arithmetic's result types and
   the time types' precisions, and a value type for each;
 - array and option types (§3.3, §3.5);
+- declared types by name, with their definitions: a base type, or an
+  enum's variants (§3.2);
 - headings, sorted by name, and the tuple and relation types made from
   them, with their values: a tuple as its heading and a row of values in
   the heading's order, and a relation as its heading and a sorted set of
@@ -161,11 +163,22 @@ Dropping is a recursion too, through Rust's drop glue, so `Expr`, `Type`
 and `Pattern` implement `Drop` to free their children inside the guard.
 Later passes that recurse on the AST or IR use the same guard.
 
-Types nest too, through tuple and relation attributes, and the IR
-recurses down them. `rocoto_ir::types::Heading::new` refuses a type that
-nests more than 64 deep (`MAX_TYPE_DEPTH`). Every nested type is built
-through it, so the limit holds for types from the catalog as well as
-from scripts.
+Types nest too, through tuple and relation attributes, arrays and
+options, and the IR recurses down them. `rocoto_ir::types::Heading::new`
+and `Element::new` refuse a type that nests more than 64 deep
+(`MAX_TYPE_DEPTH`). Every nested type is built through them, so the
+limit holds for types from the catalog as well as from scripts.
+
+A declared type is only a name in another type, so these limits bound a
+type as written, not as it would be with every name replaced by its
+definition. Nothing in the IR makes that replacement: a walk over a type
+stops at a name, and one that follows names to their definitions goes
+through the catalog. Replacing names could not be bounded in general
+anyway, since an enum can hold itself. So the checker, which adds
+definitions to the catalog, bounds what following them can cost: a
+definition's depth and size counting those of the definitions it names,
+each once for every time it appears, with a name that leads back to
+itself counted as a name. The same two limits apply to that.
 
 Depth does not bound the work, though. Headings, tuples and relations
 share their parts through `Arc`s, so a value whose two attributes hold
@@ -594,6 +607,7 @@ Authentication comes before the server listens on anything but loopback
 Each one taken goes here, with a `Shortcut:` comment in the code where
 it is.
 
-- **Arrays and options can't be stored yet** (`rocoto-storage`,
-  `DecodeError::NotYet`). The IR has their types but no values of them,
-  so there is nothing yet to encode. They come with their values.
+- **Arrays, options and declared types can't be stored yet**
+  (`rocoto-storage`, `DecodeError::NotYet`). The IR has their types but
+  no values of them, so there is nothing yet to encode. They come with
+  their values.
