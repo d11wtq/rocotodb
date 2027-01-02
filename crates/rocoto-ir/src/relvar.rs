@@ -28,8 +28,8 @@
 //! - no key written, where the whole heading, the default, holds one.
 //!
 //! The same goes for a foreign key's attributes, in this relvar. Whether
-//! the target is a relvar, with those attributes as a key, is for the
-//! checker, which has the catalog. So is whether a declared type in a
+//! the target is a relvar, with those attributes holding one of its
+//! keys, is for the checker, which has the catalog. So is whether a declared type in a
 //! key holds a relation: the IR sees only its name.
 
 use std::fmt;
@@ -80,7 +80,8 @@ impl fmt::Display for Key {
     }
 }
 
-/// A foreign key: attributes whose values must be a key of `target`'s.
+/// A foreign key: attributes whose values must be those of a tuple of
+/// `target`, and which hold one of its keys, so they name one tuple.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ForeignKey {
     /// The attributes, in this relvar and in the target.
