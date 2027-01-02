@@ -10,12 +10,13 @@
 //! what a refused one would have declared is then refused too, as
 //! `name.unknown`.
 //!
-//! **Not yet:** every statement but a type or relvar declaration is
-//! `type.not_yet`.
+//! **Not yet:** every statement but a declaration of a type, relvar or
+//! constant is `type.not_yet`.
 
 use rocoto_syntax::ast::{Script, StmtKind};
 
 use crate::catalog::Catalog;
+use crate::constant::check_const;
 use crate::error::{CheckError, CheckErrorKind};
 use crate::relvar::check_let;
 use crate::type_decl::check_type_decl;
@@ -39,8 +40,11 @@ pub fn check_script(script: &Script, catalog: &mut Catalog) -> Vec<CheckError> {
         let checked = match &stmt.kind {
             StmtKind::Type(decl) => check_type_decl(decl, catalog).map(|_| ()),
             StmtKind::Let(decl) => check_let(decl, catalog).map(|_| ()),
+            StmtKind::Const(decl) => check_const(decl, catalog).map(|_| ()),
             _ => Err(CheckError {
-                kind: CheckErrorKind::NotYet("a statement other than a type or relvar declaration"),
+                kind: CheckErrorKind::NotYet(
+                    "a statement other than a declaration of a type, relvar or constant",
+                ),
                 span: stmt.span,
             }),
         };

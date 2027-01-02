@@ -25,6 +25,7 @@
 // Modules are public, so their explanatory docs appear in rustdoc; the
 // items most callers need are re-exported here too.
 pub mod catalog;
+pub mod constant;
 pub mod error;
 pub mod expr;
 pub mod literal;
@@ -34,6 +35,7 @@ pub mod type_decl;
 pub mod types;
 
 pub use catalog::{Catalog, Declared};
+pub use constant::check_const;
 pub use error::{CheckError, CheckErrorKind};
 pub use expr::check_expr;
 pub use relvar::check_let;
