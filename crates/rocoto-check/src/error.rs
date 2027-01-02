@@ -60,8 +60,8 @@ pub enum CheckErrorKind {
         /// The name.
         name: rocoto_ir::Name,
     },
-    /// A type whose base holds the type itself, as `type a = a[]`: only
-    /// an enum can hold itself (§3.2).
+    /// A type that holds itself, as `type a = a[]` does: version 1 has
+    /// no recursive types (§3.5).
     Cycle {
         /// The type's name.
         name: String,
@@ -114,8 +114,8 @@ impl fmt::Display for CheckError {
             }
             CheckErrorKind::Cycle { name } => write!(
                 f,
-                "`{name}` holds itself in its base type; only an enum can, \
-                 as `type tree = enum {{ leaf(i32), node(tree, tree) }}` does"
+                "`{name}` holds itself, and version 1 has no recursive types; \
+                 a tree is better as a relation, walked with `traverse`"
             ),
             CheckErrorKind::TypeArguments { ty, takes } => write!(f, "`{ty}` takes {takes}"),
             CheckErrorKind::Decimal(e) => e.fmt(f),
