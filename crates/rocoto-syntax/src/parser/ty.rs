@@ -27,11 +27,13 @@
 //! node, `<…>`, heading and pair of parentheses is a level. Arguments
 //! are read by [`super::generic`], and headings by [`super::heading`].
 //! `tuple` and `relation` are contextual words (§2): they begin a heading
-//! only when `{` follows, and are names otherwise.
+//! only when `{` follows, and are names otherwise. So is `enum`, and
+//! `enum {` is refused here with a help: an enum is a declaration's base
+//! only, read by [`super::type_decl`], and named where it is used.
 
 use rocoto_ir::{Name, Span};
 
-use super::error::{Expected, ParseError};
+use super::error::{Expected, ParseError, ParseErrorKind};
 use super::{Parser, too_deep};
 use crate::ast::{Path, Type, TypeKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
@@ -132,6 +134,17 @@ impl Parser<'_> {
                 })
             }
             TokenKind::Ident | TokenKind::QuotedName => {
+                // A declaration's `enum { … }` is read before its type is, so
+                // one here is where a type is written (§3.2).
+                if self.is_word(first, "enum")
+                    && self.peek(1)?.map(|t| t.kind) == Some(TokenKind::Punct(Punct::LBrace))
+                {
+                    let kind = ParseErrorKind::AnonymousEnum;
+                    return Err(ParseError {
+                        kind,
+                        span: first.span,
+                    });
+                }
                 let tuple = self.is_word(first, "tuple");
                 if !(tuple || self.is_word(first, "relation")) {
                     return self.named_ty();
