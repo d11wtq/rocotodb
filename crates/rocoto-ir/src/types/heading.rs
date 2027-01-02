@@ -46,9 +46,11 @@
 //! a short name) and its type's size, where a scalar
 //! type's is 1. `Heading::new` refuses one larger than [`MAX_TYPE_SIZE`].
 //!
-//! Every way to make a nested type goes through `Heading::new`, so both
-//! limits hold however a type is built: from a script, from the catalog,
-//! or in a test.
+//! Arrays and options nest too, and [`crate::types::Element::new`]
+//! enforces the same two limits for them. Every way to make a nested
+//! type goes through one of the two constructors, so both limits hold
+//! however a type is built: from a script, from the catalog, or in a
+//! test.
 
 use std::fmt;
 use std::sync::Arc;
@@ -65,8 +67,8 @@ pub struct Attribute {
     pub ty: Type,
 }
 
-/// The deepest a type may nest: how many tuple and relation types may sit
-/// one inside another. Real schemas nest a few levels; this leaves room for
+/// The deepest a type may nest: how many tuple, relation, array and
+/// option types may sit one inside another. Real schemas nest a few levels; this leaves room for
 /// generated ones while keeping recursion far from the stack's limit.
 pub const MAX_TYPE_DEPTH: u32 = 64;
 
