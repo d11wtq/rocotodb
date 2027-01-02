@@ -47,7 +47,7 @@ runs, so a request that fails with one has changed nothing.
 
 | crate | role | depends on |
 |---|---|---|
-| `rocoto-ir` | Types, values, headings, the typed IR, error codes | — |
+| `rocoto-ir` | Types, values, headings, the typed IR, error codes, the stack guard for walking trees | — |
 | `rocoto-syntax` | Lexer, parser, AST with spans, printer | ir (for spans and codes only) |
 | `rocoto-check` | Name resolution, type checking, AST ─▶ IR | ir, syntax |
 | `rocoto-storage` | Key and value encodings, MVCC, the stored catalog | ir |
@@ -71,7 +71,9 @@ Built so far: the Cargo workspace, and in `rocoto-ir`:
   the heading's order, and a relation as its heading and a sorted set of
   rows.
 - relvar definitions: a heading, its keys as sets of names, with the
-  whole heading when none is declared, and its foreign keys (§9).
+  whole heading when none is declared, and its foreign keys (§9);
+- the stack guard that every walk of a tree goes through, in any crate
+  (`rocoto_ir::stack`, below).
 
 And in `rocoto-storage`, the order-preserving key encoding of every
 keyable value, with its strict decoder, the stored encoding of the rest,
@@ -169,7 +171,7 @@ The limit is the language's rule, the same in every build, but the
 stack a level takes is not: measured, a pair of parentheses takes about
 6 KiB in a debug build and 1 KiB in release, a nested call 10 KiB and
 under 2 KiB, and the figures grow with the grammar. So every function that recurses on a tree goes through
-`rocoto_syntax::stack::guard`, which carries on in a new segment of stack
+`rocoto_ir::stack::guard`, which carries on in a new segment of stack
 on the heap when under 128 KiB is left (`stacker`, as rustc does). A
 script within the limit then never overflows, on any thread, and tests
 parse, print and drop the deepest trees on threads of 32 to 128 KiB.

@@ -37,7 +37,7 @@ use super::error::{Expected, ParseError, ParseErrorKind};
 use super::{Parser, too_deep};
 use crate::ast::{Path, Type, TypeKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// A type as parsed: the type, its text with any parentheses around it,
 /// and how deep it is.

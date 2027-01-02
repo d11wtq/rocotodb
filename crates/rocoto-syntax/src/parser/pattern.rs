@@ -31,7 +31,7 @@ use super::operand::{Parsed, number_kind};
 use super::{Parser, too_deep};
 use crate::ast::{Expr, ExprKind, FieldPattern, Fields, Ident, Pattern, PatternKind, Rest};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// A pattern as parsed: the pattern, its text with any parentheses around
 /// it, and how deep it is.

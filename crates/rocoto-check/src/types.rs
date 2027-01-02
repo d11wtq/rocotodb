@@ -19,7 +19,7 @@
 //! catalog is one scope; a test can use a closure.
 //!
 //! The AST is at most [`rocoto_syntax::parser::MAX_DEPTH`] deep, and
-//! each level goes through [`rocoto_syntax::stack::guard`], so no type
+//! each level goes through [`rocoto_ir::stack::guard`], so no type
 //! the parser gives can overflow the stack here. The IR's own limits
 //! ([`rocoto_ir::types::MAX_TYPE_DEPTH`] and `MAX_TYPE_SIZE`) are
 //! tighter, and a type past them is refused at the text that made it.
@@ -31,13 +31,13 @@
 use std::collections::HashSet;
 
 use rocoto_ir::QualifiedName;
+use rocoto_ir::stack;
 use rocoto_ir::types::{
     DecimalType, Element, FloatType, Heading, HeadingError, IntType, ScalarType, TimePrecision,
     Type,
 };
 use rocoto_ir::{Name, Span};
 use rocoto_syntax::ast::{self, HeadingEntry, NumberKind, TypeArg, TypeKind};
-use rocoto_syntax::stack;
 
 use crate::error::{CheckError, CheckErrorKind};
 

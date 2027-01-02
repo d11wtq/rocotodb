@@ -18,7 +18,7 @@ use super::postfix::{Call, Field, Index, MethodCall};
 use super::stmt::{Block, Stmt};
 use super::string::Str;
 use crate::lexer::Radix;
-use crate::stack;
+use rocoto_ir::stack;
 
 /// An expression, and where it was written.
 #[derive(Clone, Debug, PartialEq)]

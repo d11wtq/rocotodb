@@ -23,7 +23,7 @@ use rocoto_ir::Name;
 
 use super::name::{name, quoted};
 use crate::ast::{Heading, HeadingEntry, Path, Type, TypeArg, TypeKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// `t` as text.
 ///

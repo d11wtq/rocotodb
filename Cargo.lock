@@ -538,6 +538,7 @@ version = "0.0.0"
 dependencies = [
  "ethnum",
  "proptest",
+ "stacker",
 ]
 
 [[package]]
@@ -556,7 +557,6 @@ version = "0.0.0"
 dependencies = [
  "proptest",
  "rocoto-ir",
- "stacker",
  "unicode-normalization",
  "unicode-properties",
 ]

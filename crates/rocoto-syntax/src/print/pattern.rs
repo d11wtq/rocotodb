@@ -23,7 +23,7 @@ use super::control;
 use super::expr::{self, path};
 use super::name::name;
 use crate::ast::{Fields, Pattern, PatternKind};
-use crate::stack;
+use rocoto_ir::stack;
 
 /// `p` as text.
 ///

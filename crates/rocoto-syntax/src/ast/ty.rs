@@ -155,7 +155,7 @@ impl Type {
     /// }
     /// ```
     pub fn same_tree(&self, other: &Type) -> bool {
-        crate::stack::guard(|| self.same_node(other))
+        rocoto_ir::stack::guard(|| self.same_node(other))
     }
 
     /// The body of [`Type::same_tree`], for one node and what is under it.
