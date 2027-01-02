@@ -137,6 +137,7 @@ impl Parser<'_> {
             if !foreign && !self.is_word(t, "key") {
                 break;
             }
+            let start = t.span;
             self.bump();
             if foreign {
                 self.word("key", Expected::Key)?;
@@ -153,7 +154,11 @@ impl Parser<'_> {
                 }
                 false => None,
             };
-            keys.push(Key { names, foreign });
+            keys.push(Key {
+                names,
+                foreign,
+                span: start.to(*end),
+            });
         }
         Ok(keys)
     }

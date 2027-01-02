@@ -1032,6 +1032,7 @@ fn key() -> impl Strategy<Value = Key> {
         .prop_map(|(names, foreign)| Key {
             names: names.into_iter().map(ident).collect(),
             foreign,
+            span: Span::empty(0),
         })
 }
 
