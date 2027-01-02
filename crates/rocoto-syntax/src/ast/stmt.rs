@@ -53,8 +53,11 @@ pub enum StmtKind {
 pub struct Let {
     /// Whether it was written `stored`: in the catalog, and durable (§9).
     pub stored: bool,
-    /// The name declared.
-    pub name: Ident,
+    /// The name declared: a path, such as `app::users`, in a namespace
+    /// (§12.1). Only a stored object is in one, which the checker checks.
+    pub name: Path,
+    /// Where the name was written.
+    pub name_span: Span,
     /// Its type, if written: `let n: i32 = 0`.
     pub ty: Option<Type>,
     /// Its value, if written. Only a `let` with a type can leave it out,
@@ -83,8 +86,10 @@ pub struct Const {
     /// Whether it was written `stored`: in the catalog, where `alter`
     /// changes it (§9.1).
     pub stored: bool,
-    /// The name declared.
-    pub name: Ident,
+    /// The name declared, a path as a `let`'s is.
+    pub name: Path,
+    /// Where the name was written.
+    pub name_span: Span,
     /// Its type, if written: `const MAX: i32 = 100`.
     pub ty: Option<Type>,
     /// Its value.
@@ -159,7 +164,7 @@ impl Stmt {
         match (&self.kind, &other.kind) {
             (StmtKind::Let(a), StmtKind::Let(b)) => {
                 a.stored == b.stored
-                    && a.name.name == b.name.name
+                    && a.name == b.name
                     && same_type(&a.ty, &b.ty)
                     && a.value.is_some() == b.value.is_some()
                     && a.view == b.view
@@ -167,7 +172,7 @@ impl Stmt {
                     && a.keys.iter().zip(&b.keys).all(|(x, y)| x.same(y))
             }
             (StmtKind::Const(a), StmtKind::Const(b)) => {
-                a.stored == b.stored && a.name.name == b.name.name && same_type(&a.ty, &b.ty)
+                a.stored == b.stored && a.name == b.name && same_type(&a.ty, &b.ty)
             }
             (StmtKind::Assign(a), StmtKind::Assign(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target)

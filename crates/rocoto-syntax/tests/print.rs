@@ -969,6 +969,11 @@ fn top_stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stm
     })
 }
 
+/// A declared name: a name, or a path in a namespace (§12.1).
+fn declared() -> impl Strategy<Value = Path> {
+    prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments })
+}
+
 /// A key, or a foreign key (§9).
 fn key() -> impl Strategy<Value = Key> {
     let target = prop::collection::vec(name(), 1..3).prop_map(|segments| Path { segments });
@@ -993,7 +998,11 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
     prop_oneof![
         // A `let` with no type has a value, and so does a view.
         (
-            (name(), prop::option::of(ty()), prop::option::of(e.clone())),
+            (
+                declared(),
+                prop::option::of(ty()),
+                prop::option::of(e.clone())
+            ),
             (any::<bool>(), prop::collection::vec(key(), 0..3)),
         )
             .prop_map(|((n, ty, value), (view, keys))| {
@@ -1004,17 +1013,19 @@ fn stmt(e: impl Strategy<Value = Expr> + Clone) -> impl Strategy<Value = Stmt> {
                 };
                 StmtKind::Let(Let {
                     stored: false,
-                    name: ident(n),
+                    name: n,
+                    name_span: Span::empty(0),
                     ty,
                     value,
                     view,
                     keys,
                 })
             }),
-        (name(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
+        (declared(), prop::option::of(ty()), e.clone()).prop_map(|(n, ty, value)| StmtKind::Const(
             Const {
                 stored: false,
-                name: ident(n),
+                name: n,
+                name_span: Span::empty(0),
                 ty,
                 value
             }

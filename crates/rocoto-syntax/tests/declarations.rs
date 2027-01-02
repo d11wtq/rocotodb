@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Declarations (§9): so far `const`, a `let` with a type and no value,
+//! Declarations (§9): so far `const`, names that are paths (§12.1), a
+//! `let` with a type and no value,
 //! a relvar's keys and foreign keys, views, and `stored` before a `let`
 //! or a `const`, which is a statement only at the top level of a script.
 
 mod common;
 
 use common::{refused, refused_script, script};
-use rocoto_syntax::ast::Stmt;
+use rocoto_syntax::ast::{Stmt, StmtKind};
 use rocoto_syntax::parser::MAX_DEPTH;
 use rocoto_syntax::{parse_expr, parse_script, print};
 
@@ -120,7 +121,9 @@ fn what_a_declaration_is_missing_is_said_where_it_is_missing() {
         ("const N: = 1", "syntax.unexpected_token", "="),
         ("const N = ", "syntax.unexpected_end", ""),
         ("const 1 = 1", "syntax.unexpected_token", "1"),
-        ("const a::b = 1", "syntax.unexpected_token", "::"),
+        ("const a:: = 1", "syntax.unexpected_token", "="),
+        ("let ::a = 1", "syntax.unexpected_token", "::"),
+        ("let a::1 = 1", "syntax.unexpected_token", "1"),
         ("stored let", "syntax.unexpected_end", ""),
         (
             "stored stored let x = 1",
@@ -381,6 +384,7 @@ fn printing_a_declaration_keeps_what_each_word_is() {
         ("let x = `virtual`", "let x = `virtual`"),
         ("let x = (virtual.f)", "let x = `virtual`.f"),
         ("let x = virtual::y", "let x = virtual::y"),
+        ("stored let app::`x y`: R", "stored let app::`x y`: R"),
         ("let x = virtual? + 1", "let x = virtual? + 1"),
         ("let x = 1 + virtual", "let x = 1 + virtual"),
         ("let v = virtual virtual", "let v = virtual virtual"),
@@ -407,4 +411,38 @@ fn quoting_a_leading_virtual_adds_no_level() {
     let text = print::script(&s);
     assert_eq!(text, format!("{source};\n"));
     assert!(parse_script(&text).is_ok());
+}
+
+#[test]
+fn a_declared_name_can_be_a_path_in_a_namespace() {
+    // §12.1: a path names an object in a namespace.
+    for (source, stmts) in [
+        (
+            "stored let app::users: relation { id: uuid } key { id }",
+            "(stored let app::users: (relation id: uuid) (key id))",
+        ),
+        (
+            "stored const app::limits::MAX = 1",
+            "(stored const app::limits::MAX 1)",
+        ),
+        ("let `my app`::x = 1", "(let my app::x 1)"),
+        // Only a stored object is in a namespace, which is for the checker.
+        ("let a::b = 1", "(let a::b 1)"),
+        ("let a::b? = 1", "(let a::b? 1)"),
+    ] {
+        assert_eq!(script(source), stmts, "{source}");
+    }
+    let source = "stored let app::users = r";
+    let s = parse_script(source).unwrap();
+    let StmtKind::Let(l) = &s.stmts[0].kind else {
+        panic!()
+    };
+    assert_eq!(l.name_span.text(source), Some("app::users"));
+    fn one(source: &str) -> Stmt {
+        parse_script(source).unwrap().stmts.remove(0)
+    }
+    assert!(one("let a::b = 1").same_shape(&one("let a::b = 2")));
+    assert!(!one("let a::b = 1").same_shape(&one("let a::c = 1")));
+    assert!(!one("let a::b = 1").same_shape(&one("let b = 1")));
+    assert!(!one("const a::b = 1").same_shape(&one("const b = 1")));
 }
