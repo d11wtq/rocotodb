@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 The rocotodb authors
 
-//! Types in general: scalars, and the tuple and relation types built from
-//! headings (§3.3).
+//! Types in general: scalars, the tuple and relation types built from
+//! headings (§3.3), and arrays and options, each built from the one
+//! type it holds (§3.3, §3.5).
 //!
 //! A tuple type and a relation type are both made from a heading. A tuple
 //! has one value for each attribute; a relation is a set of such tuples.
