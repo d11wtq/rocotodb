@@ -85,6 +85,12 @@ pub enum ParseErrorKind {
     /// declaration, in a block or a body rather than at the top level of
     /// a script (§9). It holds the word that begins the statement.
     NotAtTopLevel(&'static str),
+    /// `enum { … }` where a type is written, not as a declaration's base:
+    /// an enum is declared, and named where it is used (§3.2).
+    AnonymousEnum,
+    /// A variant's named field whose name is all digits, as `` `0` ``,
+    /// which would be a positional field (§3.2).
+    DigitFieldName,
     /// Keys after a `let`'s name with no type before them, as in `let r
     /// key { k }`, where `let r: _ key { k }` is meant (§9).
     KeysWithoutType,
@@ -170,6 +176,8 @@ impl ParseError {
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
             ParseErrorKind::NotAtTopLevel(_) => "syntax.not_at_top_level",
             ParseErrorKind::KeysWithoutType => "syntax.unexpected_token",
+            ParseErrorKind::AnonymousEnum => "syntax.unexpected_token",
+            ParseErrorKind::DigitFieldName => "syntax.unexpected_token",
             ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
         }
     }
@@ -245,6 +253,14 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
             }
+            ParseErrorKind::AnonymousEnum => f.write_str(
+                "an enum is declared as a type, as in `type t = enum { a, b }`, \
+                 and named where it is used",
+            ),
+            ParseErrorKind::DigitFieldName => f.write_str(
+                "a field named by digits is a positional one: write `v(T)`, \
+                 not `` v { `0`: T } ``",
+            ),
             ParseErrorKind::KeysWithoutType => f.write_str(
                 "keys follow a type; write `_` for one inferred from the value, \
                  as in `let r: _ key { k } = …`",
