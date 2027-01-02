@@ -57,11 +57,12 @@ impl Parser<'_> {
         // After a clause, only another clause: every operator binds more
         // tightly (§6.3), so one after `order by { k }` has no left operand.
         let mut clauses_only = false;
-        // Whether what has been taken ends in a clause's own `}`, or a brace
-        // form after one, so that a brace form may follow it (§6.3).
-        let mut ends_in_brace = false;
+        // Whether what has been taken ends in a clause's own name or `}`,
+        // or a brace form after one, so that a brace form may follow it
+        // (§6.3).
+        let mut takes_brace_form = false;
         loop {
-            if ends_in_brace
+            if takes_brace_form
                 && !self.head
                 && let Some(open) = self.peek(0)?
                 && open.kind == TokenKind::Punct(Punct::LBrace)
@@ -77,19 +78,26 @@ impl Parser<'_> {
                 self.bump();
                 lhs = self.where_clause(lhs, word.span)?;
                 clauses_only = true;
-                ends_in_brace = false;
+                takes_brace_form = false;
                 continue;
             }
-            // `order` is a contextual word (§2), but no name can follow an
-            // operand, so after one it is the clause.
+            // The other clauses begin with contextual words (§2), but no
+            // name can follow an operand, so after one each is its clause.
             if min <= Prec::Clause
                 && let Some(word) = self.peek(0)?
-                && self.is_word(word, "order")
+                && let Some(which) = ["order", "group", "ungroup"]
+                    .into_iter()
+                    .find(|w| self.is_word(word, w))
             {
                 self.bump();
-                lhs = self.order_clause(lhs, word.span)?;
+                lhs = match which {
+                    "order" => self.order_clause(lhs, word.span)?,
+                    "group" => self.group_clause(lhs, word.span)?,
+                    _ => self.ungroup_clause(lhs, word.span)?,
+                };
                 clauses_only = true;
-                ends_in_brace = matches!(&lhs.expr.kind, ExprKind::Clause(c) if c.ends_in_brace());
+                takes_brace_form =
+                    matches!(&lhs.expr.kind, ExprKind::Clause(c) if c.takes_brace_form());
                 continue;
             }
             if clauses_only {
