@@ -50,6 +50,22 @@ pub enum CheckErrorKind {
     /// A heading names an attribute twice, or a type nests too deep or is
     /// too large.
     Heading(HeadingError),
+    /// A type is declared twice.
+    DuplicateType {
+        /// Its name.
+        name: String,
+    },
+    /// Two variants of an enum have one name.
+    DuplicateVariant {
+        /// The name.
+        name: rocoto_ir::Name,
+    },
+    /// A type whose base holds the type itself, as `type a = a[]`: only
+    /// an enum can hold itself (§3.2).
+    Cycle {
+        /// The type's name.
+        name: String,
+    },
     /// Shortcut: something the language has, but the checker doesn't
     /// yet, as a function type or a shape spread. It says what.
     NotYet(&'static str),
@@ -70,6 +86,9 @@ impl CheckError {
     pub fn code(&self) -> &'static str {
         match &self.kind {
             CheckErrorKind::UnknownType { .. } => "name.unknown",
+            CheckErrorKind::DuplicateType { .. } => "name.duplicate",
+            CheckErrorKind::DuplicateVariant { .. } => "type.duplicate_variant",
+            CheckErrorKind::Cycle { .. } => "type.cycle",
             CheckErrorKind::TypeArguments { .. }
             | CheckErrorKind::Decimal(_)
             | CheckErrorKind::TimePrecision(_) => "type.arguments",
@@ -87,6 +106,17 @@ impl fmt::Display for CheckError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             CheckErrorKind::UnknownType { name } => write!(f, "no type is named `{name}`"),
+            CheckErrorKind::DuplicateType { name } => {
+                write!(f, "a type named `{name}` is already declared")
+            }
+            CheckErrorKind::DuplicateVariant { name } => {
+                write!(f, "the variant `{name}` appears twice")
+            }
+            CheckErrorKind::Cycle { name } => write!(
+                f,
+                "`{name}` holds itself in its base type; only an enum can, \
+                 as `type tree = enum {{ leaf(i32), node(tree, tree) }}` does"
+            ),
             CheckErrorKind::TypeArguments { ty, takes } => write!(f, "`{ty}` takes {takes}"),
             CheckErrorKind::Decimal(e) => e.fmt(f),
             CheckErrorKind::TimePrecision(e) => e.fmt(f),
