@@ -97,7 +97,9 @@ built-in scalars with their arguments, headings, arrays, options, and
 declared types by name, with each refusal's code and span. And a
 script's type declarations, base types and enums, checked in order into
 an in-memory catalog that bounds what following their names costs;
-and relvar declarations, their keys and foreign keys, into it too.
+and relvar declarations, their keys and foreign keys, into it too. And
+the first expressions: literals, each given the type expected where it
+is written, or its default (§2).
 
 The client depends on nothing server-side: it speaks only the protocol
 (§13), as a driver in any other language would.
@@ -644,6 +646,11 @@ it is.
   initial value (the relvar is still added), a view, and a `let` of `_`,
   of no type or of a type that isn't a relation; and every statement but
   a type or relvar declaration.
+- **Only literals are checked as expressions** (`rocoto_check::expr`):
+  numbers, with the type expected or their default, `true` and `false`,
+  strings without interpolation, and bytes. Anything else is
+  `type.not_yet`. A type must match the one expected exactly, as no
+  coercion (§3.6) is applied yet.
 - **Stored objects may name ones that aren't** (§9): the catalog doesn't
   yet record which are stored, so a stored relvar's types and foreign
   keys aren't checked to be stored.

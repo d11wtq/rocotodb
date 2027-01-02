@@ -109,6 +109,22 @@ pub enum CheckErrorKind {
         /// The target.
         target: String,
     },
+    /// An expression of another type than the one expected.
+    Mismatch {
+        /// The type expected.
+        expected: String,
+        /// The type found.
+        found: String,
+    },
+    /// A number literal that the type it takes can't hold, as `300` for
+    /// a `u8` (§2).
+    LiteralRange {
+        /// The literal, as written.
+        literal: String,
+        /// The type, in backticks, or a description such as "any
+        /// decimal type".
+        ty: String,
+    },
     /// Shortcut: something the language has, but the checker doesn't
     /// yet, as a function type or a shape spread. It says what.
     NotYet(&'static str),
@@ -155,6 +171,8 @@ impl CheckError {
             CheckErrorKind::NotStored => "name.not_stored",
             CheckErrorKind::ForeignNotUnique { .. } => "type.foreign_key_not_unique",
             CheckErrorKind::ForeignType { .. } => "type.foreign_key_type",
+            CheckErrorKind::Mismatch { .. } => "type.mismatch",
+            CheckErrorKind::LiteralRange { .. } => "type.literal_range",
             CheckErrorKind::NotYet(_) => "type.not_yet",
         }
     }
@@ -206,6 +224,12 @@ impl fmt::Display for CheckError {
                 there,
                 target,
             } => write!(f, "`{name}` is `{here}` here, but `{there}` in `{target}`"),
+            CheckErrorKind::Mismatch { expected, found } => {
+                write!(f, "expected `{expected}`, found `{found}`")
+            }
+            CheckErrorKind::LiteralRange { literal, ty } => {
+                write!(f, "`{literal}` doesn't fit {ty}")
+            }
             CheckErrorKind::NotYet(what) => write!(f, "{what} can't be checked yet"),
         }
     }
