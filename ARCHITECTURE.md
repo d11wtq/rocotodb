@@ -80,7 +80,7 @@ with a check for write conflicts, and savepoints inside them.
 And in `rocoto-syntax`, the lexer, and the parser and printer so far
 for scripts of declarations (`let` and `const`, either of them `stored`), assignment and expressions: names, numbers,
 strings, operators, fields, calls, indexing, tuples, the brace form,
-blocks, `if`, `while`, `match`, `for`, `break`, `continue`, `return`, closures, `x is p` and the `where` clause; for types, as in `let n: option<i32> = …`; and for patterns, as
+blocks, `if`, `while`, `match`, `for`, `break`, `continue`, `return`, closures, `x is p`, and the clauses `where` and `order by … offset … limit`; for types, as in `let n: option<i32> = …`; and for patterns, as
 in `s @ shipped | pending`. Each has a fuzz target.
 
 The client depends on nothing server-side: it speaks only the protocol

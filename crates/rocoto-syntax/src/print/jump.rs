@@ -81,6 +81,9 @@ pub struct Follower {
     pub continues: bool,
     /// Whether it could begin a value, which a bare `return` would take.
     pub begins: bool,
+    /// Whether it is `limit`, which an `order by` with none would take
+    /// as its own, as in a `return`'s value.
+    pub limit: bool,
 }
 
 /// Runs `f`, which writes `e` without parentheses, with the `return` that
@@ -115,11 +118,13 @@ pub fn operator(op: BinaryOp) -> Follower {
     Follower {
         continues: true,
         begins,
+        limit: false,
     }
 }
 
 /// The `return` or closure that `e`'s text ends in, if it is to be
-/// marked.
+/// marked, or the `order by` with no `limit` in its value, if `limit`
+/// follows.
 fn trailing(mut e: &Expr, next: Follower) -> Option<&Expr> {
     loop {
         match &e.kind {
@@ -130,9 +135,16 @@ fn trailing(mut e: &Expr, next: Follower) -> Option<&Expr> {
             ExprKind::Closure(c) => e = &c.body,
             ExprKind::Return(None) => return next.begins.then_some(e),
             ExprKind::Binary { op, rhs, .. } if !rhs_needs_parentheses(*op, rhs) => e = rhs,
-            ExprKind::Clause(c) => match &c.kind {
-                ClauseKind::Where(p) if !clause::operand_needs_parentheses(p) => e = p,
-                ClauseKind::Where(_) => return None,
+            // A clause ends in its last operand, if it has one, not in a
+            // `}` of its own.
+            ExprKind::Clause(c)
+                if next.limit && matches!(&c.kind, ClauseKind::Order(o) if o.limit.is_none()) =>
+            {
+                return Some(e);
+            }
+            ExprKind::Clause(c) => match c.operands().last() {
+                Some(p) if !clause::operand_needs_parentheses(p) => e = p,
+                _ => return None,
             },
             ExprKind::Unary { op, operand } if !operand_needs_parentheses(*op, operand) => {
                 e = operand

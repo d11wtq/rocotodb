@@ -70,6 +70,10 @@ pub enum ParseErrorKind {
     /// An operator that binds more tightly than `is` after its pattern,
     /// as in `x is 1 + 2`, where it could only apply to the whole `is`.
     AfterPattern,
+    /// An operator or `is` after a clause, as in `r order by { k } + 1`:
+    /// every operator binds more tightly than a clause (§6.3), so it can
+    /// only apply to what the clause applies to.
+    AfterClause,
     /// An operator after an arm's body that ended in a block, as in
     /// `a => if p { b } else { c } - 1`: the arm ends at the `}` (§6.2).
     ArmEnded,
@@ -121,6 +125,8 @@ pub enum Expected {
     Else,
     /// The word `in`, after `for`'s pattern.
     In,
+    /// The word `by`, after `order`.
+    By,
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -151,6 +157,7 @@ impl ParseError {
             | ParseErrorKind::NotNeedsParentheses
             | ParseErrorKind::BraceInHead
             | ParseErrorKind::AfterPattern
+            | ParseErrorKind::AfterClause
             | ParseErrorKind::ArmEnded => "syntax.unexpected_token",
             ParseErrorKind::UnexpectedEnd { .. } => "syntax.unexpected_end",
             ParseErrorKind::Chained { .. } | ParseErrorKind::ChainedIs => "syntax.chained_operator",
@@ -178,6 +185,7 @@ impl fmt::Display for Expected {
             Expected::SemiOrEnd => f.write_str("`;` or the end of the script"),
             Expected::Else => f.write_str("`if` or `{`"),
             Expected::In => f.write_str("`in`"),
+            Expected::By => f.write_str("`by`"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),
@@ -215,6 +223,10 @@ impl fmt::Display for ParseError {
             ParseErrorKind::AfterPattern => f.write_str(
                 "a pattern ends before an operator that binds more tightly than `is`; \
                  to apply it to the `is`, write `(x is p)`",
+            ),
+            ParseErrorKind::AfterClause => f.write_str(
+                "an operator binds more tightly than a clause, so it cannot follow one; \
+                 to apply it to the clause's result, write the clause in parentheses",
             ),
             ParseErrorKind::ArmEnded => f.write_str(
                 "an arm whose body ends in a block ends at its `}`; \
@@ -331,6 +343,12 @@ mod tests {
                 "syntax.unexpected_token",
                 "a pattern ends before an operator that binds more tightly than `is`; \
                  to apply it to the `is`, write `(x is p)`",
+            ),
+            (
+                ParseErrorKind::AfterClause,
+                "syntax.unexpected_token",
+                "an operator binds more tightly than a clause, so it cannot follow one; \
+                 to apply it to the clause's result, write the clause in parentheses",
             ),
             (
                 ParseErrorKind::ArmEnded,

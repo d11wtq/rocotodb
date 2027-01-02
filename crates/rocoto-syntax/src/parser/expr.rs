@@ -54,14 +54,54 @@ impl Parser<'_> {
     fn chain(&mut self, min: Prec) -> Result<Parsed, ParseError> {
         let mut lhs = self.operand(min)?;
         let mut last: Option<BinaryOp> = None;
+        // After a clause, only another clause: every operator binds more
+        // tightly (§6.3), so one after `order by { k }` has no left operand.
+        let mut clauses_only = false;
+        // Whether what has been taken ends in a clause's own `}`, or a brace
+        // form after one, so that a brace form may follow it (§6.3).
+        let mut ends_in_brace = false;
         loop {
+            if ends_in_brace
+                && !self.head
+                && let Some(open) = self.peek(0)?
+                && open.kind == TokenKind::Punct(Punct::LBrace)
+            {
+                self.bump();
+                lhs = self.brace_form(lhs, open.span)?;
+                continue;
+            }
             if min <= Prec::Clause
                 && let Some(word) = self.peek(0)?
                 && word.kind == TokenKind::Keyword(Keyword::Where)
             {
                 self.bump();
                 lhs = self.where_clause(lhs, word.span)?;
+                clauses_only = true;
+                ends_in_brace = false;
                 continue;
+            }
+            // `order` is a contextual word (§2), but no name can follow an
+            // operand, so after one it is the clause.
+            if min <= Prec::Clause
+                && let Some(word) = self.peek(0)?
+                && self.is_word(word, "order")
+            {
+                self.bump();
+                lhs = self.order_clause(lhs, word.span)?;
+                clauses_only = true;
+                ends_in_brace = matches!(&lhs.expr.kind, ExprKind::Clause(c) if c.ends_in_brace());
+                continue;
+            }
+            if clauses_only {
+                // Even where an outer chain would take it, as after the
+                // value of a `return`, it would not read as it parses.
+                if let Some(t) = self.peek(0)?
+                    && (t.kind == TokenKind::Keyword(Keyword::Is) || self.operator()?.is_some())
+                {
+                    let kind = ParseErrorKind::AfterClause;
+                    return Err(ParseError { kind, span: t.span });
+                }
+                break;
             }
             if min <= Prec::Compare
                 && let Some(is) = self.peek(0)?

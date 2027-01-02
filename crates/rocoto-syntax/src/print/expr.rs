@@ -91,6 +91,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
             let next = jump::Follower {
                 continues: true,
                 begins: false,
+                limit: false,
             };
             followed(out, value, is_value_needs_parentheses(value), next)?;
             out.write_str(" is ")?;
@@ -145,6 +146,7 @@ fn write_kind(out: &mut impl Write, e: &Expr) -> fmt::Result {
         ExprKind::BraceForm(b) => {
             match word(&b.base, "tuple") {
                 Some(path) => quoted(out, &path.segments[0])?,
+                None if ends_in_clause_brace(&b.base) => write(out, &b.base)?,
                 None => base(out, &b.base)?,
             }
             out.write_char(' ')?;
@@ -182,6 +184,7 @@ fn entries(out: &mut impl Write, entries: &[Entry]) -> fmt::Result {
                     let next = jump::Follower {
                         continues: false,
                         begins: !s.except.is_empty(),
+                        limit: false,
                     };
                     spread(out, value, next)?;
                 }
@@ -262,6 +265,16 @@ fn word<'e>(e: &'e Expr, text: &str) -> Option<&'e Path> {
 /// more loosely: `(a + b).f`, `(-x).abs()`.
 fn base(out: &mut impl Write, e: &Expr) -> fmt::Result {
     operand_of(out, e, prec(e) < Prec::Postfix)
+}
+
+/// Whether `e` is a clause that ends in a `}` of its own, or a brace form
+/// on one, after which a brace form applies to the whole (§6.3).
+pub(super) fn ends_in_clause_brace(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Clause(c) => c.ends_in_brace(),
+        ExprKind::BraceForm(b) => ends_in_clause_brace(&b.base),
+        _ => false,
+    }
 }
 
 /// Whether what is called is written in parentheses: if it binds more
@@ -368,6 +381,8 @@ pub(super) fn prec(e: &Expr) -> Prec {
         ExprKind::Unary { op, .. } => op.prec(),
         ExprKind::Binary { op, .. } => op.prec(),
         ExprKind::Is { .. } => Prec::Compare,
+        // On a clause, it is as loose as the clause.
+        ExprKind::BraceForm(b) if ends_in_clause_brace(&b.base) => Prec::Clause,
         ExprKind::Field(_)
         | ExprKind::Call(_)
         | ExprKind::MethodCall(_)
