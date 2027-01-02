@@ -23,6 +23,7 @@
 
 pub mod clause;
 pub mod control;
+pub mod decl;
 pub mod expr;
 pub mod first;
 pub mod jump;

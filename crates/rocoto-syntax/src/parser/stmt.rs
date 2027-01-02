@@ -5,15 +5,14 @@
 //!
 //! ```text
 //!   let x = e      a declaration, with a type if `: T` follows the name
-//!   let x: T       one with no value, which needs its type (§9)
-//!   const X = e    a constant, which needs its value (§9)
+//!   const X = e    a constant (§9), read by [`super::decl`] as `let` is
 //!   a := e, …      an assignment: to a name or a path, never anything else
 //!   e              an expression
 //! ```
 //!
-//! `stored` before a declaration puts it in the catalog (§9). It is a
-//! contextual word (§2), so it is the prefix only before `let` or
-//! `const`, and a name anywhere else. A stored declaration is a
+//! `stored` before a declaration puts it in the catalog (§9), and
+//! `virtual` before a `let` makes it a view. They are contextual words
+//! (§2), so each is a prefix only there, and a name anywhere else. A stored declaration is a
 //! statement only at the top level of a script: anything declared in a
 //! block or a body is local to it, and a stored object outlives them.
 //!
@@ -33,17 +32,17 @@
 use super::Parser;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::operand::Parsed;
-use crate::ast::{Assign, Block, Const, ExprKind, Let, Prec, Script, Stmt, StmtKind};
+use crate::ast::{Assign, Block, ExprKind, Prec, Script, Stmt, StmtKind};
 use crate::lexer::{Keyword, Punct, Token, TokenKind};
 use crate::stack;
 
 /// A statement, how deep its deepest expression is, and whether it is an
 /// expression that begins with a block and ends at its `}`, so needs no
 /// `;`.
-struct Parts {
-    stmt: Stmt,
-    depth: usize,
-    block_like: bool,
+pub(super) struct Parts {
+    pub(super) stmt: Stmt,
+    pub(super) depth: usize,
+    pub(super) block_like: bool,
 }
 
 impl Parser<'_> {
@@ -106,25 +105,18 @@ impl Parser<'_> {
         let Some(first) = self.peek(0)? else {
             return Err(self.unexpected(Expected::Operand)?);
         };
-        if self.is_word(first, "stored")
-            && let Some(next) = self.peek(1)?
-            && matches!(next.kind, TokenKind::Keyword(Keyword::Let | Keyword::Const))
-        {
-            if !top {
+        if let Some((stored, view, word)) = self.declaration_ahead(first)? {
+            if stored && !top {
                 let kind = ParseErrorKind::NotAtTopLevel("stored");
                 return Err(ParseError {
                     kind,
                     span: first.span,
                 });
             }
-            self.bump();
-            return self.declaration(first, next, true);
-        }
-        if matches!(
-            first.kind,
-            TokenKind::Keyword(Keyword::Let | Keyword::Const)
-        ) {
-            return self.declaration(first, first, false);
+            for _ in 0..usize::from(stored) + usize::from(view) {
+                self.bump();
+            }
+            return self.declaration(first, word, stored, view);
         }
         if let Some(block) = self.block_like()? {
             let stmt = Stmt {
@@ -152,60 +144,27 @@ impl Parser<'_> {
         self.assignments(e)
     }
 
-    /// `let x: T = e`, `let x: T` or `const X: T = e`, from its first
-    /// word, `first`,
-    /// which is `stored` if `stored`, and its `let` or `const`, `word`.
-    fn declaration(
+    /// Whether a declaration begins at `first`, and if so whether it is
+    /// `stored` and a view, and its `let` or `const`. `stored` and
+    /// `virtual` are its prefixes only where one of those follows them,
+    /// `virtual` before `let` alone, and names anywhere else.
+    fn declaration_ahead(
         &mut self,
         first: Token,
-        word: Token,
-        stored: bool,
-    ) -> Result<Parts, ParseError> {
-        self.bump();
-        let name = self.ident()?;
-        let ty = match self.eat(Punct::Colon)? {
-            Some(_) => Some(self.ty()?),
-            None => None,
+    ) -> Result<Option<(bool, bool, Token)>, ParseError> {
+        let keyword = |t: Option<Token>, words: &[Keyword]| {
+            t.filter(|t| words.iter().any(|w| t.kind == TokenKind::Keyword(*w)))
         };
-        let value = match self.eat(Punct::Eq)? {
-            Some(_) => Some(self.climb(Prec::Clause)?),
-            // Only a `let` with a type can leave out its value.
-            None if ty.is_some() && word.kind == TokenKind::Keyword(Keyword::Let) => None,
-            None => return Err(self.unexpected(Expected::Punct(Punct::Eq))?),
-        };
-        let mut end = name.span;
-        let mut depth = 0;
-        for (outer, d) in ty
-            .iter()
-            .map(|t| (t.outer, t.depth))
-            .chain(value.iter().map(|v| (v.outer, v.depth)))
+        let stored = self.is_word(first, "stored");
+        let at = usize::from(stored);
+        if let Some(t) = self.peek(at)?
+            && self.is_word(t, "virtual")
+            && let Some(word) = keyword(self.peek(at + 1)?, &[Keyword::Let])
         {
-            end = outer;
-            depth = depth.max(d);
+            return Ok(Some((stored, true, word)));
         }
-        let span = first.span.to(end);
-        let ty = ty.map(|t| t.ty);
-        let kind = match value.map(|v| v.expr) {
-            Some(value) if word.kind == TokenKind::Keyword(Keyword::Const) => {
-                StmtKind::Const(Const {
-                    stored,
-                    name,
-                    ty,
-                    value,
-                })
-            }
-            value => StmtKind::Let(Let {
-                stored,
-                name,
-                ty,
-                value,
-            }),
-        };
-        Ok(Parts {
-            stmt: Stmt { kind, span },
-            depth,
-            block_like: false,
-        })
+        let word = keyword(self.peek(at)?, &[Keyword::Let, Keyword::Const]);
+        Ok(word.map(|word| (stored, false, word)))
     }
 
     /// An expression that ends in a block, if one is next: a block, `if`,

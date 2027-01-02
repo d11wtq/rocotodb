@@ -31,6 +31,7 @@
 pub mod braces;
 pub mod clause;
 pub mod control;
+pub mod decl;
 pub mod error;
 pub mod expr;
 pub mod generic;

@@ -85,6 +85,9 @@ pub enum ParseErrorKind {
     /// declaration, in a block or a body rather than at the top level of
     /// a script (§9). It holds the word that begins the statement.
     NotAtTopLevel(&'static str),
+    /// Keys after a `let`'s name with no type before them, as in `let r
+    /// key { k }`, where `let r: _ key { k }` is meant (§9).
+    KeysWithoutType,
     /// `#{…}` in a pattern's string, whose value must be known (§6.2).
     PatternInterpolation,
     /// A `{` where a head needs an operand, as in `if { a } = b { … }`.
@@ -127,6 +130,8 @@ pub enum Expected {
     In,
     /// The word `by`, after `order`.
     By,
+    /// The word `key`, after `foreign`.
+    Key,
     /// The `}` that closes an interpolation.
     InterpClose,
     /// The `"` that closes a string or bytes.
@@ -164,6 +169,7 @@ impl ParseError {
             ParseErrorKind::TooDeep => "syntax.too_deep",
             ParseErrorKind::InvalidAssignment => "syntax.invalid_assignment",
             ParseErrorKind::NotAtTopLevel(_) => "syntax.not_at_top_level",
+            ParseErrorKind::KeysWithoutType => "syntax.unexpected_token",
             ParseErrorKind::PatternInterpolation => "syntax.pattern_interpolation",
         }
     }
@@ -186,6 +192,7 @@ impl fmt::Display for Expected {
             Expected::Else => f.write_str("`if` or `{`"),
             Expected::In => f.write_str("`in`"),
             Expected::By => f.write_str("`by`"),
+            Expected::Key => f.write_str("`key`"),
             Expected::InterpClose => f.write_str("`}` to close the interpolation"),
             Expected::StrClose => f.write_str("`\"` to close the string"),
             Expected::End => f.write_str("the end of the script"),
@@ -238,6 +245,10 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidAssignment => {
                 f.write_str("only a name or a path can be assigned to")
             }
+            ParseErrorKind::KeysWithoutType => f.write_str(
+                "keys follow a type; write `_` for one inferred from the value, \
+                 as in `let r: _ key { k } = …`",
+            ),
             ParseErrorKind::NotAtTopLevel(word) => write!(
                 f,
                 "a `{word}` statement goes only at the top level of a script, \

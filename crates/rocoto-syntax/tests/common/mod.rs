@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use rocoto_syntax::ast::{
-    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Pattern, PatternKind,
-    Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
+    Arrow, ClauseKind, Entry, Expr, ExprKind, Fields, HeadingEntry, Ident, Key, Pattern,
+    PatternKind, Stmt, StmtKind, StrPart, Type, TypeArg, TypeKind,
 };
 use rocoto_syntax::{parse_expr, parse_pattern, parse_script, parse_type};
 
@@ -189,6 +189,22 @@ pub(crate) fn refused(source: &str) -> (&'static str, String) {
     }
 }
 
+/// `(key a b)`, or `(foreign key a b in r)`.
+fn key(k: &Key) -> String {
+    let mut out = match k.foreign {
+        Some(_) => "(foreign key".to_owned(),
+        None => "(key".to_owned(),
+    };
+    for n in &k.names {
+        out += &format!(" {}", n.name.as_str());
+    }
+    if let Some(r) = &k.foreign {
+        let r: Vec<_> = r.segments.iter().map(|n| n.as_str()).collect();
+        out += &format!(" in {}", r.join("::"));
+    }
+    out + ")"
+}
+
 /// `(let x v)`, `(const X: T v)`, `(stored let x v)` or `(let x: T)`.
 fn declaration(
     stored: bool,
@@ -212,7 +228,21 @@ fn declaration(
 /// `(; e)` for an expression.
 pub(crate) fn stmt(s: &Stmt) -> String {
     match &s.kind {
-        StmtKind::Let(l) => declaration(l.stored, "let", &l.name, l.ty.as_ref(), l.value.as_ref()),
+        StmtKind::Let(l) => {
+            let stored = if l.stored { "stored " } else { "" };
+            let view = if l.view { "virtual " } else { "" };
+            let mut out = format!("({stored}{view}let {}", l.name.name.as_str());
+            if let Some(t) = &l.ty {
+                out += &format!(": {}", ty(t));
+            }
+            for k in &l.keys {
+                out += &format!(" {}", key(k));
+            }
+            if let Some(v) = &l.value {
+                out += &format!(" {}", sexp(v));
+            }
+            out + ")"
+        }
         StmtKind::Const(c) => {
             declaration(c.stored, "const", &c.name, c.ty.as_ref(), Some(&c.value))
         }
@@ -302,6 +332,7 @@ pub(crate) fn ty(t: &Type) -> String {
             out + ")"
         }
         TypeKind::Array(t) => format!("([] {})", ty(t)),
+        TypeKind::Inferred => "_".to_owned(),
         TypeKind::Optional(t) => format!("(? {})", ty(t)),
     }
 }
