@@ -8,8 +8,8 @@
 //!     key { sno, pno }               each a name in the heading,
 //!                                    irreducible, holding no relation
 //!     foreign key { sno } in s       s is a relvar declared before, or
-//!                                    sp itself, and { sno } is one of
-//!                                    its keys, of the same type
+//!                                    sp itself, and { sno } holds one
+//!                                    of its keys, of the same type
 //! ```
 //!
 //! The heading is resolved as any type is ([`crate::types`]), and
@@ -143,8 +143,10 @@ pub fn check_let(decl: &Let, catalog: &mut Catalog) -> Result<QualifiedName, Che
     Ok(name)
 }
 
-/// Checks that `key`, written as `k`, is a key of `target`, each of its
-/// attributes of the same type there as in `heading`.
+/// Checks that `key`, written as `k`, holds one of `target`'s keys, so
+/// it names one tuple there, each of its attributes of the same type
+/// there as in `heading`. It need not be a key itself (§9), so a key made
+/// smaller leaves the foreign keys into it as they were.
 fn foreign_key(
     k: &ast::Key,
     key: &Key,
@@ -152,7 +154,7 @@ fn foreign_key(
     target: &RelvarDef,
 ) -> Result<(), CheckError> {
     let not_key = || CheckError {
-        kind: CheckErrorKind::ForeignNotKey {
+        kind: CheckErrorKind::ForeignNotUnique {
             key: key.to_string(),
             target: target.name().to_string(),
         },
@@ -171,7 +173,7 @@ fn foreign_key(
             return Err(CheckError { kind, span: i.span });
         }
     }
-    match target.keys().contains(key) {
+    match target.keys().iter().any(|t| key.holds(t)) {
         true => Ok(()),
         false => Err(not_key()),
     }

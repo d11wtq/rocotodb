@@ -52,6 +52,15 @@ fn a_relvar_is_added_with_its_keys() {
             "sp",
             "let sp: relation { pno: i32, sno: i32 } key { pno, sno } foreign key { sno } in s",
         ),
+        // A foreign key need only hold a key of its target (§9).
+        (
+            &format!(
+                "{S} let sc: relation {{ sno: i32, city: str }} foreign key {{ sno, city }} in s"
+            ),
+            "sc",
+            "let sc: relation { city: str, sno: i32 } key { city, sno } \
+             foreign key { city, sno } in s",
+        ),
         // Through a declared type, and in a namespace.
         (
             "type sno = i32; stored let app::s: relation { sno: sno } key { sno }",
@@ -78,8 +87,8 @@ fn what_is_refused_says_why_where() {
         (sp("key { sno } key { sno }"), "key.duplicate", "key { sno }"),
         (sp("key { sno } key { pno, sno }"), "key.reducible", "key { pno, sno }"),
         (sp("key { sno } foreign key { sno } in nope"), "name.unknown", "foreign key { sno } in nope"),
-        (sp("key { sno } foreign key { pno } in s"), "key.foreign_not_key", "foreign key { pno } in s"),
-        (sp("key { pno } foreign key { qty } in s"), "key.foreign_not_key", "foreign key { qty } in s"),
+        (sp("key { sno } foreign key { pno } in s"), "key.foreign_not_unique", "foreign key { pno } in s"),
+        (sp("key { pno } foreign key { qty } in s"), "key.foreign_not_unique", "foreign key { qty } in s"),
         (
             format!("{S} let sp: relation {{ sno: str }} foreign key {{ sno }} in s"),
             "key.foreign_type",
@@ -178,7 +187,7 @@ fn the_messages_say_what_to_do() {
             "`t` holds a relation, so the whole heading can't be the key; \
              declare one, as in `key { id }`",
             "`sno` is `str` here, but `i32` in `s`",
-            "`{ city }` is not a key of `s`",
+            "`{ city }` holds none of `s`'s keys, so it may name more than one of its tuples",
             "only a relation has keys",
             "no relvar is named `nope`",
             "a relvar named `s` is already declared",
@@ -213,7 +222,7 @@ fn a_relvar_can_name_itself_or_a_declared_relation_type_and_namespaces_need_stor
     for (source, code, at) in [
         (
             "let r: relation { a: i32, b: i32 } key { a } foreign key { b } in r",
-            "key.foreign_not_key",
+            "key.foreign_not_unique",
             "foreign key { b } in r",
         ),
         (

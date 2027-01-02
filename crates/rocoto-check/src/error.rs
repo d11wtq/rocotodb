@@ -89,8 +89,9 @@ pub enum CheckErrorKind {
     NotStored,
     /// Keys on a variable that isn't a relation.
     KeysNotRelation,
-    /// A foreign key whose attributes are not a key of its target.
-    ForeignNotKey {
+    /// A foreign key whose attributes hold none of its target's keys, so
+    /// they may name more than one of its tuples.
+    ForeignNotUnique {
         /// The attributes.
         key: String,
         /// The target.
@@ -151,7 +152,7 @@ impl CheckError {
             CheckErrorKind::NeedsKey { .. } => "key.needed",
             CheckErrorKind::KeysNotRelation => "key.not_relation",
             CheckErrorKind::NotStored => "name.not_stored",
-            CheckErrorKind::ForeignNotKey { .. } => "key.foreign_not_key",
+            CheckErrorKind::ForeignNotUnique { .. } => "key.foreign_not_unique",
             CheckErrorKind::ForeignType { .. } => "key.foreign_type",
             CheckErrorKind::NotYet(_) => "type.not_yet",
         }
@@ -192,8 +193,11 @@ impl fmt::Display for CheckError {
                 "only a stored object is in a namespace; write `stored` before it, \
                  or a name without `::`",
             ),
-            CheckErrorKind::ForeignNotKey { key, target } => {
-                write!(f, "`{key}` is not a key of `{target}`")
+            CheckErrorKind::ForeignNotUnique { key, target } => {
+                write!(
+                    f,
+                    "`{key}` holds none of `{target}`'s keys, so it may name more than one of its tuples"
+                )
             }
             CheckErrorKind::ForeignType {
                 name,
