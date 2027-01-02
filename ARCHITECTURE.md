@@ -126,9 +126,13 @@ strings refuse the bidi controls, which could make code display other
 than it runs (Trojan Source), so a stored view reads as it runs.
 
 The parser is hand-written, with precedence climbing for operators, and
-looks at most three tokens ahead. That is what telling a tuple from a
-block takes (§5): the `{`, a name, which may end in a `?` that the lexer
-leaves apart (§2), and the token after it. The lexer reads `>=` and
+looks at most three tokens ahead, but for one place. That is what
+telling a tuple from a block takes (§5): the `{`, a name, which may end
+in a `?` that the lexer leaves apart (§2), and the token after it. The
+one place is the start of a statement, where whether `type` begins a
+declaration or names a value is seen only after the name that follows
+it, which can be a path of any length (§3.2): `type app::qty = i32`,
+but `type order by { k }`. The lexer reads `>=` and
 `??` whole, and after a type the parser splits them, as Rust's does `>>`:
 `option<i32>= 1` closes the arguments, and `str??` is an option of an
 option (§3.3). In the head of `if`, `while`, `match` and `for`, the parser keeps a flag
