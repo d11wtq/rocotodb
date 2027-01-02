@@ -85,15 +85,17 @@ impl Parser<'_> {
             // name can follow an operand, so after one each is its clause.
             if min <= Prec::Clause
                 && let Some(word) = self.peek(0)?
-                && let Some(which) = ["order", "group", "ungroup"]
+                && let Some(which) = ["rename", "group", "ungroup", "order", "traverse"]
                     .into_iter()
                     .find(|w| self.is_word(word, w))
             {
                 self.bump();
                 lhs = match which {
-                    "order" => self.order_clause(lhs, word.span)?,
+                    "rename" => self.rename_clause(lhs, word.span)?,
                     "group" => self.group_clause(lhs, word.span)?,
-                    _ => self.ungroup_clause(lhs, word.span)?,
+                    "ungroup" => self.ungroup_clause(lhs, word.span)?,
+                    "order" => self.order_clause(lhs, word.span)?,
+                    _ => self.traverse_clause(lhs, word.span)?,
                 };
                 clauses_only = true;
                 takes_brace_form =
